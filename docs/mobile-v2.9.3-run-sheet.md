@@ -236,6 +236,21 @@ also needs signing work before any signed build (row W1).
 | E3 | iOS 17-26 | Connect with no game open, then open one | The display shows black until the game opens, then the game | | |
 | E4 | iOS 27 | Connect an external display | Mirrors the phone (the iOS 27 `UISceneAccessory` registration is not written: CI builds with the iOS 26 SDK, which lacks it). Carried to the first release built with the iOS 27 SDK | | |
 
+**v3.8.3.** What the code cannot show without a device. NOT RUN.
+
+| # | Platform | Step | Expect | Emulator | Device |
+| --- | --- | --- | --- | --- | --- |
+| R1 | Android | A game with battery saves: play, go Home, come back, save in the game, close it from the library, open it again | It goes on from where it was closed, with that save | | |
+| R9 | Android | The same up to "come back"; then save in the game and end the app from the system's settings ("Force stop") within the same minute, without Home or Close; open it again | It starts from the save in the game and says why: the state from before the save is not resumed | | |
+| R10 | Android | Cloud saves on, two phones A and B, one game that saves. (1) Play on A, go Home, wait a minute; open the game on B, choose "Keep cloud". (2) Open it again on B with nothing new. (3) Both phones to flight mode. Play and save on A, go Home; play and save something else on B, go Home. A online, wait a minute; B online, wait a minute; open the game on B. Close the question without an answer and open the game again; then choose "Keep cloud". (4) Repeat (3) with the order of the phones and their clocks changed (B one day behind), and choose "Keep this device". Keep `adb logcat -s RustyNES` of both | (1) B asks, then goes on from A's state. (2) B does not ask. (3) B asks both times; A's progress is still in the cloud after the closed question, B goes on from it after the answer, and on A nothing has changed. (4) The question comes whatever the clocks say; B's state is in the cloud after its next Home, and A asks about it. (5) B asks once more, with C's copy, or says nothing was settled and asks at the next opening; C's state is not lost unseen. Note how often the log says that a conflict was not settled, and whether an answer given minutes after the question is still accepted. (5) As (3), with a third phone C that sends its own state while the question stands on B; then answer it | | |
+| R2 | Android | Start a recording (then: a netplay match), go Home, end the app, open the game | The save is the player's own; nothing of the recording or match is resumed | | |
+| R3 | both | GPU renderer (Android) and the ordinary one (iOS): a game with a red and a blue picture you know | Red is red | | |
+| R4 | both | A PAL game for five minutes with sound, then muted | 50 frames a second in both; no crackle | | |
+| R5 | both | Save the RetroAchievements login, end the app, open a game, then a second one | Logged in for both without opening the sheet; iOS: the game stands still behind the settings while it logs in | | |
+| R6 | iOS | A disk game: save, and go Home at once | The save is there after the app was ended | | |
+| R7 | iOS | Two devices with iCloud: change a slot on one while the other opens its list | The slot saved last on the device is still there | | |
+| R8 | both | Three and four phones in one match on a Wi-Fi network | Every picture is the same for ten minutes, with each player's own palette | | |
+
 ## Rows folded in from the v1.8.x Android checklist (v3.1.0, decision D25)
 
 `to-dos/v1.8.x-on-device-verification.md` was the standing Android checklist

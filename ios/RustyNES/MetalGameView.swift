@@ -22,7 +22,12 @@
 //  frame is ever doubled or dropped. The core then runs 0.16% slow, well inside
 //  the +/-1% the sink's rate control absorbs (v2.7.4, IOS-02), so audio neither
 //  underruns nor drifts. On any other refresh (a ProMotion override, an external
-//  display) the accumulator below remains the fallback.
+//  display) frames are counted by the clock.
+//
+//  v3.8.3: how many frames a picture owes is `FramePacer`'s answer, in the Rust bridge,
+//  where it is tested. It is asked with the game's own frame period: a PAL or Dendy game
+//  is a 50 Hz one, which this file ran at 60 (a fifth too fast, with more sound than the
+//  device could play).
 //
 //  Lifecycle: the CADisplayLink is paused on background (we must not pump frames
 //  into a backgrounded CAMetalLayer; the emulator itself is also paused via
@@ -72,31 +77,13 @@ struct MetalGameView: UIViewRepresentable {
     /// Owns the CADisplayLink and bridges the MTKView's drawable-size changes into
     /// the renderer. Also the (no-op) MTKViewDelegate, since wgpu does the drawing.
     final class Coordinator: NSObject, MTKViewDelegate {
-        /// The NES frame period (1 / 60.0988 Hz). The pacing clock advances the core
-        /// at this cadence regardless of the display's 60-120 Hz refresh.
-        private static let consoleFramePeriod: CFTimeInterval = 1.0 / 60.0988
-        /// A display interval within this of 1/60 s counts as a 60 Hz display, where
-        /// the loop runs exactly one console frame per vsync (IOS-01).
-        private static let vsyncLockTolerance: CFTimeInterval = 0.0015
-        /// Cap the catch-up burst per callback so a hitch can't spiral into a flood
-        /// of emulated frames (the audio rate control absorbs the steady residual).
-        private static let maxFramesPerCallback = 2
-        /// Cap the retained pacing debt (in console frames) so a transient stutter is
-        /// caught up over the next callbacks but a sustained slow patch can't grow an
-        /// unbounded backlog.
-        private static let maxBacklogFrames = 4
-
         private let emulator: EmulatorCore
         weak var view: MTKView?
         private var displayLink: CADisplayLink?
         private var attached = false
         private var lastDrawableSize: CGSize = .zero
 
-        // Pacing state: accumulate elapsed wall time and emit a console frame per
-        // elapsed period. `lastTimestamp == 0` means "uninitialised" (first tick or
-        // after a resume) so the first delta isn't a huge jump.
-        private var frameAccumulator: CFTimeInterval = 0
-        private var lastTimestamp: CFTimeInterval = 0
+        private let pacer = FramePacer()
 
         init(emulator: EmulatorCore) {
             self.emulator = emulator
@@ -150,9 +137,7 @@ struct MetalGameView: UIViewRepresentable {
         ///
         /// The link starts before the renderer exists (see `attachAndStart`), so
         /// the first ticks may only build it; `EmulatorCore.tick()` is a no-op
-        /// until it does. On a ~60 Hz link exactly one console frame runs per
-        /// vsync; on any other refresh the wall-clock accumulator below paces the
-        /// core at the console's 60.0988 Hz.
+        /// until it does.
         @objc private func step(_ link: CADisplayLink) {
             // If the drawable resized (rotation / Stage Manager), reconfigure first.
             if let view, view.drawableSize != lastDrawableSize {
@@ -167,51 +152,19 @@ struct MetalGameView: UIViewRepresentable {
                 }
             }
 
-            // Display sync (IOS-01): on a ~60 Hz link, one console frame per vsync.
             // `targetTimestamp - timestamp` is the link's actual frame interval.
-            let interval = link.targetTimestamp - link.timestamp
-            if abs(interval - 1.0 / 60.0) < Self.vsyncLockTolerance {
-                emulator.tick()
-                // Keep the fallback's clock current, so switching to it (a refresh
-                // change) does not replay the time spent here as frame debt.
-                lastTimestamp = link.timestamp
-                frameAccumulator = 0
-                return
-            }
-
-            // Fallback: pace the core to the console rate by elapsed time, NOT
-            // once per vsync (which would double-speed on a 120 Hz panel).
-            // `link.timestamp` is the time the current frame is displayed.
-            if lastTimestamp == 0 { lastTimestamp = link.timestamp }
-            var delta = link.timestamp - lastTimestamp
-            lastTimestamp = link.timestamp
-            // Guard against a large jump (a stall, or a missed pause) replaying as a
-            // burst of frames: treat anything implausibly large as a single period.
-            if delta > 0.25 || delta < 0 { delta = Self.consoleFramePeriod }
-            frameAccumulator += delta
-
-            // Emit due console frames, capped to bound any catch-up burst.
-            var budget = Self.maxFramesPerCallback
-            while frameAccumulator >= Self.consoleFramePeriod, budget > 0 {
-                emulator.tick()
-                frameAccumulator -= Self.consoleFramePeriod
-                budget -= 1
-            }
-            // Keep a small amount of unspent debt so a transient stutter (a few
-            // frames late) is caught up smoothly over the next callbacks instead of
-            // permanently dropped, but CLAMP it so a sustained slow patch can't grow
-            // an unbounded backlog (which would otherwise spiral on resume).
-            let maxBacklog = Self.consoleFramePeriod * Double(Self.maxBacklogFrames)
-            if frameAccumulator > maxBacklog {
-                frameAccumulator = maxBacklog
-            }
+            let due = pacer.framesDue(
+                timestamp: link.timestamp,
+                interval: link.targetTimestamp - link.timestamp,
+                periodNanos: emulator.framePeriodNanos
+            )
+            for _ in 0..<due { emulator.tick() }
         }
 
         /// Reset the pacing clock so a wall-time gap (a background pause, a resume)
         /// is not replayed as a flood of catch-up frames.
         private func resetPacing() {
-            lastTimestamp = 0
-            frameAccumulator = 0
+            pacer.reset()
         }
 
         func stop() {

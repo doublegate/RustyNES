@@ -40,7 +40,6 @@ import androidx.compose.ui.unit.sp
 import java.net.Inet4Address
 import java.net.NetworkInterface
 import uniffi.rustynes_mobile.NpNetConfig
-import uniffi.rustynes_mobile.defaultPaletteArgb
 import uniffi.rustynes_mobile.npHostedAvailable
 import uniffi.rustynes_mobile.npValidateRelayUrl
 import uniffi.rustynes_mobile.NpPhase
@@ -429,8 +428,9 @@ private fun NetplayStatusRow(status: NpStatus) {
                 )
             }
         }
-        // While negotiating (online room-code NAT traversal), show the sub-step.
-        if (status.phase == NpPhase.NEGOTIATING && status.detail.isNotEmpty()) {
+        // While negotiating (online room-code NAT traversal), show the sub-step; v3.8.3: and
+        // how many players of a LAN game of three or four are there.
+        if (status.phase in setOf(NpPhase.NEGOTIATING, NpPhase.CONNECTING) && status.detail.isNotEmpty()) {
             Text("${status.detail}…", fontSize = 12.sp, color = Color.Gray)
         }
         val ping = status.pingMs
@@ -483,45 +483,4 @@ fun localWifiIpv4(context: Context): String? {
             .firstOrNull { it.isSiteLocalAddress }
             ?.hostAddress
     }.getOrNull()
-}
-
-/**
- * The 512-entry composite-2C02 NES palette LUT as packed ARGB_8888, indexed by the
- * core's palette-index value `(emphasis << 6) | colour` (0..=511). It is the core's
- * own table, read once over the bridge (`defaultPaletteArgb`), so emphasis follows
- * the core's documented model exactly.
- *
- * Until v2.9.8 this was a Kotlin copy of the base palette and of the emphasis rule,
- * which kept the old 13/16 attenuation after the core moved to the documented model,
- * so emphasised netplay frames were tinted differently from the same frames off
- * netplay.
- *
- * It lets the netplay loop turn the core's non-advancing `indexFramebufferBytes()`
- * (which `npAdvanceFrame` already produced) into ARGB pixels for the Bitmap path,
- * WITHOUT calling `runFrame` again (which would advance the core and desync the
- * rollback session). Custom `.pal` palettes and the Vs. RGB PPUs are not reflected
- * during a netplay session — an accepted limitation of the LAN path.
- */
-object NetplayPalette {
-    /** The full 512-entry ARGB LUT, read from the core on first use. */
-    val ARGB: IntArray by lazy { defaultPaletteArgb().toIntArray() }
-}
-
-/**
- * Convert the core's little-endian `u16` palette-index framebuffer (2 bytes/pixel,
- * `(emphasis << 6) | colour`) into packed ARGB_8888 pixels via [NetplayPalette].
- * The masking to 0x1FF keeps a stray high bit from running off the 512-entry LUT.
- */
-fun packIndexToArgb(idx: ByteArray, out: IntArray) {
-    var i = 0
-    var p = 0
-    val n = out.size
-    val lut = NetplayPalette.ARGB
-    while (p < n && i + 1 < idx.size) {
-        val lo = idx[i].toInt() and 0xFF
-        val hi = idx[i + 1].toInt() and 0xFF
-        out[p] = lut[((hi shl 8) or lo) and 0x1FF]
-        i += 2
-        p += 1
-    }
 }

@@ -75,6 +75,7 @@ pub fn start() -> Result<(), JsValue> {
         // window, leaving the context suspended (silent).
         let _ = crate::wasm_audio::ensure_audio();
         let proxy = proxy.clone();
+        let name = file.name();
         let _ = crate::wasm_file::read_file_once(
             &file,
             move |bytes| {
@@ -84,7 +85,7 @@ pub fn start() -> Result<(), JsValue> {
                 ));
                 // Deliver into the event loop; the App creates the Nes at
                 // the now-established audio sample rate.
-                let _ = proxy.send_event(AppEvent::RomLoaded(bytes));
+                let _ = proxy.send_event(AppEvent::RomLoaded(bytes, name));
             },
             |name| log(&format!("could not read {name}")),
         );
@@ -100,6 +101,7 @@ pub fn start() -> Result<(), JsValue> {
     // handler; the resulting selection feeds bytes back as
     // `AppEvent::MovieLoaded`.
     install_movie_loader(&document, proxy_for_movie.clone());
+    crate::wasm_audio::resume_on_gestures(&document);
 
     // v2.2.0 — wire the FDS BIOS (`disksys.rom`) upload `<input id="fds-bios-input">`.
     // The browser has no filesystem prompt, so the user uploads the 8 KiB BIOS
@@ -174,7 +176,7 @@ fn install_drop_loader(document: &web_sys::Document, proxy: EventLoopProxy<AppEv
             move |bytes| {
                 log(&format!("dropped {name} ({} bytes)", bytes.len()));
                 let event = match kind {
-                    DropKind::Rom => AppEvent::RomLoaded(bytes),
+                    DropKind::Rom => AppEvent::RomLoaded(bytes, name),
                     DropKind::Movie => AppEvent::MovieLoaded(bytes),
                     DropKind::FdsBios => AppEvent::FdsBiosLoaded(bytes),
                     DropKind::Unsupported => return,

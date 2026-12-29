@@ -3588,6 +3588,14 @@ or the program, goes by itself.
   the next console is installed or the load has failed. An FDS disk that is opened again is
   built from its `.fds.sav`; the game used to run on between that read and its own last
   write, which the new console then wrote over.
+- **The disk's file follows the disk in the drive (v3.8.3).** Whether there is something to
+  store is the host's question, and a snapshot can only say what was so when it was made. So
+  `Nes::restore` (a loaded state, a step back in the rewind buffer) answers it anew, for every
+  host in one place: yes if a write still waited, and yes if the state brought another disk.
+  `Nes::restore_quiet` leaves it: run-ahead and netplay go back to where the game stands, and
+  the flag of that moment is in their snapshot. The libretro core loads every state quietly and
+  compares contents instead (`persist_fds_disk`), for it cannot tell a player's load from
+  run-ahead's. Neither is part of the state format.
 - **Shutting down happens once, however the event loop ends** (`App::shut_down`): from
   `about_to_wait` on a quit, and again after `run_app` returned, for winit need not come to
   `about_to_wait` after an exit it was told of elsewhere. If nobody could be asked, an
@@ -3672,14 +3680,33 @@ bar says **Saving is off: load the game again**.
   status bar shows **Saving is off: load the game again** all that time, on the
   desktop as well. Until v3.8.0 netplay and movies kept the record bound, and the
   session's RAM was stored over the player's save.
+- **Two stores, one rule** (v3.8.3, `web_store.rs`). A save goes to `IndexedDB`, and to
+  `localStorage` when that refuses or is not there. A record is replaced only by
+  something known to be newer: a save put into `localStorage` because `IndexedDB`, which
+  this session had read, would not take it is marked as newer, is the one read at the next
+  visit, and goes when `IndexedDB` has taken it. A session for which `IndexedDB` did not
+  open at the start does not know what is there: it saves to `localStorage` without the
+  mark and never to `IndexedDB`, and at the next visit a record in `IndexedDB` comes
+  first. A read that failed, and a page that may use neither store, is not "no save": the
+  session then plays without saving and says so.
+  Save states follow the same rule, and a slot that could not be read says that instead of
+  "empty". A state is loaded when its read ends only if that would still be allowed then:
+  a movie, a session or another game may have begun meanwhile.
 - **Never clobbers a record it did not read.** A record whose length is not
   one the cartridge takes (`Nes::accepts_save_len`; since v3.4.0 that includes
   the Datach's 256-byte v3.3.0 save beside its 384-byte image), or a store that
   could not be read, leaves the session unpersisted and the record untouched,
   with the reason in the status bar.
-- **Not verified headless.** The `IndexedDB` glue (`wasm_idb::get_battery`,
-  `put_battery`, the page-hide listener) runs only in a browser; its check is
-  manual, recorded in the v2.9.7 notes.
+- **Checked in two browsers.** The rules are pure and tested natively
+  (`web_store.rs`, `web_battery.rs`); the glue around them (`wasm_idb.rs`, the page-hide
+  listener) runs only in a browser, where `tests/web/test_saves.py` drives it in Chromium
+  and Firefox, with an `IndexedDB` that is refused among other things.
+- **A game that does not start changes nothing** (v3.8.3). The file picked in the page
+  becomes the game only once its console is built, so a file that is none leaves the
+  running game, its name and its image as they were, with a message. A disk picked before
+  its BIOS waits for it and starts when it comes. The status bar has the file's name.
+- **No graphics** (v3.8.3). A browser with neither WebGPU nor WebGL 2 is told so on the
+  page, where there was a black canvas and a line in the console.
 
 ## What a movie records and a netplay peer must match (v2.9.8)
 

@@ -37,6 +37,10 @@
 //! exists but cannot be used (the store could not be read, or its length is
 //! not this cartridge's save size), nothing is loaded and nothing will be
 //! written for this session. The record survives for a later, working, load.
+//! That holds as well for a save this page still has from before (v3.8.3): a
+//! record that is there and cannot be used keeps its place, and the held save
+//! waits for the game to be loaded again. Which of the browser's two stores a
+//! write goes to is `crate::web_store`'s part of the same rule.
 //!
 //! # Ordering of writes
 //!
@@ -65,6 +69,7 @@ use web_time::Instant;
 
 use crate::battery_policy::{BatteryPolicy, persists};
 use crate::save_state::hex_sha256;
+use crate::web_store::StoreError;
 
 /// The `IndexedDB` key of a ROM's battery record: `"<rom_sha256_hex>:battery"`.
 ///
@@ -93,7 +98,7 @@ pub fn localstorage_battery_key(rom_sha256: &[u8; 32]) -> String {
 }
 
 /// Whose save a record is.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Home {
     /// A game's own, by its ROM hash.
     Game([u8; 32]),
@@ -147,8 +152,8 @@ impl WebBatteryWrite {
 /// persistence, and the record is left as it was.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RestoreError {
-    /// The store could not be read (the reason, from the browser glue).
-    Unreadable(String),
+    /// The store could not be read, or what it holds is no save.
+    Store(StoreError),
     /// The record's length is not this cartridge's save size.
     WrongSize {
         /// The record's length.
@@ -161,7 +166,7 @@ pub enum RestoreError {
 impl core::fmt::Display for RestoreError {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
-            Self::Unreadable(why) => write!(f, "the browser store could not be read ({why})"),
+            Self::Store(why) => why.fmt(f),
             Self::WrongSize { found, expected } => write!(
                 f,
                 "the stored save is {found} bytes, but this cartridge saves {expected}"
@@ -231,10 +236,20 @@ pub struct WebBattery {
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 struct Slot {
     state: State,
-    /// Saves whose writes had not succeeded when the game was left.
+    /// Saves of games that are not there any more, or had been left once ([`Self::begin`]),
+    /// that the browser has not said it stored. Written again until it does, and
+    /// taken back by the game if it is loaded before that.
     unstored: Vec<Unstored>,
-    /// Calls of [`Self::retry`] since the last one that tried.
+    /// The records that are there and could not be used. A write would replace them, so
+    /// their unstored saves are only kept, for the game to take back. That belongs to the
+    /// record and not to the save that waits: until a read of it succeeds, whatever becomes
+    /// of the game (v3.8.3).
+    unusable: std::collections::BTreeSet<Home>,
+    /// Calls of [`Self::retry`] since the last one that gave a write.
     retry_calls: u32,
+    /// Saves given up because there were too many ([`MAX_UNSTORED`]), and not yet
+    /// taken by [`WebBattery::take_dropped`].
+    dropped: usize,
 }
 
 /// A save of a game that is not there any more.
@@ -320,12 +335,28 @@ impl Slot {
             // It differs from the baseline, so it is written again.
             policy.distrust_clean();
         }
+        self.unusable.remove(&home);
         self.state = State::Armed {
             home,
             policy,
             in_flight: None,
         };
         newest
+    }
+
+    /// The record could not be used, and the session goes on without it.
+    fn refuse(&mut self, home: Home, why: &RestoreError) {
+        // A store that did not answer may take the held save later. A
+        // record that is there and cannot be used is not overwritten.
+        if !matches!(why, RestoreError::Store(StoreError::Unread(_))) {
+            self.unusable.insert(home);
+        }
+        self.let_go();
+    }
+
+    /// Whether this is `home`'s save and saving is armed.
+    fn is_armed_for(&self, home: Home) -> bool {
+        matches!(&self.state, State::Armed { home: bound, .. } if *bound == home)
     }
 
     /// Whether the store holds `live`.
@@ -375,9 +406,13 @@ impl Slot {
                 self.unstored.remove(i);
                 return false;
             }
-            let save = &mut self.unstored[i];
+            // Behind the others: one that is refused every time (it is larger than
+            // what is left of the quota) must not keep them from their turn.
+            let mut save = self.unstored.remove(i);
             save.in_flight = false;
-            return !std::mem::replace(&mut save.said, true);
+            let first = !std::mem::replace(&mut save.said, true);
+            self.unstored.push(save);
+            return first;
         }
         let State::Armed {
             home,
@@ -426,6 +461,7 @@ impl Slot {
         self.unstored.retain(|u| u.write.home != write.home);
         if self.unstored.len() == MAX_UNSTORED {
             self.unstored.remove(0);
+            self.dropped += 1;
         }
         self.unstored.push(Unstored {
             write,
@@ -441,9 +477,19 @@ impl Slot {
             return None;
         }
         self.retry_calls = 0;
-        let next = self.unstored.iter_mut().find(|u| !u.in_flight)?;
-        next.in_flight = true;
-        Some(next.write.clone())
+        self.waiting().next()
+    }
+
+    /// The saves that may be written now; one that is taken is in flight.
+    fn waiting(&mut self) -> impl Iterator<Item = WebBatteryWrite> + '_ {
+        let unusable = &self.unusable;
+        self.unstored
+            .iter_mut()
+            .filter(|u| !u.in_flight && !unusable.contains(&u.write.home))
+            .map(|u| {
+                u.in_flight = true;
+                u.write.clone()
+            })
     }
 }
 
@@ -461,9 +507,9 @@ fn holds(home: Home, policy: &BatteryPolicy, live: &[u8]) -> bool {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Records {
     /// The game's own.
-    pub own: Result<Option<Vec<u8>>, String>,
+    pub own: Result<Option<Vec<u8>>, StoreError>,
     /// The Datach's memory; read for its games only.
-    pub unit: Result<Option<Vec<u8>>, String>,
+    pub unit: Result<Option<Vec<u8>>, StoreError>,
 }
 
 impl WebBattery {
@@ -473,7 +519,9 @@ impl WebBattery {
         const OFF: Slot = Slot {
             state: State::Off,
             unstored: Vec::new(),
+            unusable: std::collections::BTreeSet::new(),
             retry_calls: 0,
+            dropped: 0,
         };
         Self {
             own: OFF,
@@ -509,10 +557,26 @@ impl WebBattery {
         matches!(self.own.state, State::Pending { .. })
     }
 
+    /// Whether the session being opened begins `home`'s save from one that is still in
+    /// memory, because the browser had not stored it when a game was last closed on this page.
+    #[must_use]
+    pub fn goes_on(&self, home: Home) -> bool {
+        [&self.own, &self.unit].iter().any(|slot| {
+            matches!(&slot.state, State::Pending { home: bound, newest: Some(_) } if *bound == home)
+        })
+    }
+
     /// Whether saving is armed.
     #[must_use]
     pub const fn is_armed(&self) -> bool {
         matches!(self.own.state, State::Armed { .. })
+    }
+
+    /// Whether `home`'s save is the one in play, and is written: another game may have come
+    /// meanwhile, and the Datach's memory may not be usable.
+    #[must_use]
+    pub fn is_armed_for(&self, home: Home) -> bool {
+        self.own.is_armed_for(home) || self.unit.is_armed_for(home)
     }
 
     /// Whether the browser holds `nes`'s save as it is now: no write is on its
@@ -549,9 +613,10 @@ impl WebBattery {
                 expected,
             }),
             Ok(None) => Restored::Empty,
-            Err(why) => Restored::Refused(RestoreError::Unreadable(why)),
+            Err(why) => Restored::Refused(RestoreError::Store(why)),
         };
-        if matches!(outcome, Restored::Refused(_)) {
+        if let Restored::Refused(why) = &outcome {
+            self.own.refuse(Home::Game(sha), why);
             self.let_go();
             return outcome;
         }
@@ -565,17 +630,21 @@ impl WebBattery {
         }
         if len > 0 {
             let main = &mut nes.save_data_mut()[..len];
-            match records.unit {
-                Ok(Some(held)) if held.len() == len => main.copy_from_slice(&held),
-                Ok(None) => {}
-                Ok(Some(held)) => {
-                    let why = format!("its record is {} bytes, not {len}", held.len());
-                    self.trouble = Some(why);
+            let refused = match records.unit {
+                Ok(Some(held)) if held.len() == len => {
+                    main.copy_from_slice(&held);
+                    None
                 }
-                Err(why) => self.trouble = Some(why),
-            }
-            if self.trouble.is_some() {
-                self.unit.let_go();
+                Ok(None) => None,
+                Ok(Some(held)) => Some(RestoreError::WrongSize {
+                    found: held.len(),
+                    expected: len,
+                }),
+                Err(why) => Some(RestoreError::Store(why)),
+            };
+            if let Some(why) = refused {
+                self.unit.refuse(Home::MainUnit, &why);
+                self.trouble = Some(why.to_string());
             } else if let Some(newest) = self.unit.arm(main.to_vec()) {
                 main.copy_from_slice(&newest);
             }
@@ -665,6 +734,18 @@ impl WebBattery {
         own.into_iter().chain(self.unit.retry(force)).collect()
     }
 
+    /// Every save that [`Self::retry`] would give, one after another, at once: the
+    /// page is being hidden, and there may be no later. Report each outcome with
+    /// [`Self::written`].
+    pub fn retry_all(&mut self) -> Vec<WebBatteryWrite> {
+        self.own.waiting().chain(self.unit.waiting()).collect()
+    }
+
+    /// How many saves were given up since the last call, for the player to be told.
+    pub const fn take_dropped(&mut self) -> usize {
+        core::mem::replace(&mut self.own.dropped, 0) + core::mem::replace(&mut self.unit.dropped, 0)
+    }
+
     /// The final write for the outgoing cartridge (forced, and only when the
     /// save changed), then unbind. Call before a new ROM replaces `nes`.
     pub fn detach(&mut self, nes: Option<&mut Nes>) -> Vec<WebBatteryWrite> {
@@ -685,7 +766,7 @@ pub(crate) mod tests {
     }
 
     /// What was read for such a game.
-    pub fn just(own: Result<Option<Vec<u8>>, String>) -> Records {
+    pub fn just(own: Result<Option<Vec<u8>>, StoreError>) -> Records {
         Records {
             own,
             unit: Ok(None),
@@ -822,6 +903,10 @@ pub(crate) mod tests {
             if other {
                 let mut next = Nes::from_rom(&datach_rom()).unwrap();
                 assert!(b.begin(&next).is_some());
+                assert!(
+                    !b.goes_on(Home::Game(*next.rom_sha256())),
+                    "another game's save"
+                );
                 let sha = *next.rom_sha256();
                 assert_eq!(b.restore(&mut next, sha, just(Ok(None))), Restored::Empty);
                 assert!(one(b.retry(true)).is_none(), "the browser is at it");
@@ -867,6 +952,85 @@ pub(crate) mod tests {
         assert_eq!(one(b.retry(true)).expect("held").bytes()[0], 5);
     }
 
+    /// A battery cart of its own identity, whose last save the browser refused.
+    fn refused_save(b: &mut WebBattery, which: u8) -> WebBatteryWrite {
+        let mut image = rom(true);
+        image[16 + 0x100] = which;
+        let mut nes = Nes::from_rom(&image).unwrap();
+        let sha = b.begin(&nes).unwrap();
+        assert_eq!(b.restore(&mut nes, sha, just(Ok(None))), Restored::Empty);
+        nes.save_data_mut()[0] = which;
+        let last = one(b.detach(Some(&mut nes))).expect("unsaved progress");
+        b.written(last.clone(), false);
+        last
+    }
+
+    /// One save that is refused every time does not keep the next from its turn.
+    #[test]
+    fn a_save_that_never_fits_does_not_starve_another() {
+        let mut b = WebBattery::new();
+        let large = refused_save(&mut b, 1);
+        let small = refused_save(&mut b, 2);
+        assert_eq!(one(b.retry(true)).as_ref(), Some(&large));
+        b.written(large.clone(), false);
+        let next = one(b.retry(true)).expect("two are waiting");
+        assert_eq!(next, small);
+        b.written(next, true);
+        assert_eq!(one(b.retry(true)), Some(large));
+        assert_eq!(one(b.retry(true)), None);
+    }
+
+    /// The page is hidden with several of them waiting.
+    #[test]
+    fn every_waiting_save_goes_out_when_the_page_is_hidden() {
+        let mut b = WebBattery::new();
+        let all: Vec<_> = (1..=3).map(|n| refused_save(&mut b, n)).collect();
+        assert_eq!(b.retry_all(), all);
+        assert!(b.retry_all().is_empty(), "they are on their way");
+    }
+
+    /// There is a bound, and what falls out of it is said.
+    #[test]
+    fn a_save_that_is_given_up_is_counted() {
+        let mut b = WebBattery::new();
+        for n in 1..=8 {
+            refused_save(&mut b, n);
+        }
+        assert_eq!(b.take_dropped(), 0);
+        refused_save(&mut b, 9);
+        assert_eq!((b.take_dropped(), b.take_dropped()), (1, 0));
+        let left: Vec<u8> = b.retry_all().iter().map(|w| w.bytes()[0]).collect();
+        assert_eq!(left, [2, 3, 4, 5, 6, 7, 8, 9]);
+    }
+
+    /// The store holds a record of this game that cannot be used, and this page has
+    /// a save of it that was never stored. Neither may be lost.
+    #[test]
+    fn a_held_save_does_not_replace_a_record_that_was_refused() {
+        for stored in [
+            Ok(Some(vec![0x11; 100])),
+            Err(StoreError::Unusable("not bytes".into())),
+        ] {
+            let mut b = WebBattery::new();
+            let held = refused_save(&mut b, 7);
+            let mut image = rom(true);
+            image[16 + 0x100] = 7;
+            let mut nes = Nes::from_rom(&image).unwrap();
+            let sha = b.begin(&nes).unwrap();
+            assert!(matches!(
+                b.restore(&mut nes, sha, just(stored)),
+                Restored::Refused(_)
+            ));
+            assert_eq!(one(b.retry(true)), None);
+            assert_eq!(b.retry_all(), []);
+            assert!(one(b.due(&mut nes, true)).is_none());
+            // The record is gone or repaired: the game has its save back.
+            assert_eq!(b.begin(&nes), Some(sha));
+            assert_eq!(b.restore(&mut nes, sha, just(Ok(None))), Restored::Empty);
+            assert_eq!(one(b.due(&mut nes, true)).as_ref(), Some(&held));
+        }
+    }
+
     #[test]
     fn a_stored_save_is_loaded_and_releases_the_gate() {
         let mut nes = Nes::from_rom(&rom(true)).unwrap();
@@ -903,7 +1067,7 @@ pub(crate) mod tests {
         for stored in [
             Ok(Some(vec![0x11u8; 100])),
             Ok(Some(vec![0x11u8; size + 1])),
-            Err("blocked".to_string()),
+            Err("blocked".into()),
         ] {
             let mut nes = Nes::from_rom(&rom(true)).unwrap();
             let mut b = WebBattery::new();
@@ -919,6 +1083,66 @@ pub(crate) mod tests {
                 one(b.due(&mut nes, true)).is_none(),
                 "and nothing will be written"
             );
+        }
+    }
+
+    /// A record that is there and could not be used stays, whatever the game that has a
+    /// save waiting does: it is opened again and left, before the read or after a store that
+    /// did not answer, or a session takes its save RAM. Only a read that succeeds ends that.
+    #[test]
+    fn an_unusable_record_stays_until_it_was_read() {
+        let size = Nes::from_rom(&rom(true)).unwrap().save_data().len();
+        let unusable = [
+            Ok(Some(vec![0x11u8; 100])),
+            Err(StoreError::Unusable("no base64".into())),
+        ];
+        for stored in unusable {
+            for way in 0..4 {
+                let mut nes = Nes::from_rom(&rom(true)).unwrap();
+                let mut b = armed(&mut nes);
+                nes.save_data_mut()[0] = 7;
+                let write = one(b.due(&mut nes, true)).expect("due");
+                b.written(write.clone(), false);
+                let last = one(b.due(&mut nes, true)).expect("tried again");
+                // The game is opened again, and by now the record is another.
+                let mut nes = Nes::from_rom(&rom(true)).unwrap();
+                let sha = b.begin(&nes).unwrap();
+                assert_eq!(last.bytes(), write.bytes());
+                b.written(last, false);
+                b.restore(&mut nes, sha, just(stored.clone()));
+                assert!(one(b.retry(true)).is_none(), "at once");
+                // Opened once more, and left again without a good read.
+                assert_eq!(b.begin(&nes), Some(sha));
+                match way {
+                    0 => assert_eq!(b.begin(&Nes::from_rom(&rom(false)).unwrap()), None),
+                    1 => assert!(b.release()),
+                    2 => {
+                        b.restore(&mut nes, sha, just(Err(StoreError::Unread("busy".into()))));
+                    }
+                    _ => {
+                        b.begin(&nes);
+                        b.release();
+                    }
+                }
+                assert!(one(b.retry(true)).is_none(), "way {way}");
+                assert!(b.retry_all().is_empty(), "way {way}: nor as the page goes");
+                // The game takes its save back with a read that succeeds, and writes it.
+                let mut nes = Nes::from_rom(&rom(true)).unwrap();
+                b.begin(&nes);
+                b.restore(&mut nes, sha, just(Ok(Some(vec![0x22; size]))));
+                assert_eq!(nes.save_data()[0], 7, "way {way}");
+                assert!(b.release());
+                assert_eq!(b.begin(&nes), Some(sha));
+                b.restore(&mut nes, sha, just(Ok(None)));
+                nes.save_data_mut()[0] = 8;
+                let write = one(b.due(&mut nes, true)).expect("due");
+                assert!(b.release());
+                b.written(write, false);
+                assert!(
+                    one(b.retry(true)).is_some(),
+                    "way {way}: the record may go now"
+                );
+            }
         }
     }
 
@@ -1247,6 +1471,40 @@ pub(crate) mod tests {
                     assert!(left.iter().any(|w| w.home() == home), "{home:?}");
                 }
             }
+        }
+    }
+
+    /// Memory that was never stored waits behind a record that cannot be used, for the next
+    /// Datach game that can read it. Behind a store that did not answer it is tried again.
+    #[test]
+    fn a_held_datach_memory_does_not_replace_a_damaged_record() {
+        for damaged in [true, false] {
+            let (mut b, mut store) = (WebBattery::new(), Store::default());
+            let (mut first, mut second) = (datach(1), datach(2));
+            store.open(&mut b, &mut first);
+            first.save_data_mut()[..256].fill(1);
+            let refused = b.detach(Some(&mut first));
+            store.end(&mut b, refused, false);
+            let sha = b.begin(&second).unwrap();
+            assert!(b.goes_on(Home::MainUnit) && !b.goes_on(Home::Game(sha)));
+            let unit = if damaged {
+                Ok(Some(vec![7; 100]))
+            } else {
+                Err("busy".into())
+            };
+            let own = Ok(None);
+            assert_eq!(
+                b.restore(&mut second, sha, Records { own, unit }),
+                Restored::Empty
+            );
+            assert!(b.is_armed_for(Home::Game(sha)) && !b.is_armed_for(Home::MainUnit));
+            assert_eq!(b.retry_all().is_empty(), damaged);
+            // Later the record can be read, and is older than what was kept.
+            store.0.insert(Home::MainUnit.key(), vec![9; 256]);
+            store.open(&mut b, &mut second);
+            assert!(b.is_armed_for(Home::MainUnit));
+            assert_eq!(second.save_data()[..256], [1; 256]);
+            assert_eq!(b.due(&mut second, true).len(), 1);
         }
     }
 

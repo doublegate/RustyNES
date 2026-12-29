@@ -2024,6 +2024,77 @@ fn fds_disk_writes_survive_closing_the_game() {
     let _ = std::fs::remove_file(&file);
 }
 
+/// v3.8.3: frames that the frontend takes back (rewind, run-ahead, netplay) leave no
+/// trace in the disk's save file, and loading some other state does not touch it.
+#[test]
+fn a_disk_write_that_was_taken_back_is_not_kept() {
+    let _frontend = frontend();
+    let disk = synthetic_disk(1);
+    let file = synthetic_disk_save(disk);
+    let _ = std::fs::remove_file(&file);
+    let written = || {
+        std::fs::read(&file).is_ok_and(|b| b.get(15..15 + DISK_MARKER.len()) == Some(DISK_MARKER))
+    };
+
+    // The write reaches the file, and is then rewound.
+    assert!(load(disk, true));
+    let clean = state();
+    for _ in 0..70 {
+        run_frame();
+    }
+    assert!(written(), "fixture: the write is in the file");
+    assert!(unserialize(&clean));
+    unload();
+    assert!(!written(), "the game never wrote it");
+
+    // The same while it plays on, as with run-ahead: every shown frame is followed by
+    // some that are taken back. What the game did write is there in the end.
+    assert!(load(disk, true));
+    for _ in 0..200 {
+        run_frame();
+        let shown = state();
+        run_frame();
+        run_frame();
+        assert!(unserialize(&shown));
+    }
+    assert!(written(), "within seconds, and not only at the end");
+    unload();
+    assert!(written());
+
+    // Another session: a state from before the save is loaded. Its disk is none that
+    // the file has held here, so the save is not thrown away for it.
+    assert!(load(disk, true));
+    assert!(contains(&state(), DISK_MARKER), "the saved disk");
+    assert!(unserialize(&clean));
+    unload();
+    assert!(written(), "the save on file");
+    let _ = std::fs::remove_file(&file);
+}
+
+/// Nor does the file wait for the game to write again, or to be closed: a second after
+/// the state was loaded it is what the game goes on from.
+#[test]
+fn a_disk_write_that_was_taken_back_leaves_the_file_soon() {
+    let nes = Nes::from_disk(synthetic_disk(1), &synthetic_bios()).expect("a disk");
+    let (now, taken_back) = (nes.disk_image_bytes(), vec![1, 2, 3]);
+    let file = std::env::temp_dir().join(format!("rustynes-taken-back-{}", std::process::id()));
+    std::fs::write(&file, &taken_back).expect("write");
+    let mut core = RustyNesLibretro {
+        nes: Some(nes),
+        fds_save_path: Some(file.clone()),
+        fds_filed: vec![now.clone(), taken_back],
+        fds_restored: true,
+        ..RustyNesLibretro::default()
+    };
+    for _ in 0..=FDS_FLUSH_FRAMES {
+        core.tick_fds_flush();
+    }
+    assert!(std::fs::read(&file).is_ok_and(|kept| kept == now));
+    // The later one stays known, for a state of its time may be loaded next.
+    assert_eq!(core.fds_filed, [vec![1, 2, 3], now]);
+    let _ = std::fs::remove_file(&file);
+}
+
 /// Where the core keeps the synthetic disk's saves.
 fn synthetic_disk_save(disk: &[u8]) -> std::path::PathBuf {
     let sha = Nes::from_disk(disk, &synthetic_bios())

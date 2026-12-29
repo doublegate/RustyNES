@@ -157,6 +157,9 @@ class BatterySaver(
 
     private val busy = AtomicBoolean(false)
 
+    /** A saver is made when its game is opened. */
+    private val turn = turns.next()
+
     /**
      * Read the save, checking its size against the cartridge's ([expected]
      * bytes) BEFORE reading it, so a huge or wrong file is never loaded into
@@ -220,7 +223,8 @@ class BatterySaver(
             val current = read()
             if (current.isEmpty()) return false
             if (last?.contentEquals(current) == true) return false
-            writeAtomic(file, current)
+            // Not over what a later session of the same game has saved.
+            if (!turns.write(file.absoluteFile.path, turn) { writeAtomic(file, current) }) return false
             last = current.copyOf()
             return true
         }
@@ -235,5 +239,6 @@ class BatterySaver(
     private companion object {
         /** See [lock]. One entry per ROM ever opened this process: a few bytes each. */
         val locks = java.util.concurrent.ConcurrentHashMap<String, Any>()
+        val turns = Turns()
     }
 }

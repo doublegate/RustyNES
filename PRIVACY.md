@@ -1,7 +1,7 @@
 # RustyNES privacy policy
 
-Effective from v3.8.0 (online challenges added; the previous version was
-effective from v3.5.0). Published at
+Effective from v3.8.3 (online challenges also receive a fingerprint of the game's
+cartridge board; the previous version was effective from v3.8.0). Published at
 <https://doublegate.github.io/RustyNES/privacy/>; the source is `PRIVACY.md` in
 the [RustyNES repository](https://github.com/doublegate/RustyNES), and its
 history there is the record of every change.
@@ -91,8 +91,9 @@ Used only in the desktop app, only after you turn on "Use the online challenge
 service" in the Ghost Race window (it is off by default), and only when you press
 one of its buttons.
 
-- **It receives:** your IP address; a fingerprint (SHA-256 hash) of the game file;
-  the goal and limit of the challenge; and, when you send a run, the display name
+- **It receives:** your IP address; a fingerprint (SHA-256 hash) of the game file, and
+  since v3.8.3 one of the cartridge board and region that the file's header names; the
+  goal and limit of the challenge; and, when you send a run, the display name
   you chose and the run itself: every controller input from power-on to the finish,
   its length, and the emulation settings it was made with. Never the game file, a
   save state, video or audio.

@@ -48,7 +48,7 @@
 #![allow(clippy::needless_pass_by_value)]
 
 use std::collections::BTreeMap;
-use std::net::{SocketAddr, ToSocketAddrs};
+use std::net::{SocketAddr, ToSocketAddrs, UdpSocket};
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -57,9 +57,9 @@ use rustynes_gamedb::shared_save::{self, MainUnit};
 // v3.5.0 (`FE-06`) — the shared warning codes, declared to UniFFI below as a remote enum.
 pub use rustynes_core::HostWarning;
 use rustynes_netplay::{
-    AdvanceOutcome, ConnectionState, DEFAULT_STUN_SERVERS, DisconnectReason, NatConfig, NatConnect,
-    NatPhase, NetplayConnection, NetplayError, RollbackSession, SessionConfig, TurnConfig,
-    UdpTransport,
+    AdvanceOutcome, ConnectionState, DEFAULT_STUN_SERVERS, DisconnectReason, MeshError, MeshHost,
+    MeshJoiner, NatConfig, NatConnect, NatPhase, NetplayConnection, NetplayError, RollbackSession,
+    SessionConfig, Transport, TurnConfig, UdpTransport,
 };
 
 uniffi::setup_scaffolding!();
@@ -77,6 +77,11 @@ mod extras;
 #[allow(dead_code)]
 #[path = "../../rustynes-frontend/src/genie_db.rs"]
 mod genie_db;
+mod pacing;
+mod resume;
+pub use pacing::FramePacer;
+pub use resume::{AutoState, ResumeOutcome};
+
 pub use extras::{
     CheatDbEntry, box_art_candidate_urls, cheat_database_lookup, equalizer_band_frequencies,
 };
@@ -565,14 +570,30 @@ impl NpNetConfig {
 /// handshaken [`UdpTransport`] is moved into a fresh [`RollbackSession`] and the
 /// session promotes to `InGame`. A traversal / handshake timeout or rom-mismatch
 /// tears the session down (back to `None`) with a recorded error message.
+///
+/// v3.8.3: a host for three or four players gathers them first (`MeshHosting`), and
+/// who joins by address learns from the host how many play and which one they are
+/// (`Joining`), as on the desktop.
 enum NetplaySession {
     /// NAT traversal is in progress (v1.8.7 room-code path). `bool` is `is_host`.
     Negotiating(Box<NatConnect>, bool),
     /// The `Sync` handshake is in progress. `bool` is `is_host`.
     Connecting(Box<NetplayConnection>, bool),
+    /// Waiting for two or three others.
+    MeshHosting(Box<MeshHost>),
+    /// Waiting for the host's answer.
+    Joining(Box<MeshJoiner>),
     /// A rollback session is running. `bool` is `is_host`.
-    InGame(Box<RollbackSession<UdpTransport>>, bool),
+    InGame(Box<RollbackSession<SessionTransport>>, bool),
 }
+
+/// To one peer or to three.
+type SessionTransport = Box<dyn Transport + Send>;
+
+/// How long who joins waits for the host to answer at all, and how long a session of
+/// three or four waits for everybody. The desktop's own two limits.
+const NP_HANDSHAKE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+const NP_GATHER_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
 
 // --- Creator / power tools (v1.9.9 "Workshop") -------------------------------
 
@@ -1133,6 +1154,9 @@ struct Inner {
     /// a disk game had its disk writes stored over the player's (the desktop
     /// had the same defect until v2.9.9, NF-16).
     disk_held: Option<DiskHeld>,
+    /// v3.8.3 — sound that is due before the console's own: it was taken out of it while a
+    /// state was looked at (`resume.rs`).
+    audio_kept: Vec<f32>,
     /// v3.8.2 — the mirroring override the game was loaded with: the database's
     /// correction, or none. Four screens given by the player go back to it
     /// ([`NesController::set_four_screens`]). Whether they are on is read off the
@@ -1185,7 +1209,11 @@ struct Inner {
     /// passes with no report: a peer that never opted in never answers, and
     /// until then the bridge held the session, its UDP socket and its forensic
     /// buffers for good.
-    netplay_ended: Option<(Box<RollbackSession<UdpTransport>>, std::time::Instant)>,
+    netplay_ended: Option<(Box<RollbackSession<SessionTransport>>, std::time::Instant)>,
+    /// v3.8.3 — the port that `netplay` or `netplay_ended` was opened on by
+    /// [`NesController::np_host`], or 0 if another way began that session. The next one
+    /// hosted may want the same port, and then the session on it has to go first.
+    netplay_port: u16,
     /// Sticky flag: the live session fell back to a TURN relay (symmetric NAT),
     /// so gameplay rides the relay rather than a direct / hole-punched socket
     /// (v1.8.7). Set when `np_tick_negotiating` hands a relayed connection off;
@@ -1318,9 +1346,13 @@ impl NesController {
             None => true,
         };
         g.nes.power_cycle();
-        if disk_back && g.disk_held.take().is_some_and(|held| !held.dirty) {
+        if disk_back && let Some(held) = g.disk_held.take() {
             // Still to be stored only if it was when the session began.
-            g.nes.clear_disk_dirty();
+            if held.dirty {
+                g.nes.mark_disk_dirty();
+            } else {
+                g.nes.clear_disk_dirty();
+            }
         }
         // The battery, second: a power cycle keeps the RAM it finds.
         if let Some(held) = g.battery_held.take()
@@ -1523,6 +1555,7 @@ impl NesController {
                 battery_held: None,
                 main_unit: None,
                 disk_held: None,
+                audio_kept: Vec::new(),
                 hd_pack: None,
                 script: None,
                 ra: None,
@@ -1534,6 +1567,7 @@ impl NesController {
                 netplay_desync: false,
                 netplay_forensics: false,
                 netplay_ended: None,
+                netplay_port: 0,
                 netplay_last_stalled: false,
                 netplay_stalled_ticks: 0,
                 netplay_relayed: false,
@@ -1588,6 +1622,7 @@ impl NesController {
         g.own_head = g.nes.save_data()[..g.nes.shared_save_len()].to_vec();
         g.main_unit = None;
         g.disk_held = None;
+        g.audio_kept.clear();
         g.hd_pack = None;
         g.script = None;
         // A new cartridge ends any in-flight netplay session (the peers would
@@ -1597,6 +1632,9 @@ impl NesController {
         g.netplay_desync = false;
         g.netplay_last_stalled = false;
         g.netplay_relayed = false;
+        g.netplay_port = 0;
+        // Nor is the report of a match in the game before one of this game's.
+        g.netplay_ended = None;
         // Drop any undrained warnings from the previous cartridge (they refer to a
         // movie that is no longer loaded).
         g.warnings.clear();
@@ -1637,6 +1675,15 @@ impl NesController {
         )
     }
 
+    /// The picture as it stands, in the format of [`Self::run_frame`], without running
+    /// a frame (v3.8.3). For a netplay session, whose [`Self::np_advance_frame`]
+    /// returns none: until v3.8.3 each app coloured that picture itself, from a table
+    /// of its own, and lost the player's palette (Android) or the colour emphasis
+    /// (iOS) in a match.
+    pub fn framebuffer_bytes(&self) -> Vec<u8> {
+        self.lock().nes.framebuffer().to_vec()
+    }
+
     /// Run one frame and discard the framebuffer copy — for callers that read
     /// the framebuffer through the native surface path and only need the tick.
     pub fn step_frame(&self) {
@@ -1650,7 +1697,8 @@ impl NesController {
     /// ([`Self::set_equalizer_gains`]); flat (the default) it does not run.
     pub fn drain_audio(&self) -> Vec<f32> {
         let mut g = self.lock();
-        let mut samples = g.nes.drain_audio();
+        let mut samples = std::mem::take(&mut g.audio_kept);
+        samples.append(&mut g.nes.drain_audio());
         g.eq.process(&mut samples);
         drop(g);
         samples
@@ -1826,37 +1874,7 @@ impl NesController {
     /// hardcore `RetroAchievements` session is active (loading a state is the
     /// loosely-cheating affordance hardcore forbids; `save_state` stays allowed).
     pub fn load_state(&self, data: Vec<u8>) -> Result<(), MobileError> {
-        let mut g = self.lock();
-        // v1.8.6 — refuse a state load while a hardcore RA session is active.
-        if g.ra
-            .as_ref()
-            .is_some_and(rustynes_ra::RaSession::hardcore_blocks)
-        {
-            drop(g);
-            return Err(MobileError::HardcoreBlocked);
-        }
-        // v2.9.9 (NF-18) — nor during a movie or a netplay session.
-        if let Some(why) = timeline_refusal(&g) {
-            drop(g);
-            return Err(MobileError::SaveState {
-                reason: format!("state load refused: {why}"),
-            });
-        }
-        with_cabinet(&mut g, |cab| cab.restore(&data))
-            .unwrap_or_else(|| g.nes.restore(&data))
-            .map_err(|e| MobileError::SaveState {
-                reason: e.to_string(),
-            })?;
-        // A whole snapshot replaced whatever a contained panic left behind.
-        g.frozen = false;
-        // The restore overwrote the core's controller latch with the snapshot's
-        // state. Before v2.7.4 the host masks were re-applied here; they now
-        // live outside the lock and every frame latches them before it runs
-        // (MOB-01), so a held button survives the load with no step here.
-        // A re-latch at this point was measured redundant: removing it left
-        // every test green, because nothing emulates between the two.
-        drop(g);
-        Ok(())
+        resume::load(self, &data, &|_, _| true).map(drop)
     }
 
     /// v2.7.4 (frontend audit MOB-05) — whether the cartridge's header sets
@@ -2098,8 +2116,8 @@ impl NesController {
             .map_or_else(|| g.nes.disk_image_bytes(), |held| held.image.clone())
     }
 
-    /// v2.9.7 — whether the game has written to the disk since the last
-    /// [`Self::clear_disk_dirty`]; the host's cue to save
+    /// v2.9.7 — whether the game has written to the disk, or (v3.8.3) a state brought
+    /// another one, since the last [`Self::clear_disk_dirty`]; the host's cue to save
     /// [`Self::disk_image_bytes`].
     pub fn disk_is_dirty(&self) -> bool {
         let g = self.lock();
@@ -2111,9 +2129,10 @@ impl NesController {
     /// v2.9.7 — clear the disk's dirty flag after the host saved the image.
     pub fn clear_disk_dirty(&self) {
         let mut g = self.lock();
-        match &mut g.disk_held {
-            Some(held) => held.dirty = false,
-            None => g.nes.clear_disk_dirty(),
+        if let Some(held) = &mut g.disk_held {
+            held.dirty = false;
+        } else {
+            g.nes.clear_disk_dirty();
         }
     }
 
@@ -2289,6 +2308,14 @@ impl NesController {
     /// The number of frames emulated since power-on.
     pub fn frame(&self) -> u64 {
         self.lock().nes.frame()
+    }
+
+    /// How long one frame of the loaded game lasts, in nanoseconds (v3.8.3): the pace
+    /// to run it at. A PAL or a Dendy console draws 50 pictures a second and an NTSC
+    /// one 60; both apps ran every game at 60 until v3.8.3.
+    pub fn frame_period_nanos(&self) -> u64 {
+        let period = self.lock().nes.frame_duration();
+        u64::try_from(period.as_nanos()).unwrap_or(u64::MAX)
     }
 
     /// The host audio sample rate (Hz) the core is producing samples for.
@@ -2656,6 +2683,8 @@ impl NesController {
         // keeps its existing hardcore flag (`ensure_ra` only uses the seed on
         // creation). Hardcore is set explicitly via `ra_init` / `ra_set_hardcore`.
         ensure_ra(&mut g, false).begin_login_password(&user, &password);
+        // The account before it, if any, is out as of now, and so is its hardcore.
+        settle_ra(&mut g);
         drop(g);
     }
 
@@ -2669,6 +2698,22 @@ impl NesController {
         // v3.8.2 — the token is a saved one, so hardcore, if wanted, counts from now
         // if the game has only just been opened, and else once it is accepted.
         start_ra_hardcore_if_due(&mut g);
+        // As above, or the token was refused at once.
+        settle_ra(&mut g);
+        drop(g);
+    }
+
+    /// Let the server's answers in while the game is paused, for a login that is made
+    /// in the settings (v3.8.3). A frame does the same. No emulated time passes: until
+    /// v3.8.3 the iOS app ran a frame four times a second for it, so that the game
+    /// went on behind the settings and a recording got frames nobody had played.
+    pub fn ra_poll(&self) {
+        let mut g = self.lock();
+        if netplay_owns_timeline(&g) {
+            poll_ra_in_netplay(&mut g);
+        } else {
+            idle_ra(&mut g);
+        }
         drop(g);
     }
 
@@ -2882,49 +2927,69 @@ impl NesController {
     // host/join handshake is wired here (the joiner dials the host's IP:port;
     // the host listens and adopts the joiner from its first `Sync`).
 
-    /// Host a 2-player session: bind `0.0.0.0:local_port` and **listen** as
-    /// player 0 (P1), learning the joiner's address from its first valid `Sync`.
+    /// Host a session on this network: bind `0.0.0.0:local_port` and **listen** as
+    /// player 0 (P1), learning each joiner's address from its first valid `Sync`.
     /// Returns the actual bound local port (pass `local_port = 0` to let the OS
     /// pick one, then share the returned port + this device's LAN IP with the
-    /// joiner). Any previous session is dropped.
+    /// others).
     ///
-    /// `num_players` is clamped into `2..=4`; the direct-IP UDP handshake here
-    /// completes the **first** joiner (a 2-player link). The N-player rollback
-    /// core + determinism proof live in `rustynes-netplay`; the multi-joiner UDP
-    /// roster handshake (3-4 players) is a deferred follow-up — the selected
-    /// count is still recorded so the Four Score wiring is in place once it
-    /// lands. STUN/TURN is out of scope.
+    /// `num_players` is clamped into `2..=4`. With three or four (v3.8.3) the session
+    /// begins when all have joined, everyone sends to everyone, and the Four Score is
+    /// plugged in. Each device plays one player. Until v3.8.3 the number was taken
+    /// and ignored: every session was for two.
+    ///
+    /// A previous session ends only once the new one is sure to start (v3.8.3), so a
+    /// port that is taken costs nobody their match.
     ///
     /// # Errors
     /// [`MobileError::Netplay`] if the socket bind fails.
     pub fn np_host(&self, local_port: u16, num_players: u8) -> Result<u16, MobileError> {
+        let failed = |e: std::io::Error| MobileError::Netplay {
+            reason: format!("host bind failed: {e}"),
+        };
         let mut g = self.lock();
         refuse_on_cabinet(&g, "netplay")?;
         refuse_netplay_during_movie(&g)?;
-        let rom_hash = next_session_identity(&mut g);
         let local = SocketAddr::from(([0, 0, 0, 0], local_port));
-        let conn = NetplayConnection::host(local, rom_hash).map_err(|e| MobileError::Netplay {
-            reason: format!("host bind failed: {e}"),
-        })?;
+        // The same port again is this device's own, so the session on it goes first.
+        if local_port != 0 && local_port == g.netplay_port {
+            g.netplay = None;
+            g.netplay_ended = None;
+            // Nor is anything else of it left, should the port not be had again.
+            g.netplay_port = 0;
+            g.netplay_error = None;
+            g.netplay_desync = false;
+            g.netplay_last_stalled = false;
+            g.netplay_relayed = false;
+        }
+        let socket = UdpSocket::bind(local).map_err(failed)?;
+        socket.set_nonblocking(true).map_err(failed)?;
         // Resolve the ephemeral `:0` port to the concrete one the OS picked so
         // the host can show "share this port with the joiner".
-        let bound = conn
-            .transport()
-            .local_addr()
-            .map_or(local_port, |a| a.port());
-        let _ = num_players; // recorded conceptually; the 2-player handshake is wired.
-        g.netplay = Some(NetplaySession::Connecting(Box::new(conn), true));
-        g.netplay_error = None;
-        g.netplay_desync = false;
-        g.netplay_last_stalled = true;
-        g.netplay_relayed = false;
+        let bound = socket.local_addr().map_or(local_port, |a| a.port());
+        let identity = next_session_identity(&mut g);
+        let players = num_players.clamp(2, 4);
+        let session = if players > 2 {
+            // Its own address in the roster is the unspecified one it is bound to:
+            // each joiner puts the address it dialled there.
+            let own = SocketAddr::from(([0, 0, 0, 0], bound));
+            let host = MeshHost::from_socket(socket, own, players, identity).map_err(failed)?;
+            NetplaySession::MeshHosting(Box::new(host.with_timeout(NP_GATHER_TIMEOUT)))
+        } else {
+            let transport = UdpTransport::from_socket_opt(socket, None).map_err(failed)?;
+            let conn = NetplayConnection::with_transport(transport, identity);
+            NetplaySession::Connecting(Box::new(conn), true)
+        };
+        install_session(&mut g, session);
+        g.netplay_port = bound;
         drop(g);
         Ok(bound)
     }
 
     /// Join a session hosted at `address` (a `host:port` string, e.g.
     /// `192.168.1.50:7000`): bind an ephemeral local port and begin the
-    /// handshake as player 1 (P2). Any previous session is dropped.
+    /// handshake. The host says how many play and which player this is. A previous
+    /// session ends once this one is sure to start.
     ///
     /// # Errors
     /// [`MobileError::Netplay`] if `address` is not a valid `host:port`, or the
@@ -2945,24 +3010,26 @@ impl NesController {
             .ok_or_else(|| MobileError::Netplay {
                 reason: format!("host:port '{address}' resolved to no addresses"),
             })?;
+        let failed = |e: std::io::Error| MobileError::Netplay {
+            reason: format!("connect failed: {e}"),
+        };
         let mut g = self.lock();
         // Repeated under the guard that installs the session: the checks
         // above were made under guards released before the DNS lookup, and a
         // movie can start in between (#583 review, CodeRabbit).
         refuse_on_cabinet(&g, "netplay")?;
         refuse_netplay_during_movie(&g)?;
-        let rom_hash = next_session_identity(&mut g);
         let local = SocketAddr::from(([0, 0, 0, 0], 0));
-        let conn = NetplayConnection::connect(local, remote, rom_hash).map_err(|e| {
-            MobileError::Netplay {
-                reason: format!("connect failed: {e}"),
-            }
-        })?;
-        g.netplay = Some(NetplaySession::Connecting(Box::new(conn), false));
-        g.netplay_error = None;
-        g.netplay_desync = false;
-        g.netplay_last_stalled = true;
-        g.netplay_relayed = false;
+        let socket = UdpSocket::bind(local).map_err(failed)?;
+        // The last thing that can fail with nothing wrong in the match that runs.
+        socket.set_nonblocking(true).map_err(failed)?;
+        let identity = next_session_identity(&mut g);
+        // Player 1 until the host has answered.
+        let joiner = MeshJoiner::from_socket(socket, remote, 1, identity)
+            .map_err(failed)?
+            .with_timeout(NP_HANDSHAKE_TIMEOUT)
+            .with_gather_timeout(NP_GATHER_TIMEOUT);
+        install_session(&mut g, NetplaySession::Joining(Box::new(joiner)));
         drop(g);
         Ok(())
     }
@@ -2972,19 +3039,24 @@ impl NesController {
     /// **6-char room code** to share with the joiner. NAT traversal (STUN
     /// hole-punch, with the optional TURN fallback in `cfg`) runs as the host
     /// loop drives [`Self::np_advance_frame`]; poll [`Self::np_status`] for the
-    /// `Negotiating` sub-step. Any previous session is dropped.
+    /// `Negotiating` sub-step. A previous session ends once this one is sure to
+    /// start.
     ///
-    /// `num_players` is clamped into `2..=4`; the room-code path here completes
-    /// the **first** joiner (a 2-player link), mirroring `np_host`. Unlike
-    /// `np_host` (direct-IP / LAN), this path traverses NAT, so it works across
-    /// the internet — at the cost of a reachable signaling relay (and a TURN
-    /// relay for symmetric NATs).
+    /// A room is for two (v3.8.3 says so to the relay as well): the traversal finds
+    /// a way to one other device. Three or four play on one network, through
+    /// [`Self::np_host`]. More than two are refused rather than ignored; fewer mean two.
     ///
     /// # Errors
-    /// [`MobileError::Netplay`] if the local UDP socket bind fails. (Signaling /
+    /// [`MobileError::Netplay`] for more than two players, or if the local UDP socket
+    /// bind fails. (Signaling /
     /// STUN / punch failures surface later as the session moving to `Error` —
     /// poll [`Self::np_status`].)
     pub fn np_host_room(&self, num_players: u8, cfg: NpNetConfig) -> Result<String, MobileError> {
+        if num_players > 2 {
+            return Err(MobileError::Netplay {
+                reason: "a room is for two players; three or four play on one network".into(),
+            });
+        }
         // v2.7.4 (audit MOB-09): resolve the TURN host BEFORE taking the lock.
         // `to_nat_config` does a blocking DNS lookup, and under the lock it
         // stalled the emulation thread's next frame for as long as DNS took.
@@ -2992,24 +3064,18 @@ impl NesController {
         let mut g = self.lock();
         refuse_on_cabinet(&g, "netplay")?;
         refuse_netplay_during_movie(&g)?;
-        let rom_hash = next_session_identity(&mut g);
-        let players = num_players.clamp(2, 4);
+        let socket = NatConnect::open_socket().map_err(|e| MobileError::Netplay {
+            reason: format!("host room failed: {e}"),
+        })?;
+        let identity = next_session_identity(&mut g);
         // Seed the room-code + STUN-transaction PRNG from a non-deterministic
         // source so two concurrent hosts don't collide on a room code. This is
         // host-side orchestration, NOT emulator state, so it does not touch the
         // determinism contract (the ROM + input + seed that the core consumes
         // are untouched).
         let seed = nondeterministic_seed();
-        let (nat, room) = NatConnect::host(players, rom_hash, nat_cfg, seed).map_err(|e| {
-            MobileError::Netplay {
-                reason: format!("host room failed: {e}"),
-            }
-        })?;
-        g.netplay = Some(NetplaySession::Negotiating(Box::new(nat), true));
-        g.netplay_error = None;
-        g.netplay_desync = false;
-        g.netplay_last_stalled = true;
-        g.netplay_relayed = false;
+        let (nat, room) = NatConnect::host_on(socket, 2, identity, nat_cfg, seed);
+        install_session(&mut g, NetplaySession::Negotiating(Box::new(nat), true));
         drop(g);
         Ok(room)
     }
@@ -3018,31 +3084,34 @@ impl NesController {
     /// to the signaling relay, announce the loaded ROM's hash, and begin NAT
     /// traversal as player 1 (P2). Drive [`Self::np_advance_frame`] and poll
     /// [`Self::np_status`] for the `Negotiating` sub-step; on success the session
-    /// converges on `Connecting` → `InGame`. Any previous session is dropped.
+    /// converges on `Connecting` → `InGame`. A previous session ends once this one is
+    /// sure to start.
     ///
     /// # Errors
-    /// [`MobileError::Netplay`] if the local UDP socket bind fails. (A wrong
-    /// code, an unreachable relay, or a failed traversal surface later as the
-    /// session moving to `Error`.)
+    /// [`MobileError::Netplay`] if `room_code` is not one (v3.8.3: read before
+    /// anything else, so that a mistyped one ends no match), or if the local UDP
+    /// socket bind fails. (A code nobody hosts, an unreachable relay, or a failed
+    /// traversal surface later as the session moving to `Error`.)
     pub fn np_join_room(&self, room_code: String, cfg: NpNetConfig) -> Result<(), MobileError> {
+        let room =
+            rustynes_netplay::parse_room_code(&room_code).ok_or_else(|| MobileError::Netplay {
+                reason: "that is not a room code: it has six letters and digits, and never \
+                         0, O, 1, I or L"
+                    .into(),
+            })?;
         // v2.7.4 (MOB-09): the TURN DNS lookup runs before the lock; see
         // `np_host_room`.
         let nat_cfg = cfg.to_nat_config();
         let mut g = self.lock();
         refuse_on_cabinet(&g, "netplay")?;
         refuse_netplay_during_movie(&g)?;
-        let rom_hash = next_session_identity(&mut g);
-        let seed = nondeterministic_seed();
-        let nat = NatConnect::join(&room_code, rom_hash, nat_cfg, seed).map_err(|e| {
-            MobileError::Netplay {
-                reason: format!("join room failed: {e}"),
-            }
+        let socket = NatConnect::open_socket().map_err(|e| MobileError::Netplay {
+            reason: format!("join room failed: {e}"),
         })?;
-        g.netplay = Some(NetplaySession::Negotiating(Box::new(nat), false));
-        g.netplay_error = None;
-        g.netplay_desync = false;
-        g.netplay_last_stalled = true;
-        g.netplay_relayed = false;
+        let identity = next_session_identity(&mut g);
+        let seed = nondeterministic_seed();
+        let nat = NatConnect::join_on(socket, &room, identity, nat_cfg, seed);
+        install_session(&mut g, NetplaySession::Negotiating(Box::new(nat), false));
         drop(g);
         Ok(())
     }
@@ -3081,6 +3150,8 @@ impl NesController {
                     Some(NetplaySession::Connecting(conn, is_host)) => {
                         np_tick_connecting(g, *conn, is_host)
                     }
+                    Some(NetplaySession::MeshHosting(host)) => np_tick_mesh_hosting(g, host),
+                    Some(NetplaySession::Joining(joiner)) => np_tick_joining(g, joiner),
                     Some(NetplaySession::InGame(session, is_host)) => {
                         np_tick_in_game(g, *session, is_host, local_mask)
                     }
@@ -3202,6 +3273,41 @@ impl NesController {
                 message: String::new(),
                 detail: String::new(),
                 relayed: g.netplay_relayed,
+            },
+            Some(NetplaySession::MeshHosting(host)) => NpStatus {
+                phase: NpPhase::Connecting,
+                is_host: true,
+                num_players: host.num_players(),
+                ping_ms: None,
+                current_frame: 0,
+                confirmed_frame: None,
+                stalled: g.netplay_last_stalled,
+                desync: false,
+                message: String::new(),
+                detail: format!(
+                    "{} of {} players",
+                    host.joiners_ready() + 1,
+                    host.num_players()
+                ),
+                relayed: false,
+            },
+            // How many play is not known before the host has answered.
+            Some(NetplaySession::Joining(joiner)) => NpStatus {
+                phase: NpPhase::Connecting,
+                is_host: false,
+                num_players: 2,
+                ping_ms: None,
+                current_frame: 0,
+                confirmed_frame: None,
+                stalled: g.netplay_last_stalled,
+                desync: false,
+                message: String::new(),
+                detail: if joiner.host_answered() {
+                    "waiting for the other players".into()
+                } else {
+                    String::new()
+                },
+                relayed: false,
             },
             Some(NetplaySession::InGame(session, is_host)) => NpStatus {
                 phase: NpPhase::InGame,
@@ -3767,6 +3873,23 @@ fn post_frame_ra(g: &mut Inner) {
     settle_ra(g);
 }
 
+/// v3.8.3 — let the server's answers in while no frame runs.
+fn idle_ra(g: &mut Inner) {
+    let Inner {
+        nes, ra: Some(ra), ..
+    } = g
+    else {
+        return;
+    };
+    let reset = ra.idle(&mut |a| nes.cpu_bus_peek(a));
+    ra.refresh_views();
+    ra.expire_toasts();
+    if reset {
+        power_cycle_for_ra(g);
+    }
+    settle_ra(g);
+}
+
 /// v3.8.2 — let a login that was under way when the session began be answered, and end
 /// the hardcore of one that is refused. No achievement is evaluated: a rollback may
 /// take the frame back.
@@ -3884,32 +4007,10 @@ fn np_tick_connecting(g: &mut Inner, mut conn: NetplayConnection, is_host: bool)
     match conn.pump(0) {
         ConnectionState::Connecting => {
             g.netplay = Some(NetplaySession::Connecting(Box::new(conn), is_host));
-            NpTick::STALLED
         }
         ConnectionState::Synced => {
-            // CRITICAL for cross-peer determinism: power-cycle to the cold boot
-            // so the session's frame-0 checkpoint matches on every peer (see the
-            // desktop `netplay_ui::tick_connecting`). v2.9.0: with cleared save
-            // RAM too -- a power cycle now keeps battery RAM, and each peer's
-            // own save would differ (CodeRabbit on #561) -- and with the
-            // player's save held, so the session's RAM never reaches the host's
-            // `.sav` (`Inner::battery_held`).
-            NesController::hold_saves(g);
-            rustynes_core::power_on_for_movie(&mut g.nes);
-            let transport = conn.into_transport();
-            let config = SessionConfig {
-                local_player: u8::from(!is_host), // host = 0 (P1), joiner = 1 (P2).
-                ..SessionConfig::default()
-            };
-            let rom_hash = rustynes_netplay::SessionIdentity::of(&g.nes);
-            let mut session = RollbackSession::new(config, transport, rom_hash);
-            if g.netplay_forensics {
-                session.enable_forensics(rustynes_netplay::ForensicsConfig::default());
-            }
-            g.netplay_ended = None;
-            g.netplay_stalled_ticks = 0;
-            g.netplay = Some(NetplaySession::InGame(Box::new(session), is_host));
-            NpTick::STALLED
+            let local_player = u8::from(!is_host); // host = 0 (P1), joiner = 1 (P2).
+            enter_game(g, Box::new(conn.into_transport()), 2, local_player);
         }
         ConnectionState::Disconnected => {
             let why = match conn.disconnect_reason() {
@@ -3934,9 +4035,83 @@ fn np_tick_connecting(g: &mut Inner, mut conn: NetplayConnection, is_host: bool)
             };
             g.netplay = None;
             g.netplay_error = Some(why);
-            NpTick::STALLED
         }
     }
+    NpTick::STALLED
+}
+
+/// Begin the match over `transport`, as player `local_player` of `num_players`.
+fn enter_game(g: &mut Inner, transport: SessionTransport, num_players: u8, local_player: u8) {
+    // CRITICAL for cross-peer determinism: power-cycle to the cold boot
+    // so the session's frame-0 checkpoint matches on every peer (see the
+    // desktop `netplay_ui::enter_game`). v2.9.0: with cleared save
+    // RAM too -- a power cycle now keeps battery RAM, and each peer's
+    // own save would differ (CodeRabbit on #561) -- and with the
+    // player's save held, so the session's RAM never reaches the host's
+    // `.sav` (`Inner::battery_held`).
+    NesController::hold_saves(g);
+    rustynes_core::power_on_for_movie(&mut g.nes);
+    let config = SessionConfig {
+        num_players,
+        local_player,
+        ..SessionConfig::default()
+    };
+    let identity = rustynes_netplay::SessionIdentity::of(&g.nes);
+    let mut session = RollbackSession::new(config, transport, identity);
+    if g.netplay_forensics {
+        session.enable_forensics(rustynes_netplay::ForensicsConfig::default());
+    }
+    g.netplay_ended = None;
+    g.netplay_stalled_ticks = 0;
+    g.netplay = Some(NetplaySession::InGame(Box::new(session), local_player == 0));
+}
+
+/// Why a session of several players, or a joiner's handshake, did not come about.
+fn mesh_failure(e: &MeshError, host_answered: Option<bool>) -> String {
+    match (e, host_answered) {
+        (MeshError::Timeout, Some(true)) => {
+            "the host stopped answering, or its other players did not all join in time".into()
+        }
+        (MeshError::Timeout, Some(false)) => "handshake timed out (no peer answered)".into(),
+        (MeshError::Timeout, None) => "the other players did not all join in time".into(),
+        (MeshError::RomMismatch, _) => "peer is running a different ROM".into(),
+        (MeshError::ConfigMismatch, _) => {
+            "peer runs this ROM with different emulation settings; match them and reconnect".into()
+        }
+        (MeshError::EmulatorMismatch { .. }, _) => e.to_string(),
+    }
+}
+
+/// Gather the players of a session hosted for three or four, one tick.
+fn np_tick_mesh_hosting(g: &mut Inner, mut host: Box<MeshHost>) -> NpTick {
+    match host.pump() {
+        Ok(None) => g.netplay = Some(NetplaySession::MeshHosting(host)),
+        Ok(Some(transport)) => enter_game(g, Box::new(transport), host.num_players(), 0),
+        Err(e) => g.netplay_error = Some(mesh_failure(&e, None)),
+    }
+    NpTick::STALLED
+}
+
+/// Wait for the host's answer, one tick.
+fn np_tick_joining(g: &mut Inner, mut joiner: Box<MeshJoiner>) -> NpTick {
+    match joiner.pump() {
+        Ok(None) => g.netplay = Some(NetplaySession::Joining(joiner)),
+        Ok(Some(transport)) => {
+            let (num, local) = (joiner.num_players(), joiner.my_player());
+            // `MeshJoiner` refuses a roster that puts this device out of range. This
+            // is the second check, because `RollbackSession::new` only
+            // `debug_assert!`s it, and a release build would index out of range.
+            if (2..=4).contains(&num) && local < num {
+                enter_game(g, Box::new(transport), num, local);
+            } else {
+                g.netplay_error = Some(format!(
+                    "the host's roster is unusable (player {local} of {num})"
+                ));
+            }
+        }
+        Err(e) => g.netplay_error = Some(mesh_failure(&e, Some(joiner.host_answered()))),
+    }
+    NpTick::STALLED
 }
 
 /// v3.8.2 — how many ticks in a row a match may stand still before it ends with a
@@ -3954,7 +4129,7 @@ const NP_SILENT_TICKS: u32 = 300;
 /// session out.
 fn np_tick_in_game(
     g: &mut Inner,
-    mut session: RollbackSession<UdpTransport>,
+    mut session: RollbackSession<SessionTransport>,
     is_host: bool,
     local_mask: u8,
 ) -> NpTick {
@@ -4115,14 +4290,28 @@ fn settle_player(g: &mut Inner) {
 
 /// Make way for a new netplay session, and say who we are in it. The previous one is
 /// dropped first, so that what waited for it counts.
+///
+/// Whoever calls this has everything that could still fail behind them (v3.8.3): the
+/// room code is read and the socket is open. Before, a mistyped code or a port that
+/// was taken ended the match that ran, and a desync report nobody had collected.
 fn next_session_identity(g: &mut Inner) -> rustynes_netplay::SessionIdentity {
     g.netplay = None;
     g.netplay_error = None;
     g.netplay_last_stalled = false;
     g.netplay_relayed = false;
     g.netplay_ended = None;
+    // That port goes with the session it was opened for. Kept, a later try to host on it
+    // took the running match for the one that has it.
+    g.netplay_port = 0;
     settle_player(g);
     rustynes_netplay::SessionIdentity::of(&g.nes)
+}
+
+/// Put a new session in the place that [`next_session_identity`] has cleared.
+fn install_session(g: &mut Inner, session: NetplaySession) {
+    g.netplay = Some(session);
+    g.netplay_desync = false;
+    g.netplay_last_stalled = true;
 }
 
 /// Put the codes that wait into the console, if it may have them by now. Asked
@@ -4528,7 +4717,7 @@ mod tests {
     /// A minimal NROM-128 (mapper 0) image: 16 KiB PRG + 8 KiB CHR with the
     /// reset vector pointing at a tight `JMP $8000` loop, enough to boot and
     /// tick frames deterministically without any commercial ROM.
-    fn tiny_nrom() -> Vec<u8> {
+    pub fn tiny_nrom() -> Vec<u8> {
         let mut rom = vec![0u8; 16 + 16 * 1024 + 8 * 1024];
         rom[0..4].copy_from_slice(b"NES\x1a");
         rom[4] = 1; // 1 x 16 KiB PRG
@@ -4638,7 +4827,7 @@ mod tests {
     /// An NROM whose header sets the battery bit (flags 6 bit 1) and whose
     /// program writes its save RAM every frame: `LDA #$A5; STA $6000;
     /// INC $6001; JMP $C005`. `battery: false` clears the bit.
-    fn battery_nrom(battery: bool) -> Vec<u8> {
+    pub fn battery_nrom(battery: bool) -> Vec<u8> {
         let mut v = b"NES\x1A".to_vec();
         v.extend_from_slice(&[1, 1, if battery { 0x02 } else { 0 }, 0]);
         v.resize(16, 0);
@@ -4759,7 +4948,7 @@ mod tests {
     /// A disk game that writes for ever, and its BIOS: disk I/O on, the drive in
     /// write mode with the motor on, then $AB to the write register again and
     /// again. Every byte stored marks the disk dirty.
-    fn disk_writing_game() -> (Arc<NesController>, Vec<u8>) {
+    pub fn disk_writing_game() -> (Arc<NesController>, Vec<u8>) {
         let mut bios = synthetic_fds_bios();
         bios[..18].copy_from_slice(&[
             0xA9, 0x01, 0x8D, 0x23, 0x40, // LDA #$01; STA $4023
@@ -4777,16 +4966,19 @@ mod tests {
     }
 
     /// A session's disk: one with another last byte, and written to.
-    fn put_other_disk_in(ctrl: &NesController, bios: &[u8]) {
+    pub fn put_other_disk_in(ctrl: &NesController, bios: &[u8]) {
         let mut other = synthetic_fds_disk(1);
         *other.last_mut().expect("disk") = 0x5A;
         let mut theirs = Nes::from_disk(&other, bios).expect("disk");
         theirs.set_rom_identity(*ctrl.lock().nes.rom_sha256());
-        ctrl.lock().nes.restore(&theirs.snapshot()).expect("state");
+        let mut g = ctrl.lock();
+        g.nes.restore(&theirs.snapshot()).expect("state");
+        g.nes.clear_disk_dirty(); // what counts below is the game's own write
+        drop(g);
         run_until_disk_dirty(ctrl);
     }
 
-    fn run_until_disk_dirty(ctrl: &NesController) {
+    pub fn run_until_disk_dirty(ctrl: &NesController) {
         for _ in 0..600 {
             if ctrl.lock().nes.disk_is_dirty() {
                 return;
@@ -5937,7 +6129,7 @@ mod tests {
 
     /// A fwNES-headed disk image with `sides` sides, each opening with the
     /// disk-info block signature -- the only part the container parser needs.
-    fn synthetic_fds_disk(sides: u8) -> Vec<u8> {
+    pub fn synthetic_fds_disk(sides: u8) -> Vec<u8> {
         const SIDE: usize = 65_500;
         let mut disk = vec![0u8; 16 + usize::from(sides) * SIDE];
         disk[..4].copy_from_slice(b"FDS\x1A");
@@ -5978,7 +6170,7 @@ mod tests {
     /// each a `JMP $8000` idle loop) and 8 KiB CHR-RAM. The same shape the
     /// core's snapshot bench builds; no commercial dump is needed because the
     /// NES 2.0 header alone routes the image to the cabinet.
-    fn synthetic_dual_cabinet() -> Vec<u8> {
+    pub fn synthetic_dual_cabinet() -> Vec<u8> {
         let mut rom = vec![0u8; 16 + 0x10000];
         rom[0..4].copy_from_slice(b"NES\x1a");
         rom[4] = 0x04; // 4 x 16 KiB PRG
@@ -6625,25 +6817,234 @@ mod tests {
         (host, host_port)
     }
 
-    /// A new session starts from nothing: what the one before left for the status line
-    /// and its ended session are gone even when the new one cannot start.
+    /// The pace is the machine's own: what the console plays in a second of it is a
+    /// second of sound.
     #[test]
-    fn a_session_that_cannot_start_shows_nothing_of_the_one_before() {
-        use std::net::{Ipv4Addr, UdpSocket};
-
-        let (host, _) = host_of_a_desynced_session();
-        {
-            let mut g = host.lock();
-            g.netplay_last_stalled = true;
-            g.netplay_relayed = true;
+    fn a_game_is_paced_at_its_own_regions_rate() {
+        for (region, frames) in [(0u8, 601), (1, 500), (3, 500)] {
+            let mut rom = tiny_nrom();
+            rom[7] = 0x08; // NES 2.0
+            rom[12] = region;
+            let ctrl = NesController::new(rom, DEFAULT_SAMPLE_RATE).expect("load");
+            let period = ctrl.frame_period_nanos();
+            let ten_seconds = 10_000_000_000 / period;
+            assert!(ten_seconds.abs_diff(frames) <= 1, "{region}: {ten_seconds}");
+            for _ in 0..10 {
+                ctrl.step_frame();
+            }
+            let _ = ctrl.drain_audio();
+            let mut samples = 0;
+            for _ in 0..200 {
+                ctrl.step_frame();
+                samples += ctrl.drain_audio().len() as u64;
+            }
+            let played = samples * 1_000_000_000 / u64::from(DEFAULT_SAMPLE_RATE);
+            let paced = 200 * period;
+            // The core's Dendy sound is 0.9 % short of its frames: it is made with the NTSC
+            // clock (`T-DENDY-AUDIO-CLOCK`). The app's rate control takes that up.
+            let slack = if region == 3 { 100 } else { 1000 };
+            assert!(
+                played.abs_diff(paced) < paced / slack,
+                "{region}: {played} ns of sound, {paced} ns of frames"
+            );
         }
+    }
+
+    /// `T-RA-LOGIN-FOLLOWUPS`: a login made in the settings while the game is paused is
+    /// answered, and no emulated time passes for it.
+    #[test]
+    fn a_login_is_answered_while_the_game_stands_still() {
+        let ctrl = NesController::new(tiny_nrom(), DEFAULT_SAMPLE_RATE).expect("load");
+        use_server(&ctrl, &FakeServer::default());
+        ctrl.movie_record_from_power_on();
+        for _ in 0..3 {
+            ctrl.step_frame();
+        }
+        let _ = ctrl.drain_audio();
+        let at = |c: &NesController| moment(&c.lock().nes);
+        let before = at(&ctrl);
+        ctrl.ra_login_token("bob".into(), "tok".into());
+        for _ in 0..500 {
+            if ctrl.ra_login_status() != RaLoginStatus::LoggingIn {
+                break;
+            }
+            ctrl.ra_poll();
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        assert_eq!(ctrl.ra_login_status(), RaLoginStatus::LoggedIn);
+        assert_eq!(at(&ctrl), before);
+        assert_eq!(ctrl.drain_audio(), [0.0f32; 0]);
+        let movie = rustynes_core::Movie::deserialize(&ctrl.movie_stop_recording()).expect("movie");
+        assert_eq!(movie.len(), 3);
+    }
+
+    /// A new session starts from nothing: what the one before left for the status line
+    /// and its ended session are gone. One that cannot start takes nothing away
+    /// (`T-NETPLAY-MOBILE-REPLACE-ORDER`).
+    #[test]
+    fn a_session_that_cannot_start_leaves_what_there_was() {
+        use std::net::Ipv4Addr;
+
+        let (host, port) = host_of_a_desynced_session();
         let taken = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).unwrap();
         host.np_host(taken.local_addr().unwrap().port(), 2)
             .expect_err("the port is taken");
-        assert!(host.lock().netplay.is_none());
-        assert!(!host.lock().netplay_last_stalled);
-        assert!(!host.lock().netplay_relayed);
+        assert!(
+            host.lock().netplay_ended.is_some(),
+            "the report can still be collected"
+        );
+        {
+            let mut g = host.lock();
+            g.netplay_last_stalled = false;
+            g.netplay_relayed = true;
+            g.netplay_desync = true;
+        }
+        // A port that a session here once had, and another program has now, is not
+        // this device's own any more.
+        host.np_host(0, 2).expect("hosts");
+        let once = host.lock().netplay_port;
+        assert_ne!(once, 0);
+        host.np_join(format!("127.0.0.1:{port}")).expect("joins");
+        let _others = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, once)).expect("it is free");
+        host.np_host(once, 2).expect_err("the port is taken");
+        assert!(host.lock().netplay.is_some(), "the match that runs goes on");
+        let (host, port) = host_of_a_desynced_session();
+        // The port the ended session still has is this device's own.
+        assert_eq!(host.np_host(port, 2).expect("hosts again"), port);
+        let status = host.np_status();
+        assert!(status.stalled && !status.relayed && !status.desync);
         assert!(host.lock().netplay_ended.is_none());
+        // Another game has no use for the report of this one.
+        let (host, _) = host_of_a_desynced_session();
+        host.load_rom(tiny_nrom(), DEFAULT_SAMPLE_RATE)
+            .expect("load");
+        assert!(host.lock().netplay_ended.is_none());
+    }
+
+    /// Bring `all` into their game and let it run: `true` once everyone is in.
+    fn play_together(all: &[&Arc<NesController>], frames: usize) -> bool {
+        let playing = |c: &&Arc<NesController>| c.np_status().phase == NpPhase::InGame;
+        for _ in 0..1500 {
+            if all.iter().all(playing) {
+                break;
+            }
+            for c in all {
+                c.np_advance_frame(0);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        for i in 0..frames {
+            for (n, c) in all.iter().enumerate() {
+                c.np_advance_frame(1 << ((i + n) % 8));
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        all.iter().all(playing)
+    }
+
+    /// `T-NETPLAY-MOBILE-ROOM-CODE-CHECK`, `T-NETPLAY-MOBILE-REPLACE-ORDER`: a match
+    /// that runs goes on after a mistyped code and after a port that is taken.
+    #[test]
+    fn a_refused_start_does_not_end_the_match_that_runs() {
+        use std::net::Ipv4Addr;
+
+        let host = NesController::new(tiny_nrom(), DEFAULT_SAMPLE_RATE).expect("host load");
+        let join = NesController::new(tiny_nrom(), DEFAULT_SAMPLE_RATE).expect("join load");
+        let port = host.np_host(0, 2).expect("host bind");
+        join.np_join(format!("127.0.0.1:{port}")).expect("join");
+        assert!(play_together(&[&host, &join], 30));
+
+        let cfg = NpNetConfig {
+            stun_servers: Vec::new(),
+            signaling_url: "ws://127.0.0.1:1".into(),
+            turn_url: None,
+            turn_user: None,
+            turn_secret: None,
+        };
+        let taken = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).unwrap();
+        let taken = taken.local_addr().unwrap().port();
+        for (what, refused) in [
+            ("code", join.np_join_room("BAD!".into(), cfg.clone()).err()),
+            (
+                "code",
+                join.np_join_room("ABCDE0".into(), cfg.clone()).err(),
+            ),
+            ("two players", join.np_host_room(3, cfg).err()),
+            ("bind", join.np_host(taken, 2).err()),
+            ("invalid", join.np_join("nowhere".into()).err()),
+        ] {
+            let why = refused.unwrap_or_else(|| panic!("{what}: it started"));
+            assert!(why.to_string().contains(what), "{what}: {why}");
+        }
+        let before = join.np_status().current_frame;
+        assert!(play_together(&[&host, &join], 30), "still in it");
+        assert!(join.np_status().current_frame > before);
+    }
+
+    /// A match has the colours of the game before it, the player's own palette included.
+    #[test]
+    fn a_match_is_drawn_with_the_players_palette() {
+        let host = NesController::new(tiny_nrom(), DEFAULT_SAMPLE_RATE).expect("host load");
+        let join = NesController::new(tiny_nrom(), DEFAULT_SAMPLE_RATE).expect("join load");
+        host.step_frame();
+        assert_eq!(
+            host.framebuffer_bytes()[..3],
+            default_palette_argb()[0].to_be_bytes()[1..]
+        );
+        let mut palette = vec![0u8; 192];
+        palette[..3].copy_from_slice(&[0xFE, 0x01, 0x23]);
+        host.load_palette(palette).expect("a palette");
+        let port = host.np_host(0, 2).expect("host bind");
+        join.np_join(format!("127.0.0.1:{port}")).expect("join");
+        assert!(play_together(&[&host, &join], 30));
+        assert_eq!(host.framebuffer_bytes()[..4], [0xFE, 0x01, 0x23, 0xFF]);
+        assert_eq!(host.framebuffer_bytes().len(), 256 * 240 * 4);
+    }
+
+    /// `T-NETPLAY-MESH-NATIVE` on phones: three and four devices, each its own player.
+    #[test]
+    fn three_and_four_players_stay_in_sync() {
+        for players in [3u8, 4] {
+            let load = || NesController::new(tiny_nrom(), DEFAULT_SAMPLE_RATE).expect("load");
+            let host = load();
+            let port = host.np_host(0, players).expect("host bind");
+            let status = host.np_status();
+            assert_eq!(status.num_players, players);
+            assert_eq!(status.detail, format!("1 of {players} players"));
+            let guests: Vec<_> = (1..players).map(|_| load()).collect();
+            for guest in &guests {
+                guest.np_join(format!("127.0.0.1:{port}")).expect("join");
+            }
+            let mut all = vec![&host];
+            all.extend(&guests);
+            assert!(
+                play_together(&all, 150),
+                "{players}: {:?}",
+                host.np_status()
+            );
+            let mut seats = Vec::new();
+            for c in &all {
+                assert_eq!(c.np_status().num_players, players);
+                let g = c.lock();
+                assert!(g.nes.four_score());
+                let Some(NetplaySession::InGame(session, _)) = &g.netplay else {
+                    panic!("in game");
+                };
+                seats.push(session.local_player());
+                drop(g);
+            }
+            seats.sort_unstable();
+            assert_eq!(seats, (0..players).collect::<Vec<_>>());
+            let confirmed = |c: &&Arc<NesController>| c.np_status().confirmed_frame;
+            let last = all.iter().filter_map(confirmed).min().expect("confirmed");
+            let last = u32::try_from(last).unwrap();
+            assert!(last > 60, "{last}");
+            let digest = host.np_confirmed_digest_for_test(last);
+            assert!(digest.is_some());
+            for guest in &guests {
+                assert_eq!(guest.np_confirmed_digest_for_test(last), digest);
+            }
+        }
     }
 
     /// v3.7.1 (`T-MOBILE-FORENSICS-DEADLINE`): a session that ended in a
@@ -7640,6 +8041,40 @@ mod tests {
         a.fill(0..256, 0x12);
         a.flush();
         assert_eq!(Playing::new(&dir, 1).open().main(), [0x22; 256]);
+    }
+
+    /// Android's automatic state: its save is what the `.sav` is to hold, the game goes on
+    /// from it although the adapter's memory is not in that file, and finds in the adapter
+    /// what another game has left there since.
+    #[test]
+    fn a_resumed_datach_game_finds_the_adapter_as_it_is_now() {
+        let dir = Dir::new("datach-resume");
+        std::fs::write(dir.0.join("1.sav"), [0x33; 384]).unwrap();
+        let mut a = Playing::new(&dir, 1).open();
+        a.fill(0..256, 0x11);
+        a.fill(256..384, 0x44);
+        a.flush();
+        let auto = a.ctrl.auto_state().unwrap();
+        assert_eq!(auto.battery, a.ctrl.battery_ram());
+        assert_eq!(auto.battery, std::fs::read(&a.sav).unwrap());
+        let mut b = Playing::new(&dir, 2).open();
+        b.fill(0..256, 0x22);
+        b.flush();
+
+        let a = Playing::new(&dir, 1);
+        let went = a.ctrl.resume_auto_state(auto.state.clone(), true).unwrap();
+        assert_eq!(went, ResumeOutcome::Resumed);
+        let mut a = a.open();
+        assert_eq!(a.main(), [0x22; 256]);
+        a.flush();
+        assert_eq!(b.main(), Playing::new(&dir, 2).open().main());
+        // Another save of the cartridge's own is still a reason not to.
+        a.fill(256..384, 0x45);
+        a.flush();
+        let went = Playing::new(&dir, 1)
+            .ctrl
+            .resume_auto_state(auto.state, true);
+        assert_eq!(went.unwrap(), ResumeOutcome::SaveIsNewer);
     }
 
     /// While a movie has the console, the memory is what it was before, and a new cartridge

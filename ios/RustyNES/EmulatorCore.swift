@@ -97,18 +97,6 @@ final class EmulatorCore {
     /// (`tickNetplay`), so all access goes through `frameLock`.
     private var _localMask: UInt8 = 0
 
-    /// The active custom palette's RGB bytes (the same `.pal` fed to the core via
-    /// `loadPalette`), cached so the netplay index->RGBA path (`NesPalette.expand`)
-    /// matches the single-player look. `nil` => the built-in master palette. Written
-    /// on the main thread (`loadPalette`/`clearPalette`) and read on the emulation
-    /// thread (`tickNetplay`), so all access goes through `frameLock` — `Data` is
-    /// copy-on-write and not safe for concurrent read/write.
-    private var _customPaletteRGB: Data?
-
-    /// Reused RGBA staging buffer for the netplay present path (filled by
-    /// `NesPalette.expand`), kept off the per-frame allocation hot path.
-    private var netplayRGBA: [UInt8] = []
-
     /// The host sample rate negotiated for this session (the core synthesises for it).
     let sampleRate: UInt32
 
@@ -127,9 +115,8 @@ final class EmulatorCore {
         return _lastFrame
     }
 
-    /// Thread-safe accessors for the cross-thread netplay inputs (`_localMask`,
-    /// `_customPaletteRGB`). Each holds `frameLock` only for the field access, so the
-    /// critical section stays tiny — the caller snapshots into a local before use.
+    /// Thread-safe accessors for the cross-thread netplay input `_localMask`. Each holds
+    /// `frameLock` only for the field access, so the critical section stays tiny.
     private func loadLocalMask() -> UInt8 {
         frameLock.lock()
         defer { frameLock.unlock() }
@@ -142,17 +129,9 @@ final class EmulatorCore {
         frameLock.unlock()
     }
 
-    private func loadCustomPaletteRGB() -> Data? {
-        frameLock.lock()
-        defer { frameLock.unlock() }
-        return _customPaletteRGB
-    }
-
-    private func storeCustomPaletteRGB(_ rgb: Data?) {
-        frameLock.lock()
-        _customPaletteRGB = rgb
-        frameLock.unlock()
-    }
+    /// One frame of the loaded game, in nanoseconds: 50 a second for a PAL or Dendy game
+    /// and 60 for an NTSC one (v3.8.3).
+    let framePeriodNanos: UInt64
 
     /// Metadata for the loaded cartridge.
     let info: RomInfo
@@ -182,12 +161,19 @@ final class EmulatorCore {
         // UniFFI: `newWithFdsBios(rom:fdsBios:sampleRate:)` is the generated
         // throwing secondary constructor over the Rust `new_with_fds_bios` (v2.9.7);
         // with a nil BIOS it is exactly `NesController(rom:sampleRate:)`.
-        self.controller = try NesController.newWithFdsBios(
-            rom: romData, fdsBios: fdsBios, sampleRate: effectiveRate
-        )
+        do {
+            self.controller = try NesController.newWithFdsBios(
+                rom: romData, fdsBios: fdsBios, sampleRate: effectiveRate
+            )
+        } catch {
+            // No object comes of it, so no `deinit` frees the sink (v3.8.3).
+            if let sink { rustynes_ios_audio_destroy(sink) }
+            throw error
+        }
         self.audio = sink
         self.sampleRate = effectiveRate
         self.info = controller.info()
+        self.framePeriodNanos = controller.framePeriodNanos()
         self.romIdentity = controller.romIdentity()
     }
 
@@ -303,16 +289,7 @@ final class EmulatorCore {
 
         // Drain mono f32 audio and enqueue it (unless muted). The sink's rate
         // control (v2.7.4, IOS-02) absorbs the console-rate <-> device-rate beat.
-        if !isMuted, let audio {
-            let samples = controller.drainAudio()
-            if !samples.isEmpty {
-                samples.withUnsafeBufferPointer { buf in
-                    if let base = buf.baseAddress {
-                        rustynes_ios_audio_push(audio, base, buf.count)
-                    }
-                }
-            }
-        }
+        playFrameAudio()
     }
 
     /// Present the stock 256x240 RGBA frame (the non-HD path). Feeds the Bisqwit
@@ -349,15 +326,11 @@ final class EmulatorCore {
     /// session, advances (re-simulating on rollback), and reports whether a frame was
     /// actually produced. A non-produced tick is a time-sync stall / connecting /
     /// error tick: we drain + discard audio (so the ring doesn't back up) and skip the
-    /// present this tick. On a produced frame we read the framebuffer through the
-    /// NON-advancing index path and expand it to RGBA (see `NesPalette`), since
-    /// `npAdvanceFrame` does not return pixels and re-running `runFrame` would desync.
+    /// present this tick. On a produced frame we read the core's picture without
+    /// advancing it (`framebufferBytes`), since `npAdvanceFrame` does not return pixels
+    /// and re-running `runFrame` would desync.
     private func tickNetplay(gfx: OpaquePointer) {
-        // Snapshot the cross-thread inputs under `frameLock` (they are mutated on the
-        // main thread); use the locals for the rest of the tick.
-        let localMask = loadLocalMask()
-        let customPaletteRGB = loadCustomPaletteRGB()
-        let result = controller.npAdvanceFrame(localMask: localMask)
+        let result = controller.npAdvanceFrame(localMask: loadLocalMask())
         guard result.producedFrame else {
             // Stall / connecting / error: keep the audio ring from backing up, no present.
             // Turbo does not advance either: no emulated frame ran.
@@ -372,30 +345,29 @@ final class EmulatorCore {
         // pulse. (Copilot on #563.)
         onFrameWillRun?()
 
-        // The just-produced frame, read without advancing the core again.
-        let index = controller.indexFramebufferBytes()
-        if NesPalette.expand(index: index, customPaletteRGB: customPaletteRGB, into: &netplayRGBA) {
-            netplayRGBA.withUnsafeBytes { raw in
-                if let base = raw.baseAddress {
-                    rustynes_ios_gfx_render(gfx, base.assumingMemoryBound(to: UInt8.self), raw.count)
-                }
-            }
-            // Retain a 256x240 RGBA copy for save-slot thumbnails, mirroring the
-            // single-player path (locked: read on the main actor in `snapshotPNG`).
-            let copy = Data(netplayRGBA)
-            frameLock.lock()
-            _lastFrame = copy
-            frameLock.unlock()
-        }
+        // The just-produced frame, read without advancing the core again, and shown the
+        // way every other one is: in the player's palette, and through the composite
+        // filter, whose picture stood still in a match until v3.8.3.
+        let frame = controller.framebufferBytes()
+        presentStandard(frame, gfx: gfx)
+        // Retained for save-slot thumbnails, mirroring the single-player path (locked:
+        // read on the main actor in `snapshotPNG`).
+        frameLock.lock()
+        _lastFrame = frame
+        frameLock.unlock()
 
-        // Drain this tick's audio (rollback produced exactly one frame's worth); play
-        // it unless muted (a muted/sinkless drain still empties the ring).
+        playFrameAudio()
+    }
+
+    /// Take the frame's samples out of the core and play them. They are taken when the
+    /// game is muted or has no sink too: until v3.8.3 they then stayed in the core, about
+    /// 190 KB of them a second, and all came out at once when the sound was switched on.
+    private func playFrameAudio() {
         let samples = controller.drainAudio()
-        if !isMuted, let audio, !samples.isEmpty {
-            samples.withUnsafeBufferPointer { buf in
-                if let base = buf.baseAddress {
-                    rustynes_ios_audio_push(audio, base, buf.count)
-                }
+        guard !isMuted, let audio, !samples.isEmpty else { return }
+        samples.withUnsafeBufferPointer { buf in
+            if let base = buf.baseAddress {
+                rustynes_ios_audio_push(audio, base, buf.count)
             }
         }
     }
@@ -683,15 +655,11 @@ final class EmulatorCore {
     /// - Throws: `MobileError.palette` if fewer than 192 bytes were supplied.
     func loadPalette(_ data: Data) throws {
         try controller.loadPalette(bytes: data)
-        // Cache for the netplay index->RGBA path so it matches the single-player look.
-        // Locked: read on the emulation thread in `tickNetplay`.
-        storeCustomPaletteRGB(data)
     }
 
     /// Restore the built-in NES palette.
     func clearPalette() {
         controller.clearPalette()
-        storeCustomPaletteRGB(nil)
     }
 
     // MARK: - HD-pack (v1.9.5)
@@ -767,15 +735,9 @@ final class EmulatorCore {
     func raAchievementList() -> [RaAchievementInfo] { controller.raAchievementList() }
     func raGameSummary() -> [UInt32] { controller.raGameSummary() }
 
-    /// Pump the core one frame WITHOUT presenting, to let `post_frame_ra` reconcile an
-    /// in-flight RA login while the emulator is paused behind the Settings sheet. The
-    /// audio is drained + discarded so a paused login doesn't leak sound. Only intended
-    /// to be called while paused (no display-link tick) and a login is pending; calling
-    /// it while running would double-advance the core.
-    func pumpForLogin() {
-        controller.stepFrame()
-        _ = controller.drainAudio()
-    }
+    /// Let the server's answers in while the game is paused. Until v3.8.3 this ran a
+    /// frame for it, so the game went on behind the Settings sheet.
+    func raPoll() { controller.raPoll() }
 
     // MARK: - Netplay (direct-IP / LAN) (v1.9.6)
     //

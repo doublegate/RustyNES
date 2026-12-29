@@ -268,8 +268,8 @@ latest save may not be stored yet at the moment the movie starts: give it a
 moment before closing the tab.
 
 These browser fixes (keeping the save through netplay and movies, and the
-current version on the first visit) were tried in Chromium only, not yet in
-Firefox or Safari.
+current version on the first visit) are tested in Chromium and Firefox, not in
+Safari.
 
 ## "The web page shows the previous version"
 

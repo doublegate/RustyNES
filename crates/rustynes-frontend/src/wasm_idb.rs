@@ -60,6 +60,8 @@ use web_sys::{
 
 use crate::save_state::hex_sha256;
 use crate::wasm_io::log;
+use crate::web_battery::Home;
+use crate::web_store::{Indexed, Local, Place, Session, StoreError, pick};
 
 /// IndexedDB database name.
 const DB_NAME: &str = "rustynes";
@@ -78,60 +80,115 @@ pub fn idb_key(rom_sha256: &[u8; 32], slot: u8) -> String {
     format!("{}:slot{slot}", hex_sha256(rom_sha256))
 }
 
-/// Wrap an [`IdbRequest`] in a JS `Promise` that resolves with the request's
-/// `result` on `success` and rejects on `error`, so it can be `.await`ed.
-fn request_to_promise(request: &IdbRequest) -> js_sys::Promise {
-    let request = request.clone();
-    js_sys::Promise::new(&mut |resolve, reject| {
-        // onsuccess -> resolve(request.result)
-        let req_ok = request.clone();
-        let on_success = Closure::once_into_js(move |_evt: web_sys::Event| {
-            let value = req_ok.result().unwrap_or(JsValue::UNDEFINED);
-            let _ = resolve.call1(&JsValue::NULL, &value);
-        });
-        request.set_onsuccess(Some(on_success.unchecked_ref()));
-
-        // onerror -> reject(request.error or UNDEFINED)
-        let on_error = Closure::once_into_js(move |_evt: web_sys::Event| {
-            let _ = reject.call1(&JsValue::NULL, &JsValue::UNDEFINED);
-        });
-        request.set_onerror(Some(on_error.unchecked_ref()));
+/// Await `promise` with `handlers` alive, then take them off again with `clear`.
+///
+/// Until v3.8.3 each operation leaked the handlers that did not fire, because a
+/// `Closure::once_into_js` is only freed by its one call. A game that writes its
+/// save RAM all the time saves once a second.
+async fn settled<H>(
+    promise: js_sys::Promise,
+    handlers: H,
+    clear: impl FnOnce(),
+) -> Result<JsValue, String> {
+    let outcome = JsFuture::from(promise).await;
+    clear();
+    drop(handlers);
+    outcome.map_err(|why| {
+        why.dyn_ref::<web_sys::DomException>()
+            .map_or_else(|| "refused".into(), web_sys::DomException::name)
     })
 }
 
-/// Wrap a write transaction's outcome in a Promise: resolves on `complete`,
-/// rejects on `abort` or `error`.
+/// A handler that settles a promise through `settle` with what `value` gives.
+fn handler(
+    settle: js_sys::Function,
+    value: impl Fn() -> JsValue + 'static,
+) -> Closure<dyn FnMut(web_sys::Event)> {
+    Closure::new(move |_: web_sys::Event| {
+        let _ = settle.call1(&JsValue::NULL, &value());
+    })
+}
+
+/// The result of `request`, once it has one, or the browser's reason.
+async fn request_done(request: &IdbRequest) -> Result<JsValue, String> {
+    let mut handlers = None;
+    let promise = js_sys::Promise::new(&mut |resolve, reject| {
+        let (ok, failed) = (request.clone(), request.clone());
+        let on_success = handler(resolve, move || ok.result().unwrap_or(JsValue::UNDEFINED));
+        let on_error = handler(reject, move || {
+            failed
+                .error()
+                .ok()
+                .flatten()
+                .map_or(JsValue::NULL, Into::into)
+        });
+        request.set_onsuccess(Some(on_success.as_ref().unchecked_ref()));
+        request.set_onerror(Some(on_error.as_ref().unchecked_ref()));
+        handlers = Some((on_success, on_error));
+    });
+    settled(promise, handlers, || {
+        request.set_onsuccess(None);
+        request.set_onerror(None);
+    })
+    .await
+}
+
+/// Whether `tx` was stored: `Ok` on `complete`, the reason on `abort`.
 ///
 /// A request's `success` is not the write being stored: the transaction can
 /// still abort afterwards (a quota or I/O failure at commit), and
 /// `complete` is the event IndexedDB fires only after a successful commit
-/// (#583 review, CodeRabbit). Call this before awaiting any request in the
-/// transaction, so the handlers are in place before the events can fire.
-fn transaction_to_promise(tx: &IdbTransaction) -> js_sys::Promise {
-    let tx = tx.clone();
-    js_sys::Promise::new(&mut |resolve, reject| {
-        let on_complete = Closure::once_into_js(move |_evt: web_sys::Event| {
-            let _ = resolve.call0(&JsValue::NULL);
+/// (#583 review, CodeRabbit). A refused request aborts its transaction, so this
+/// covers both. Call it in the same turn as the requests.
+async fn committed(tx: &IdbTransaction) -> Result<(), String> {
+    let mut handlers = None;
+    let promise = js_sys::Promise::new(&mut |resolve, reject| {
+        let failed = tx.clone();
+        let on_complete = handler(resolve, || JsValue::UNDEFINED);
+        let on_abort = handler(reject, move || {
+            failed.error().map_or(JsValue::NULL, Into::into)
         });
-        tx.set_oncomplete(Some(on_complete.unchecked_ref()));
-        let reject_abort = reject.clone();
-        let on_abort = Closure::once_into_js(move |_evt: web_sys::Event| {
-            let _ = reject_abort.call0(&JsValue::NULL);
-        });
-        tx.set_onabort(Some(on_abort.unchecked_ref()));
-        let on_error = Closure::once_into_js(move |_evt: web_sys::Event| {
-            let _ = reject.call0(&JsValue::NULL);
-        });
-        tx.set_onerror(Some(on_error.unchecked_ref()));
+        tx.set_oncomplete(Some(on_complete.as_ref().unchecked_ref()));
+        tx.set_onabort(Some(on_abort.as_ref().unchecked_ref()));
+        handlers = Some((on_complete, on_abort));
+    });
+    settled(promise, handlers, || {
+        tx.set_oncomplete(None);
+        tx.set_onabort(None);
     })
+    .await
+    .map(|_| ())
+}
+
+/// An open connection, closed when it is dropped: the browser finishes the
+/// transactions that run first. One that stays open blocks every later version of
+/// the database for as long as its tab lives.
+struct Db(IdbDatabase);
+
+impl Drop for Db {
+    fn drop(&mut self) {
+        self.0.close();
+    }
+}
+
+/// Why there is no connection to IndexedDB.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum NoDb {
+    /// This page has no IndexedDB at all.
+    Absent,
+    /// It has, and it did not open.
+    NotOpened,
 }
 
 /// Open (and, on first use / version bump, create the object store of) the
-/// `rustynes` IndexedDB database. `None` if IndexedDB is unavailable
-/// (private mode, blocked by policy, or no `window`).
-async fn open_db() -> Option<IdbDatabase> {
-    let factory = web_sys::window()?.indexed_db().ok()??;
-    let open_req: IdbOpenDbRequest = factory.open_with_u32(DB_NAME, DB_VERSION).ok()?;
+/// `rustynes` IndexedDB database.
+async fn open_db() -> Result<Db, NoDb> {
+    let factory = web_sys::window()
+        .and_then(|w| w.indexed_db().ok().flatten())
+        .ok_or(NoDb::Absent)?;
+    let open_req: IdbOpenDbRequest = factory
+        .open_with_u32(DB_NAME, DB_VERSION)
+        .map_err(|_| NoDb::NotOpened)?;
 
     // The `upgradeneeded` handler creates the object store the first time the
     // DB is opened at this version. It fires before `success`.
@@ -149,19 +206,111 @@ async fn open_db() -> Option<IdbDatabase> {
         }
     });
     open_req.set_onupgradeneeded(Some(on_upgrade.as_ref().unchecked_ref()));
-
-    let promise = request_to_promise(open_req.as_ref());
-    let result = JsFuture::from(promise).await;
-    // Clear the JS-side callback once the open request has settled, so a
-    // kept-alive / cancelled request can't re-enter `on_upgrade` (no reference
-    // cycle / late JS exception).
+    let opened = request_done(open_req.as_ref()).await;
     open_req.set_onupgradeneeded(None);
-    let result = result.ok()?;
-    // `on_upgrade` is held alive across the await above (it fires before
-    // `success`), so it is dropped on return here instead of leaked via
-    // `forget()` — avoiding a closure leak on every `open_db()` call.
     drop(on_upgrade);
-    result.dyn_into::<IdbDatabase>().ok()
+    match opened.map(JsCast::dyn_into::<IdbDatabase>) {
+        Ok(Ok(db)) => Ok(Db(db)),
+        Ok(Err(_)) => Err(NoDb::NotOpened),
+        Err(why) => {
+            log(&format!("IndexedDB did not open ({why})"));
+            Err(NoDb::NotOpened)
+        }
+    }
+}
+
+/// Begin a transaction of `mode`.
+fn begin(db: &Db, mode: IdbTransactionMode) -> Result<(IdbTransaction, IdbObjectStore), String> {
+    let tx =
+        db.0.transaction_with_str_and_mode(STORE, mode)
+            .map_err(|_| "IndexedDB transaction failed")?;
+    let store = tx
+        .object_store(STORE)
+        .map_err(|_| "IndexedDB object store missing")?;
+    Ok((tx, store))
+}
+
+/// Read the record `key`. `Ok(None)` only when there is none.
+async fn read_record(db: &Db, key: &str) -> Result<Option<Vec<u8>>, StoreError> {
+    let (_tx, store) = begin(db, IdbTransactionMode::Readonly)?;
+    stored_bytes(&store, key).await
+}
+
+/// The same in an open transaction.
+async fn stored_bytes(store: &IdbObjectStore, key: &str) -> Result<Option<Vec<u8>>, StoreError> {
+    let request = store
+        .get(&JsValue::from_str(key))
+        .map_err(|_| "IndexedDB get failed")?;
+    let value = request_done(&request).await?;
+    if value.is_undefined() || value.is_null() {
+        return Ok(None);
+    }
+    value
+        .dyn_into::<js_sys::Uint8Array>()
+        .map(|array| Some(array.to_vec()))
+        .map_err(|_| StoreError::Unusable("not a byte array".into()))
+}
+
+/// What a write may take the place of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Over {
+    /// Whatever is there.
+    Anything,
+    /// Nothing: a record that is there already stays, and that is an error.
+    Nothing,
+    /// Nothing, or a record as long as the new one. Another one stays, and that is an error:
+    /// it is damaged, or not what it is taken for (the Datach's memory, v3.8.3).
+    SameLength,
+}
+
+/// Store raw bytes under each key (no base64: IndexedDB is binary-safe), all of them in one
+/// transaction: all are stored or none, and what [`Over`] asks is asked in it.
+///
+/// This is the place for further records of one step, such as a copy of a save that goes
+/// with its first write in a new form.
+async fn write_records(db: &Db, records: &[(&str, &[u8], Over)]) -> Result<(), String> {
+    let (tx, store) = begin(db, IdbTransactionMode::Readwrite)?;
+    for (key, bytes, over) in records {
+        // Nothing but requests of `store` may be waited for here: the browser ends a
+        // transaction that has none.
+        let written = match over {
+            Over::SameLength => match stored_bytes(&store, key).await {
+                Ok(held) if held.as_ref().is_none_or(|h| h.len() == bytes.len()) => Ok(()),
+                Ok(_) => Err("the record there has another length and is not replaced".into()),
+                Err(why) => Err(format!("the record there is not replaced: {why}")),
+            },
+            Over::Anything | Over::Nothing => Ok(()),
+        }
+        .and_then(|()| {
+            let (value, key) = (js_sys::Uint8Array::from(*bytes), JsValue::from_str(key));
+            if *over == Over::Nothing {
+                store.add_with_key(value.as_ref(), &key)
+            } else {
+                store.put_with_key(value.as_ref(), &key)
+            }
+            .map_err(|_| "IndexedDB write failed".to_string())
+        });
+        if let Err(why) = written {
+            // The ones before it must not be stored alone.
+            let _ = tx.abort();
+            return Err(why);
+        }
+    }
+    committed(&tx).await
+}
+
+/// [`write_records`] for one.
+async fn write_record(db: &Db, key: &str, bytes: &[u8], over: Over) -> Result<(), String> {
+    write_records(db, &[(key, bytes, over)]).await
+}
+
+/// What IndexedDB says of `key`, and the connection if there is one.
+async fn read_indexed(key: &str) -> Result<(Indexed, Option<Db>), StoreError> {
+    match open_db().await {
+        Ok(db) => Ok((Indexed::Read(read_record(&db, key).await?), Some(db))),
+        Err(NoDb::Absent) => Ok((Indexed::Absent, None)),
+        Err(NoDb::NotOpened) => Ok((Indexed::NotOpened, None)),
+    }
 }
 
 /// Persist `blob` to the IDB slot keyed by the ROM SHA-256 + `slot`.
@@ -174,40 +323,21 @@ async fn open_db() -> Option<IdbDatabase> {
 /// v2.9.9 (NF-19): a short reason when the state was NOT stored, so the
 /// caller can show it (the outcome used to reach the browser console only).
 pub async fn put_state(rom_sha256: [u8; 32], slot: u8, blob: Vec<u8>) -> Result<(), String> {
-    let Some(db) = open_db().await else {
-        log("save state: IndexedDB unavailable — falling back to localStorage");
-        return if crate::wasm_io::localstorage_save_state(&rom_sha256, slot, &blob) {
-            Ok(())
-        } else {
-            Err("browser storage unavailable or full".into())
-        };
+    let local_key = crate::wasm_io::save_state_key(&rom_sha256, slot);
+    let Ok(db) = open_db().await else {
+        log("save state: IndexedDB unavailable, so localStorage takes it");
+        // The player has just chosen this state for this slot, so it is newer than
+        // whatever IndexedDB has there (`web_store`, rule 2).
+        return crate::wasm_io::local_write(&local_key, &blob, true)
+            .map_err(|why| format!("browser storage unavailable or full ({why})"));
     };
-    let Ok(tx) = db.transaction_with_str_and_mode(STORE, IdbTransactionMode::Readwrite) else {
-        log("save state: IndexedDB transaction failed");
-        return Err("IndexedDB transaction failed".into());
-    };
-    let Ok(store) = tx.object_store(STORE) else {
-        log("save state: IndexedDB object store missing");
-        return Err("IndexedDB object store missing".into());
-    };
-    let committed = transaction_to_promise(&tx);
-    let key = idb_key(&rom_sha256, slot);
-    // Store the raw bytes as a Uint8Array (no base64 — IDB is binary-safe).
-    let value = js_sys::Uint8Array::from(blob.as_slice());
-    let Ok(req) = store.put_with_key(value.as_ref(), &JsValue::from_str(&key)) else {
-        log("save state: IndexedDB put failed");
-        return Err("IndexedDB put failed".into());
-    };
-    if JsFuture::from(request_to_promise(&req)).await.is_err() {
-        log("save state: IndexedDB write rejected (quota?)");
-        return Err("the browser refused the write (storage full?)".into());
+    if let Err(why) = write_record(&db, &idb_key(&rom_sha256, slot), &blob, Over::Anything).await {
+        log(&format!("save state: not stored ({why})"));
+        return Err(format!(
+            "the browser did not store it ({why}; is its storage full?)"
+        ));
     }
-    // The put succeeded; the state is stored only once its transaction
-    // commits (see `transaction_to_promise`).
-    if JsFuture::from(committed).await.is_err() {
-        log("save state: IndexedDB transaction aborted at commit");
-        return Err("the browser did not commit the write (storage full?)".into());
-    }
+    crate::wasm_io::local_remove(&local_key);
     log(&format!(
         "state saved to IndexedDB slot {} ({} bytes)",
         slot + 1,
@@ -216,62 +346,56 @@ pub async fn put_state(rom_sha256: [u8; 32], slot: u8, blob: Vec<u8>) -> Result<
     Ok(())
 }
 
-/// Read a save-state blob back from the IDB slot, falling back to (and
-/// migrating from) `localStorage` if the IDB slot is empty.
+/// Read a save-state blob back: `Ok(None)` when the slot is empty.
 ///
-/// Async + best-effort: returns `None` on any failure / empty slot.
-pub async fn get_state(rom_sha256: [u8; 32], slot: u8) -> Option<Vec<u8>> {
-    if let Some(db) = open_db().await {
-        if let Some(bytes) = get_state_from_db(&db, &rom_sha256, slot).await {
-            return Some(bytes);
+/// An old copy in `localStorage` fills an empty IndexedDB slot and is moved there;
+/// it never replaces a state that is in it (`web_store`). Until v3.8.3 a FAILED
+/// read counted as an empty slot, so the old copy was loaded and then written over
+/// the state that had not been read.
+///
+/// # Errors
+///
+/// The slot could not be read, or holds something else than a state.
+pub async fn get_state(rom_sha256: [u8; 32], slot: u8) -> Result<Option<Vec<u8>>, String> {
+    let key = idb_key(&rom_sha256, slot);
+    let local_key = crate::wasm_io::save_state_key(&rom_sha256, slot);
+    let (indexed, db) = read_indexed(&key).await.map_err(|e| e.to_string())?;
+    let indexed = indexed
+        .with_a_store(crate::wasm_io::has_local_storage())
+        .map_err(|e| e.to_string())?;
+    let empty = indexed == Indexed::Read(None);
+    let (bytes, session) =
+        pick(indexed, crate::wasm_io::local_read(&local_key)).map_err(|e| e.to_string())?;
+    let Some(bytes) = bytes else {
+        return if session.missed() {
+            Err("the browser's storage did not open".into())
+        } else {
+            Ok(None)
+        };
+    };
+    // `only_new`: the player may have saved to the slot since it was read.
+    if let Some(db) = db
+        && empty
+        && write_record(&db, &key, &bytes, Over::Nothing).await.is_ok()
+    {
+        log(&format!(
+            "slot {} moved from localStorage to IndexedDB",
+            slot + 1
+        ));
+        // Unless the player has saved meanwhile and that went to `localStorage`.
+        if matches!(crate::wasm_io::local_read(&local_key), Ok(Some(l)) if l.bytes == bytes) {
+            crate::wasm_io::local_remove(&local_key);
         }
-        // IDB slot empty — try the old localStorage slot and migrate it.
-        if let Some(bytes) = crate::wasm_io::localstorage_load_state(&rom_sha256, slot) {
-            log(&format!(
-                "migrating slot {} from localStorage -> IndexedDB",
-                slot + 1
-            ));
-            // Best-effort migration: the bytes are returned either way.
-            let _ = put_state(rom_sha256, slot, bytes.clone()).await;
-            return Some(bytes);
-        }
-        return None;
     }
-    // No IDB at all: pure localStorage fallback.
-    crate::wasm_io::localstorage_load_state(&rom_sha256, slot)
-}
-
-/// Read one slot's bytes from an already-open DB (no fallback).
-async fn get_state_from_db(db: &IdbDatabase, rom_sha256: &[u8; 32], slot: u8) -> Option<Vec<u8>> {
-    let store = readonly_store(db)?;
-    let key = idb_key(rom_sha256, slot);
-    let req = store.get(&JsValue::from_str(&key)).ok()?;
-    let value = JsFuture::from(request_to_promise(&req)).await.ok()?;
-    if value.is_undefined() || value.is_null() {
-        return None;
-    }
-    let array = value.dyn_into::<js_sys::Uint8Array>().ok()?;
-    Some(array.to_vec())
-}
-
-/// Open a readonly object-store handle on `db`.
-fn readonly_store(db: &IdbDatabase) -> Option<IdbObjectStore> {
-    store_of(db, IdbTransactionMode::Readonly)
-}
-
-/// The same for a transaction that may write. The browser runs those one after the other.
-fn readwrite_store(db: &IdbDatabase) -> Option<IdbObjectStore> {
-    store_of(db, IdbTransactionMode::Readwrite)
-}
-
-fn store_of(db: &IdbDatabase, mode: IdbTransactionMode) -> Option<IdbObjectStore> {
-    let tx = db.transaction_with_str_and_mode(STORE, mode).ok()?;
-    tx.object_store(STORE).ok()
+    Ok(Some(bytes))
 }
 
 /// One slot's metadata for the wasm Save-States manager grid: whether the
 /// slot is occupied + its 128x120 RGBA thumbnail (if the blob carries one).
 pub struct SlotMeta {
+    /// The slot could not be read: what it holds is not known, and it is not shown
+    /// as empty.
+    pub unread: bool,
     /// `true` if a blob is stored in this slot.
     pub occupied: bool,
     /// The decoded `THM ` thumbnail (RGBA8 128x120), if present.
@@ -282,29 +406,34 @@ pub struct SlotMeta {
 /// thumbnail grid. Reads each blob once and extracts its thumbnail without
 /// restoring the emulator (`Nes::extract_thumbnail`).
 ///
-/// Async; best-effort (a failed slot reports as empty). Returns a `Vec` of
-/// length `slots` (slot 0..slots).
+/// Returns a `Vec` of length `slots` (slot 0..slots). Reads only: nothing is moved
+/// between the stores.
 pub async fn scan_slots(rom_sha256: [u8; 32], slots: u8) -> Vec<SlotMeta> {
     let mut out = Vec::with_capacity(slots as usize);
     let db = open_db().await;
     for slot in 0..slots {
-        let blob = match db.as_ref() {
-            Some(db) => get_state_from_db(db, &rom_sha256, slot)
+        let indexed = match &db {
+            Ok(db) => read_record(db, &idb_key(&rom_sha256, slot))
                 .await
-                .or_else(|| crate::wasm_io::localstorage_load_state(&rom_sha256, slot)),
-            None => crate::wasm_io::localstorage_load_state(&rom_sha256, slot),
+                .map(Indexed::Read),
+            Err(NoDb::Absent) => Ok(Indexed::Absent),
+            Err(NoDb::NotOpened) => Ok(Indexed::NotOpened),
         };
-        let meta = blob.map_or(
-            SlotMeta {
-                occupied: false,
-                thumbnail: None,
-            },
-            |bytes| SlotMeta {
-                occupied: true,
-                thumbnail: rustynes_core::Nes::extract_thumbnail(&bytes).ok().flatten(),
-            },
-        );
-        out.push(meta);
+        let local = crate::wasm_io::local_read(&crate::wasm_io::save_state_key(&rom_sha256, slot));
+        let found = indexed
+            .and_then(|indexed| indexed.with_a_store(crate::wasm_io::has_local_storage()))
+            .and_then(|indexed| pick(indexed, local));
+        let unread = match &found {
+            Ok((bytes, session)) => bytes.is_none() && session.missed(),
+            Err(_) => true,
+        };
+        let blob = found.ok().and_then(|(bytes, _)| bytes);
+        out.push(SlotMeta {
+            unread,
+            occupied: blob.is_some(),
+            thumbnail: blob
+                .and_then(|bytes| rustynes_core::Nes::extract_thumbnail(&bytes).ok().flatten()),
+        });
     }
     out
 }
@@ -326,156 +455,112 @@ pub async fn scan_slots(rom_sha256: [u8; 32], slots: u8) -> Vec<SlotMeta> {
 // `crate::web_battery::battery_key` records the reasoning in full.
 // ---------------------------------------------------------------------------
 
-/// Read what a game starts from: its battery record, and with `shares` (a Datach game,
-/// v3.8.3) the record of the adapter's memory. `Ok(None)` when none exists.
-///
-/// Both come from one transaction, so they are of one moment, and nothing is written. A
-/// record that was never there and one that could not be read are different answers:
-/// [`crate::web_battery::WebBattery::restore`] arms saving for the first and leaves the
-/// second alone.
-///
-/// `IndexedDB` first; the `localStorage` fallback is used for reads and writes alike, as the
-/// save states use theirs.
-pub async fn get_battery(rom_sha256: [u8; 32], shares: bool) -> crate::web_battery::Records {
-    use crate::web_battery::{Home, Records};
-    let db = open_db().await;
-    let store = db.as_ref().map(readonly_store);
-    let get = async |home: Home| match &store {
-        Some(Some(store)) => read_indexed(store, &home.key()).await,
-        Some(None) => Err("IndexedDB transaction failed".to_string()),
-        None => read_local(&home.local_key()),
-    };
-    Records {
-        own: get(Home::Game(rom_sha256)).await,
-        unit: if shares {
-            get(Home::MainUnit).await
-        } else {
-            Ok(None)
-        },
-    }
+thread_local! {
+    /// What each game of this page knows about the two stores, from its read on
+    /// ([`Session`]). By game, because a write can be tried again after the next
+    /// game has been loaded.
+    static SESSIONS: core::cell::RefCell<std::collections::HashMap<Home, Session>> =
+        core::cell::RefCell::default();
 }
 
-/// One record of an open transaction. One that is no byte array is only this record's error;
-/// a request that the browser fails ends the transaction, and then nothing is stored in it.
-async fn read_indexed(store: &IdbObjectStore, key: &str) -> Result<Option<Vec<u8>>, String> {
-    let req = store
-        .get(&JsValue::from_str(key))
-        .map_err(|_| "IndexedDB get failed")?;
-    let value = JsFuture::from(request_to_promise(&req))
-        .await
-        .map_err(|_| "IndexedDB read rejected")?;
-    if value.is_undefined() || value.is_null() {
-        return Ok(None);
+/// Read a ROM's battery record: `Ok(Some(bytes))` when one is stored,
+/// `Ok(None)` when none is, `Err` when the store could not be read.
+///
+/// The distinction between "none" and "could not be read" is the point: a
+/// failed read that looked like "no save" would arm the session from power-on
+/// RAM, and its first write would replace the player's save with it.
+///
+/// Where IndexedDB does not open, the `localStorage` fallback (base64 under
+/// `rustynes-battery-<hex>`) is used for reads and writes alike, as the
+/// save-state slots do, and for the rest of this session: `crate::web_store`.
+///
+/// `goes_on`: the game does not begin from this record but from what an earlier session of
+/// this page left in memory (`WebBattery::goes_on`).
+///
+/// What the read found out about the two stores comes with it and is not this game's
+/// session yet: another read of the same record may have been faster, and the game then goes on
+/// from that one. [`begin_session`] makes it so once the game has accepted the read.
+///
+/// # Errors
+///
+/// The IndexedDB request failed, or a record is there that is no byte array or no
+/// valid base64.
+pub async fn get_battery(
+    home: Home,
+    goes_on: bool,
+) -> Result<(Option<Vec<u8>>, Session), StoreError> {
+    let (indexed, _db) = read_indexed(&home.key()).await?;
+    let indexed = indexed.with_a_store(crate::wasm_io::has_local_storage())?;
+    let has_record = matches!(indexed, Indexed::Read(Some(_)));
+    let local = crate::wasm_io::local_read(&home.local_key());
+    if has_record && matches!(&local, Ok(Some(l)) if !l.newer) {
+        log("battery save: localStorage holds another save of this game; it is left there");
     }
-    let array = value
-        .dyn_into::<js_sys::Uint8Array>()
-        .map_err(|_| "the stored record is not a byte array")?;
-    Ok(Some(array.to_vec()))
+    let (bytes, session) = pick(indexed, local)?;
+    let earlier = SESSIONS.with(|s| s.borrow().get(&home).copied().filter(|_| goes_on));
+    Ok((bytes, session.going_on_from(earlier)))
 }
 
-fn read_local(ls_key: &str) -> Result<Option<Vec<u8>>, String> {
-    let storage =
-        crate::wasm_io::local_storage().ok_or("neither IndexedDB nor localStorage is available")?;
-    match storage.get_item(ls_key) {
-        Ok(Some(encoded)) => crate::wasm_io::base64_decode(&encoded)
-            .map(Some)
-            .ok_or_else(|| "the localStorage record is corrupt".to_string()),
-        Ok(None) => Ok(None),
-        Err(_) => Err("localStorage read failed".to_string()),
+/// The game goes on from the read of `home` that `session` came with.
+pub fn begin_session(home: Home, session: Session) {
+    SESSIONS.with(|s| s.borrow_mut().insert(home, session));
+    if session.missed() {
+        push_battery_notice(
+            "The browser's save store did not open: this session saves in its other store".into(),
+        );
     }
 }
 
 /// Store one battery write. Returns whether the browser accepted it.
 ///
-/// IndexedDB when available, else the `localStorage` fallback. The outcome is
+/// Where to is `crate::web_store`'s decision. The outcome is
 /// reported back to `crate::web_battery::WebBattery::written`, which moves the
 /// baseline only on success, so a rejected write (a full quota) is retried at
 /// the next comparison.
 pub async fn put_battery(write: &crate::web_battery::WebBatteryWrite) -> bool {
-    let Some(db) = open_db().await else {
-        return store_local(write);
-    };
-    let Some(store) = readwrite_store(&db) else {
-        log("battery save: IndexedDB transaction failed");
+    let home = write.home();
+    let Some(session) = SESSIONS.with(|s| s.borrow().get(&home).copied()) else {
+        log("battery save: the store was never read for this game, so nothing is written");
         return false;
     };
-    let key = write.home().key();
-    // In the transaction of the write, so nothing comes between them.
-    if write.home() == crate::web_battery::Home::MainUnit
-        && !may_replace(read_indexed(&store, &key).await, write)
-    {
-        return false;
-    }
-    store_records(&store, &[(&key, write.bytes())]).await
-}
-
-/// Put `records` into the transaction of `store`, and end it: all are stored or none.
-///
-/// A step that has to store further records with a battery save (a copy of it, say) adds
-/// them to the slice: [`put_battery`] for one that goes with a write, and [`get_battery`],
-/// over [`readwrite_store`] and in the transaction of its reads, for one that is due when a
-/// game starts. Nothing but requests of `store` may be waited for before this: the browser
-/// ends a transaction that has none.
-async fn store_records(store: &IdbObjectStore, records: &[(&str, &[u8])]) -> bool {
-    let tx = store.transaction();
-    for (key, bytes) in records {
-        let value = js_sys::Uint8Array::from(*bytes);
-        if store
-            .put_with_key(value.as_ref(), &JsValue::from_str(key))
-            .is_err()
-        {
-            log("battery save: IndexedDB put failed");
-            // The ones before it must not be stored alone.
-            let _ = tx.abort();
-            return false;
+    let db = open_db().await;
+    let place = session.place(db.is_ok());
+    let local_key = home.local_key();
+    let over = match home {
+        Home::Game(_) => Over::Anything,
+        // Also one that was damaged after the game began (v3.8.3).
+        Home::MainUnit => Over::SameLength,
+    };
+    let stored = match (place, &db) {
+        (Place::Indexed { retire_local }, Ok(db)) => {
+            let stored = write_record(db, &home.key(), write.bytes(), over).await;
+            if stored.is_ok() && retire_local {
+                crate::wasm_io::local_remove(&local_key);
+            }
+            stored
         }
-    }
-    // Stored only once the transaction commits (see `transaction_to_promise`):
-    // a success reported before that moves the baseline, and a movie or netplay
-    // session would then let go of a save the browser goes on to drop. A refused
-    // request aborts its transaction, so this one promise covers them all.
-    let committed = transaction_to_promise(&tx);
-    if JsFuture::from(committed).await.is_err() {
-        log("battery save: IndexedDB write not committed (quota?)");
-        return false;
-    }
-    true
-}
-
-/// v3.8.3: whether `write` may take the place of the Datach's record `held`. One that cannot
-/// be read, or has another size, is no memory of a Datach and is left alone, also when it
-/// became so after the game began.
-fn may_replace(
-    held: Result<Option<Vec<u8>>, String>,
-    write: &crate::web_battery::WebBatteryWrite,
-) -> bool {
-    let may = held.is_ok_and(|held| held.is_none_or(|h| h.len() == write.bytes().len()));
-    if !may {
-        log("battery save: the Datach's stored memory is damaged and is not replaced");
-    }
-    may
-}
-
-/// The same into `localStorage`, where nothing waits, so nothing comes between either.
-fn store_local(write: &crate::web_battery::WebBatteryWrite) -> bool {
-    let Some(storage) = crate::wasm_io::local_storage() else {
-        log("battery save: no browser storage available");
-        return false;
+        (Place::Local { newer }, _) => {
+            // Nothing waits here, so nothing comes between.
+            let fits =
+                |held: Option<Local>| held.is_none_or(|h| h.bytes.len() == write.bytes().len());
+            if over == Over::Anything || crate::wasm_io::local_read(&local_key).is_ok_and(fits) {
+                crate::wasm_io::local_write(&local_key, write.bytes(), newer)
+            } else {
+                Err("the record in localStorage is damaged and is not replaced".into())
+            }
+        }
+        (Place::Indexed { .. }, Err(_)) => Err("IndexedDB did not open".into()),
     };
-    let key = write.home().local_key();
-    if write.home() == crate::web_battery::Home::MainUnit && !may_replace(read_local(&key), write) {
+    if let Err(why) = stored {
+        log(&format!("battery save: not stored ({why})"));
         return false;
     }
-    let encoded = crate::wasm_io::base64_encode(write.bytes());
-    // `base64_encode` returns "" when `btoa` is unavailable. Storing that
-    // would report success, move the baseline so no retry follows, and
-    // restore next load as a wrong-sized save that switches persistence
-    // off (CodeRabbit on #577).
-    if encoded.is_empty() && !write.bytes().is_empty() {
-        log("battery save: base64 encoding failed");
-        return false;
-    }
-    storage.set_item(&key, &encoded).is_ok()
+    SESSIONS.with(|s| {
+        if let Some(session) = s.borrow_mut().get_mut(&home) {
+            session.stored(place);
+        }
+    });
+    true
 }
 
 thread_local! {
@@ -489,6 +574,10 @@ thread_local! {
     /// Status-bar messages raised by the asynchronous battery tasks (a
     /// refused record), waiting for the frontend's next tick.
     static BATTERY_NOTICES: core::cell::RefCell<Vec<String>> =
+        const { core::cell::RefCell::new(Vec::new()) };
+    /// States read from the store, waiting for the frontend's next tick
+    /// ([`LoadedState`]).
+    static LOADED: core::cell::RefCell<Vec<LoadedState>> =
         const { core::cell::RefCell::new(Vec::new()) };
     /// v2.9.9 (NF-19) — the outcomes of the asynchronous save tasks (states, and since
     /// v3.8.2 movies), waiting for the frontend's next tick.
@@ -510,6 +599,34 @@ pub fn spawn_battery_write(write: crate::web_battery::WebBatteryWrite) {
 #[must_use]
 pub fn take_battery_completions() -> Vec<(crate::web_battery::WebBatteryWrite, bool)> {
     BATTERY_DONE.with(|q| core::mem::take(&mut *q.borrow_mut()))
+}
+
+/// A state that was asked for, and what the store gave.
+pub struct LoadedState {
+    /// The game it was read for.
+    pub sha: [u8; 32],
+    /// Its slot.
+    pub slot: u8,
+    /// What [`get_state`] returned.
+    pub found: Result<Option<Vec<u8>>, String>,
+}
+
+/// Read a slot, for [`take_loaded_states`].
+///
+/// The state is not restored by this task: a movie or a netplay session can begin
+/// while the browser reads, and whether a state may be loaded is the frontend's
+/// question, asked where it is loaded (v3.8.3).
+pub fn spawn_state_read(sha: [u8; 32], slot: u8) {
+    wasm_bindgen_futures::spawn_local(async move {
+        let found = get_state(sha, slot).await;
+        LOADED.with(|q| q.borrow_mut().push(LoadedState { sha, slot, found }));
+    });
+}
+
+/// Take the states that were read since the last call.
+#[must_use]
+pub fn take_loaded_states() -> Vec<LoadedState> {
+    LOADED.with(|q| core::mem::take(&mut *q.borrow_mut()))
 }
 
 /// Queue a status-bar message from an asynchronous battery task.

@@ -16,7 +16,7 @@
 //  + `raLoadGame`. RA reconciliation (login completion, unlock checks, toast / rich-
 //  presence refresh) runs inside the core's `post_frame_ra`, which only ticks while
 //  the emulator runs; the poll timer pumps a paused login (Settings sheet) via
-//  `EmulatorCore.pumpForLogin`.
+//  `EmulatorCore.raPoll`.
 //
 
 import Combine
@@ -50,6 +50,9 @@ final class RetroAchievementsModel: ObservableObject {
 
     /// The login username (persisted for token re-login). Display info comes from `user`.
     @Published private(set) var username: String
+    /// v3.8.3 — hardcore is switched on, somebody is logged in, and this game goes on
+    /// without it: it starts at the next power-on.
+    @Published private(set) var hardcoreWaits = false
     @Published private(set) var status: RaLoginStatus = .loggedOut
     @Published private(set) var user: RaUserInfo?
     /// The live HUD toasts (the bridge TTLs these out; assign unconditionally).
@@ -124,16 +127,22 @@ final class RetroAchievementsModel: ObservableObject {
         }
     }
 
+    /// Write what the loaded set has counted so far. Also when the app goes to the
+    /// background (v3.8.3), as on Android.
+    func saveProgress() {
+        guard isGameLoaded, let core, let sha = currentSha else { return }
+        let blob = core.raSerializeProgress()
+        if !blob.isEmpty { writeSidecar(blob, sha: sha) }
+    }
+
     /// Persist progress + unload the game's set before the core is torn down.
     func detachFromGame() {
         // Persist + unload whenever a set was actually loaded, regardless of the live
         // `enabled` toggle — disabling RA mid-game must still flush progress + unload.
-        if isGameLoaded, let core, let sha = currentSha {
-            let blob = core.raSerializeProgress()
-            if !blob.isEmpty { writeSidecar(blob, sha: sha) }
-            core.raUnloadGame()
-        }
+        saveProgress()
+        if isGameLoaded { core?.raUnloadGame() }
         isGameLoaded = false
+        hardcoreWaits = false
         stopPolling()
         core = nil
         currentSha = nil
@@ -218,12 +227,12 @@ final class RetroAchievementsModel: ObservableObject {
         achievements = core.raAchievementList()
         summary = core.raGameSummary()
 
-        // While a login is in flight behind a paused Settings sheet, pump the core so
-        // `post_frame_ra` can reconcile it (the display link is paused, so no tick
-        // otherwise). Bounded to the brief login handshake.
+        // While the game is paused behind the Settings sheet no frame lets the server's
+        // answer in, so ask for it. No emulated time passes (v3.8.3).
         if status == .loggingIn, !core.isRunning {
-            core.pumpForLogin()
+            core.raPoll()
         }
+        hardcoreWaits = status == .loggedIn && hardcore && !core.raHardcore()
 
         // On a completed login, persist the returned token for token re-login next
         // game — but ONLY when it changes, not every poll tick (a Keychain delete+add

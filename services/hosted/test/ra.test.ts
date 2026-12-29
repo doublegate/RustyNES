@@ -150,6 +150,20 @@ describe("refusals (none reach RetroAchievements)", () => {
     });
   }
 
+  // What was read as casual is sent on as that, and not as it was written.
+  it.each([
+    ["+", ""],
+    ["%0A", ""],
+    ["+0", "0"],
+    ["0%20", "0"],
+    ["%C2%A00", "0"],
+    ["", ""],
+  ])("forwards the casual flag it read (h=%s)", async (h, sent) => {
+    const spy = mockRa();
+    expect((await post(`r=ping&h=${h}&u=player`)).status).toBe(200);
+    expect(spy.mock.calls.map(([, init]) => init!.body)).toEqual([`r=ping&h=${sent}&u=player`]);
+  });
+
   it("does not mistake a hash value for the hardcore flag", async () => {
     // The reference stub's substring test (`b"h=1" in body`) refuses this.
     mockRa();

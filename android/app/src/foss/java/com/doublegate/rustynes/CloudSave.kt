@@ -15,39 +15,14 @@ import android.content.Context
  * only ever holds one of these and passes it back to [CloudSaveManager.resolveConflict],
  * so its fields being inert is invisible. A conflict is never actually surfaced in FOSS.
  */
-data class SaveConflict(
-    val conflictId: String,
+class SaveConflict(
     val sha: String,
     val slot: String,
     /** The locally-modified copy's bytes (this device). */
     val localBytes: ByteArray,
     /** The server copy's bytes — always empty in FOSS (no cloud). */
     val cloudBytes: ByteArray,
-) {
-    // A `data class` with `ByteArray` members needs a hand-written equals/hashCode:
-    // the auto-generated ones compare arrays by reference, which is both surprising and
-    // divergent. We implement genuine structural equality (contentEquals/contentHashCode
-    // on the byte fields) so two SaveConflicts carrying equal values compare equal — the
-    // sane contract the shared conflict-picker UI can rely on regardless of flavor.
-    override fun equals(other: Any?): Boolean {
-        if (this === other) return true
-        if (other !is SaveConflict) return false
-        return conflictId == other.conflictId &&
-            sha == other.sha &&
-            slot == other.slot &&
-            localBytes.contentEquals(other.localBytes) &&
-            cloudBytes.contentEquals(other.cloudBytes)
-    }
-
-    override fun hashCode(): Int {
-        var result = conflictId.hashCode()
-        result = 31 * result + sha.hashCode()
-        result = 31 * result + slot.hashCode()
-        result = 31 * result + localBytes.contentHashCode()
-        result = 31 * result + cloudBytes.contentHashCode()
-        return result
-    }
-}
+)
 
 /** No-op FOSS cloud-save manager: never active; every push/pull/resolve reports failure. */
 @Suppress("UNUSED_PARAMETER")
@@ -62,23 +37,31 @@ class CloudSaveManager(
         sha: String,
         slot: String,
         settings: AppSettings,
+        push: Push? = null,
         onConflict: (SaveConflict) -> Unit = {},
-        onDone: (Boolean) -> Unit = {},
+        onDone: (Sent) -> Unit = {},
     ) {
-        onDone(false)
+        onDone(Sent.FAILED)
     }
 
     fun pullSlot(
         sha: String,
         slot: String,
         settings: AppSettings,
+        past: Collection<String>,
+        onDone: (Pulled) -> Unit,
+    ) {
+        onDone(Pulled.Nothing)
+    }
+
+    fun leaveConflict(conflict: SaveConflict) = Unit
+
+    fun resolveConflict(
+        conflict: SaveConflict,
+        keepLocal: Boolean,
         onConflict: (SaveConflict) -> Unit = {},
         onDone: (Boolean) -> Unit = {},
     ) {
-        onDone(false)
-    }
-
-    fun resolveConflict(conflict: SaveConflict, keepLocal: Boolean, onDone: (Boolean) -> Unit = {}) {
         onDone(false)
     }
 }

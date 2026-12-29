@@ -503,7 +503,8 @@ socket with the hibernation API.
 - **Storage.** The log is one storage row per published message (the native
   publisher sends 8-frame batches, `EdgePublisher::BATCH_FRAMES`, 7.5 a second
   at 60 Hz against the 30 a second the bucket admits), so an eviction loses
-  nothing. A match with no publisher for `SPECTATE_IDLE_SECONDS` is forgotten
+  nothing. A match with no publisher for `SPECTATE_IDLE_SECONDS`, counted from
+  when the publisher left (v3.8.3; it was from its last input), is forgotten
   by its alarm: log, key hash and identity, leaving nothing stored. The
   address salt is written only once the object accepts a connection, so a
   viewer naming an id nobody claimed (a 404) stores nothing at all.
@@ -592,11 +593,18 @@ rollback` cannot return to a version before `v2`, because that deploy created th
 | Route | Answer |
 | --- | --- |
 | `GET /challenge/daily` | `{"id":"d-YYYYMMDD","seed","closesAt"}`: one seed per UTC day for everyone, drawn when it is first asked for |
-| `POST /challenge/races` | Body `{"rom","epoch","goal","limit"}`; answers the new race as the next line does |
-| `GET /challenge/races/<id>` | `{"id":"r-XXXXXXXX","seed","rom","epoch","goal","limit","closesAt"}` |
+| `POST /challenge/races` | Body `{"rom","epoch","goal","limit","machine"}`; answers the new race as the next line does |
+| `GET /challenge/races/<id>` | `{"id":"r-XXXXXXXX","seed","rom","epoch","goal","limit","closesAt"}`, and `"machine"` when the race was made with one |
 | `GET /challenge/results?id&rom&epoch&goal&limit` | `{"verified":false,"seed","closesAt","results":[{"id","name","frames"}]}`, fastest first |
 | `POST /challenge/results?...&name&frames` | Body: the `.rnm`. Answers the result's id |
 | `GET /challenge/movies/<id>` | That result's `.rnm`, as a download |
+
+**The machine** (v3.8.3) is 32 hex digits, a fingerprint of the region, board and stock
+options that the maker's copy of the game gives, which its ROM hash leaves out. It is part
+of a board's rules like the others: a race made with one has no board without it, and the
+daily challenge has one for each. It may be left out, as every version before v3.8.3 does, and
+then everything is as it was; the races stored before get a column that is empty. The
+service compares it and cannot check it.
 
 **It does not verify runs.** It has no ROM. It checks the `.rnm` header (ROM,
 epoch, frame count, a power-on start) and the length, and says `"verified": false`
@@ -669,6 +677,10 @@ number of *requests* a caller can make, refused ones included, which is billed l
 any Worker and Durable Object request; the kill switch is the stop for that.
 
 ### Deploying it
+
+**v3.8.3 is not deployed by its release.** Its code adds the machine (above) and keeps a
+spectated match for its whole time after the publisher has left. A client of v3.8.3 works
+with the service as it was: that ignores the machine and says none.
 
 There is no migration and no secret. The deploy adds the `/challenge` routes, the
 `CHALLENGE_*` vars, and, in the `Budget` class, the methods behind them; the data

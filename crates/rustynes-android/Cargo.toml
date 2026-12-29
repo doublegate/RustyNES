@@ -48,4 +48,4 @@ raw-window-handle = "0.6"
 pollster = "1.0"
 bytemuck = { version = "1", features = ["derive"] }
 # Shared CRT/scanline WGSL (single source of truth with the desktop frontend).
-rustynes-gfx-shaders.workspace = true
+rustynes-gfx-shaders = { workspace = true, features = ["frame-texture"] }

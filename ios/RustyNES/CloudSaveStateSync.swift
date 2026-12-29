@@ -353,22 +353,33 @@ final class CloudSaveStateSync: ObservableObject {
 
         // Copy the downloaded blob/thumbnail into the sandbox off the main thread.
         let manager = saveStates
-        let ok = await Task.detached(priority: .utility) { () -> Bool in
-            guard let data = try? Data(contentsOf: blobURL) else { return false }
+        let known = localMeta.savedAt
+        enum Import { case done, slotChanged, failed }
+        let outcome = await Task.detached(priority: .utility) { () -> Import in
+            guard let data = try? Data(contentsOf: blobURL) else { return .failed }
             let thumbData = thumbURL.flatMap { try? Data(contentsOf: $0) }
             do {
-                try manager.importRemote(
+                let written = try manager.importRemote(
                     stateData: data, sha: sha, slot: slot,
-                    frame: frame, savedAt: remoteSaved, thumbnailPNG: thumbData
+                    frame: frame, savedAt: remoteSaved, thumbnailPNG: thumbData, over: known
                 )
-                return true
+                return written ? .done : .slotChanged
             } catch {
-                return false
+                return .failed
             }
         }.value
 
         guard currentSha == sha else { return }
-        setState(slot, ok ? .synced : .localOnly)
+        switch outcome {
+        case .done:
+            setState(slot, .synced)
+        case .failed:
+            setState(slot, .localOnly)
+        case .slotChanged:
+            // The player saved to the slot, or emptied it, in the meantime. That stands,
+            // and the save has gone up by itself (`AppModel.saveSlot`).
+            break
+        }
     }
 
     private func markAllUnavailable() {

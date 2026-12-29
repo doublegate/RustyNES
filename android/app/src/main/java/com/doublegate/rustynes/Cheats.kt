@@ -71,18 +71,17 @@ fun CheatsSheet(
 
     fun setCode(code: String, on: Boolean) {
         val c = controller ?: return
-        val refusal = if (on) {
-            runCatching { c.cheatAddGenie(code) }.exceptionOrNull()
-        } else {
-            c.cheatRemoveGenie(code)
-            null
-        }
-        refusal?.let { onStatus(context.getString(R.string.cheats_refused, it.message ?: code)) }
-        romSha?.let { sha ->
-            val now = runCatching { c.cheatGenieCodes().map { it.code }.toSet() }.getOrNull()
-            CheatPicks.toSave(CheatStore.picks(context, sha), code, on, refusal != null, now)
-                ?.let { CheatStore.save(context, sha, it) }
-        }
+        val changed = runCatching { if (on) c.cheatAddGenie(code) else c.cheatRemoveGenie(code) }
+            .onFailure {
+                val said = if (on) R.string.cheats_refused else R.string.cheats_not_removed
+                onStatus(context.getString(said, it.message ?: code)) }
+        val store = CheatPicks.toStore(
+            refused = changed.isFailure,
+            // Not known counts as in force: then nothing is stored.
+            hardcore = runCatching { c.raHardcore() }.getOrDefault(true),
+            now = runCatching { c.cheatGenieCodes().map { it.code }.toSet() },
+        )
+        if (store != null && romSha != null) CheatStore.save(context, romSha, store)
         version++
     }
 

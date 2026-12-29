@@ -11,9 +11,15 @@ It answers `POST /dorequest.php` alone, the one address rcheevos calls, and send
 to that address of the configured upstream and nowhere else: nothing of the request's
 own target goes into the upstream URL, and a redirect is passed back, not followed.
 
+What it takes is what the hosted proxy takes (services/hosted/src/ra.ts; the rules
+are explained there): a form body, sent from an allowed page origin, with a request
+type that the casual browser runtime makes. The body is parsed, looked at, and written
+anew for the upstream, so that what was looked at is what RetroAchievements reads. A
+hardcore request is refused in every spelling of it.
+
 This is a STUB for local development + as a deployable starting point. Production
-hosting (TLS, a real domain, hardened CORS, rate limiting) is the maintainer's
-step. It deliberately enforces casual-only: it never forwards a hardcore award.
+hosting (TLS, a real domain, rate limiting) is the maintainer's step. Its own limits
+are on size, time and the number of connections at once, not per address.
 
 Two configuration sources, in precedence order (later wins):
   1. A TOML file passed via `--config` (optional).
@@ -27,7 +33,7 @@ Recognised environment variables:
     RA_PROXY_BIND        host:port to listen on   (default 127.0.0.1:8092)
     RA_USER_AGENT        the RA identity header    (keep the `RustyNES/` token)
     RA_UPSTREAM          upstream RA origin        (default https://retroachievements.org)
-    RA_ALLOWED_ORIGINS   comma-separated CORS allowlist of page origins
+    RA_ALLOWED_ORIGINS   comma-separated page origins; only these are served
     RA_ENFORCE_CASUAL    "1"/"true" (default) to refuse hardcore awards
 
 Usage:
@@ -45,10 +51,16 @@ at this proxy's public origin (e.g. https://cheevos.example.com/ra).
 from __future__ import annotations
 
 import argparse
+import contextlib
+import http.client
 import json
 import os
+import re
+import socket
 import sys
+import threading
 import urllib.error
+import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -60,6 +72,25 @@ except ModuleNotFoundError:  # pragma: no cover
 
 RA_PATH = "/dorequest.php"
 MAX_BODY = 64 * 1024  # as the hosted proxy, services/hosted/src/ra.ts
+MAX_ANSWER = 8 * 1024 * 1024  # a game's whole achievement data is a few hundred KiB
+MAX_CONNECTIONS = 64  # at once
+UPSTREAM_SECONDS = 15
+REQUEST_SECONDS = 45  # from the connection to the end of the answer, however it is spread
+FORM = "application/x-www-form-urlencoded"
+# The request types of rc_client's casual runtime, and a field name it sends.
+ALLOWED_REQUESTS = frozenset(
+    {
+        "login2",
+        "gameid",
+        "achievementsets",
+        "patch",
+        "startsession",
+        "ping",
+        "awardachievement",
+        "submitlbentry",
+    }
+)
+FIELD_NAME = re.compile(r"[A-Za-z0-9_]+")
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -67,7 +98,80 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None  # urllib raises the answer as an HTTPError then
 
 
-_OPENER = urllib.request.build_opener(_NoRedirect)
+# The upstream sockets of this thread's request, for `Server` to end them with it.
+_REQUEST = threading.local()
+
+
+def _end(sock: socket.socket) -> None:
+    with contextlib.suppress(OSError):  # it is closed already
+        sock.shutdown(socket.SHUT_RDWR)
+
+
+def _connected(sock: socket.socket) -> None:
+    _REQUEST.upstream.append(sock)
+    if _REQUEST.expired.is_set():  # the time ran out while it was connecting
+        _end(sock)
+
+
+class _Http(http.client.HTTPConnection):
+    def connect(self) -> None:
+        super().connect()
+        _connected(self.sock)
+
+
+class _Https(http.client.HTTPSConnection):
+    def connect(self) -> None:
+        super().connect()
+        _connected(self.sock)
+
+
+class _HttpHandler(urllib.request.HTTPHandler):
+    def http_open(self, req):
+        return self.do_open(_Http, req)
+
+
+class _HttpsHandler(urllib.request.HTTPSHandler):
+    def https_open(self, req):
+        return self.do_open(_Https, req, context=self._context)
+
+
+_OPENER = urllib.request.build_opener(_NoRedirect, _HttpHandler, _HttpsHandler)
+
+
+class Refused(Exception):
+    """A request that is not forwarded: the status and the reason."""
+
+
+def checked_form(body: bytes, enforce_casual_only: bool) -> bytes:
+    """The form in `body`, written anew, if it may be forwarded.
+
+    RetroAchievements reads a form as PHP does, where a repeated field keeps its last
+    value and a name can be spelled in several ways. So names are plain, the two fields
+    that decide are there at most once, and the upstream gets this reading of the body
+    and not the bytes that came."""
+    try:
+        fields = urllib.parse.parse_qsl(
+            body.decode("utf-8"),
+            keep_blank_values=True,
+            strict_parsing=True,
+            errors="strict",
+            max_num_fields=64,
+        )
+    except ValueError as exc:  # UnicodeDecodeError is one
+        raise Refused(400, "not a form") from exc
+    names = [name for name, _ in fields]
+    if not all(FIELD_NAME.fullmatch(name) for name in names):
+        raise Refused(400, "unexpected field name")
+    if names.count("r") > 1 or names.count("h") > 1:
+        raise Refused(400, "a field is repeated")
+    # The value that is checked below is the one that is sent.
+    fields = [(name, value.strip() if name == "h" else value) for name, value in fields]
+    form = dict(fields)
+    if form.get("r") not in ALLOWED_REQUESTS:
+        raise Refused(403, "this request type is not available through the browser proxy")
+    if enforce_casual_only and form.get("h", "0") not in {"0", ""}:
+        raise Refused(403, "hardcore is not available in the browser")
+    return urllib.parse.urlencode(fields).encode()
 
 
 def _env_bool(value: str) -> bool:
@@ -126,7 +230,8 @@ class Config:
 
 def make_handler(cfg: Config):
     class Handler(BaseHTTPRequestHandler):
-        server_version = "RustyNESRAProxy/0.1"
+        server_version = "RustyNESRAProxy/0.2"
+        timeout = REQUEST_SECONDS  # one read or write; Server ends the whole request
 
         def _cors(self, origin: str | None) -> None:
             # Echo ONLY a configured allowlist entry — and the config-sourced
@@ -162,53 +267,76 @@ def make_handler(cfg: Config):
             self.wfile.write(json.dumps({"error": message}).encode())
 
         def do_POST(self) -> None:  # noqa: N802 (http.server API)
-            origin = self.headers.get("Origin")
+            try:
+                self._forward(self._checked_body())
+            except Refused as exc:
+                self._refuse(*exc.args)
+
+        def _checked_body(self) -> bytes:
             # The target is compared, never used: it is whatever a client wrote, and
             # `.evil.example/x` or `@evil.example/x` after the upstream's name is
             # another host.
             path, mark, _ = self.path.partition("?")
             if path != RA_PATH:
-                return self._refuse(404, f"only {RA_PATH} is served")
+                raise Refused(404, f"only {RA_PATH} is served")
             if mark:
-                return self._refuse(400, "parameters belong in the body")
-            text = self.headers.get("Content-Length", "0").strip()
+                raise Refused(400, "parameters belong in the body")
+            # Before the body is read. A browser sends a page's form elsewhere without
+            # asking first and only keeps the answer from the page, so leaving the CORS
+            # headers out is not enough.
+            if self.headers.get("Origin") not in cfg.allowed_origins:
+                raise Refused(403, "this proxy serves the RustyNES web build only")
+            kind = self.headers.get("Content-Type", "").partition(";")[0]
+            if kind.strip().lower() != FORM:
+                raise Refused(415, "expected a form body")
+            text = ",".join(self.headers.get_all("Content-Length", [])) or None
+            if text is None:
+                raise Refused(411, "Content-Length is required")
+            text = text.strip()
             if not (text.isascii() and text.isdigit()):
-                return self._refuse(400, "bad Content-Length")
+                raise Refused(400, "bad Content-Length")
             if len(text) > 9 or int(text) > MAX_BODY:
-                return self._refuse(413, "body too large")
-            length = int(text)
-            body = self.rfile.read(length) if length else b""
+                raise Refused(413, "body too large")
+            body = self.rfile.read(int(text))
+            if len(body) != int(text):
+                raise Refused(400, "the body ended early")
+            return checked_form(body, cfg.enforce_casual_only)
 
-            # Casual-only: refuse anything that asks for a hardcore award. This is
-            # the proxy layer of the three-layer casual enforcement (ADR 0015).
-            if cfg.enforce_casual_only and (b"h=1" in body or b'"hardcore":1' in body):
-                return self._refuse(403, "hardcore is not available in the browser")
-
+        def _forward(self, body: bytes) -> None:
             # Forward to RA with the identifying User-Agent injected server-side.
             req = urllib.request.Request(
-                cfg.upstream + RA_PATH, data=body, method="POST",
+                cfg.upstream + RA_PATH,
+                data=body,
+                method="POST",
                 headers={
                     "User-Agent": cfg.user_agent,
-                    "Content-Type": self.headers.get("Content-Type", "application/x-www-form-urlencoded"),
+                    "Content-Type": FORM,
                 },
             )
             try:
                 try:
-                    resp = _OPENER.open(req, timeout=30)
+                    resp = _OPENER.open(req, timeout=UPSTREAM_SECONDS)
                 except urllib.error.HTTPError as exc:
                     # Forward upstream HTTP errors (e.g. 401 for bad credentials) and
                     # redirects with their real status + body instead of masking as a 502.
                     resp = exc
                 with resp:
-                    payload, status = resp.read(), resp.status
+                    payload, status = resp.read(MAX_ANSWER + 1), resp.status
+                if len(payload) > MAX_ANSWER:
+                    raise ValueError("the answer is too large")
+                # A read with a limit does not say that the answer was cut short.
+                told = resp.headers.get("Content-Length")
+                if told is not None and int(told) != len(payload):
+                    raise ValueError(f"{len(payload)} of {told} bytes")
             except Exception as exc:  # noqa: BLE001 (report any transport failure)
                 # The operator gets the reason; the client may be anybody.
                 print(f"upstream request failed: {exc!r}", file=sys.stderr, flush=True)
-                return self._refuse(502, "RetroAchievements could not be reached")
+                raise Refused(502, "RetroAchievements could not be reached") from exc
 
             self.send_response(status)
-            self._cors(origin)
+            self._cors(self.headers.get("Origin"))
             self.send_header("Content-Type", "application/json")
+            self.send_header("Cache-Control", "no-store")
             self.end_headers()
             self.wfile.write(payload)
 
@@ -216,6 +344,53 @@ def make_handler(cfg: Config):
             pass
 
     return Handler
+
+
+class Server(ThreadingHTTPServer):
+    """One thread a connection, and no more than `MAX_CONNECTIONS`. A connection that has
+    not had its answer after `REQUEST_SECONDS` is closed, whether it sends nothing or a
+    byte now and then."""
+
+    daemon_threads = True
+
+    def __init__(self, *args) -> None:
+        super().__init__(*args)
+        self._free = threading.BoundedSemaphore(MAX_CONNECTIONS)
+
+    def process_request(self, request, client_address) -> None:
+        if not self._free.acquire(blocking=False):
+            self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, client_address)
+        except BaseException:  # no thread to be had; the caller closes the connection
+            self._free.release()
+            raise
+
+    def process_request_thread(self, request, client_address) -> None:
+        # The upstream may be the slow one, and holds this place as well.
+        sockets = [request]
+        _REQUEST.upstream = sockets
+        expired = _REQUEST.expired = threading.Event()
+
+        def expire() -> None:
+            expired.set()  # before the sockets: one that comes now ends itself
+            for sock in tuple(sockets):
+                _end(sock)
+
+        end = threading.Timer(REQUEST_SECONDS, expire)
+        end.daemon = True
+        end.start()
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            end.cancel()
+            self._free.release()
+
+    def handle_error(self, _request, _client_address) -> None:
+        exc = sys.exc_info()[1]
+        if not isinstance(exc, OSError):  # a client that went away is nothing to report
+            print(f"request failed: {exc!r}", file=sys.stderr, flush=True)
 
 
 def load_config(path: str | None) -> Config:
@@ -238,11 +413,14 @@ def main() -> None:
     )
     args = ap.parse_args()
     cfg = load_config(args.config)
-    httpd = ThreadingHTTPServer((cfg.host, cfg.port), make_handler(cfg))
+    httpd = Server((cfg.host, cfg.port), make_handler(cfg))
     print(f"RA casual-only auth proxy listening on http://{cfg.host}:{cfg.port}")
     print(f"  upstream   = {cfg.upstream}")
     print(f"  User-Agent = {cfg.user_agent}")
     print(f"  casual-only enforced = {cfg.enforce_casual_only}")
+    print(
+        f"  pages served = {', '.join(sorted(cfg.allowed_origins)) or 'none: set RA_ALLOWED_ORIGINS'}"
+    )
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:

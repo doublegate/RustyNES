@@ -42,12 +42,11 @@
 > through `AudioTrack`, touch + hardware-gamepad input drive P1, save-states /
 > SRAM / a recent-ROMs library persist, and the app runs full-screen on both the
 > cover and the unfolded inner display with the system bars auto-hidden.
-> **Shipped so far:** core + video (RGBA `Bitmap` blit) + audio + touch/gamepad +
-> save-states/auto-resume + pause/fast-forward/mute + SAF ROM library. **Next
-> increment (documented, not yet built):** the wgpu `SurfaceView` render path +
-> the NTSC/CRT shader stack (Workstream B/F-shaders) — the current `Bitmap`
-> renderer is complete and performant, so wgpu is a fidelity/perf upgrade rather
-> than a blocker. See the release train in
+> **Shipped then:** core + video (RGBA `Bitmap` blit) + audio + touch/gamepad +
+> save-states/auto-resume + pause/fast-forward/mute + SAF ROM library. The wgpu
+> `SurfaceView` renderer with the NTSC/CRT shaders came in v1.8.4
+> (`NativeRenderer.kt`); where it does not start, the app goes back to the `Bitmap`
+> (v3.8.3). See the release train in
 > [`to-dos/archive/plans/v1.x/v1.8.0-android-plan.md`](../to-dos/archive/plans/v1.x/v1.8.0-android-plan.md).
 > Per the locked MVP, netplay / RetroAchievements / Lua remain deferred to a
 > follow-up mobile point release. *(Since landed: RetroAchievements and Lua in
@@ -180,6 +179,79 @@ and rendering decisions (UniFFI bridge plus the hybrid wgpu/Compose host).
   the **`play`** build adds only the optional free Google Play services (Play Games,
   Cast, Play Integrity, in-app update, cloud save), which use the network and
   Google-account data — with no ads, no tracking, and no billing.
+
+## The automatic state in the cloud
+
+`CloudSync.kt` (v3.8.3; the `play` build, when cloud saves are on). The cloud has one copy
+of the automatic state per game. Three rules hold whatever happens in between:
+
+- **A copy of another device never gets into the game by itself.** The cloud is asked when a
+  game is opened, and by the time its answer comes the game runs. So another device's copy
+  is always a question to the player. That asks once more than it would have to where only
+  one side has gone on, and it can lose nothing.
+- **Nothing in the cloud is replaced that this device has not sent, taken or been told to
+  replace.** The hashes of those copies are remembered (`CloudFiles.ours`, the last 16), and
+  they are compared in the same open in which the new one is written.
+- **What this device sends is its own from before it leaves.** The hash is on the drive
+  first. A push whose outcome comes late, or never, is known again when it is met in the
+  cloud, also by the next opening of the game.
+
+| state | meaning | is this device's state sent |
+| --- | --- | --- |
+| `FREE` | nothing is open between the two | yes |
+| `ASKING` | the game was opened and the cloud asked for its copy | no |
+| `HELD` | the cloud has a copy that is not this device's | no |
+
+Every event in every state (`-`: nothing changes, as for one that comes too late).
+`CloudSyncTest` reads this table.
+
+| event | `FREE` | `ASKING` | `HELD` |
+| --- | --- | --- | --- |
+| `ASK`: a game was opened | `ASKING` | - | - |
+| `NOTHING_NEW`: no copy, no answer, or a copy of this device's own | - | `FREE` | - |
+| `ANOTHER`: a copy that is not, two copies, or one that cannot be read, met in the answer or by a push | `HELD` | `HELD` | - |
+| `SETTLED`: the player keeps this device's, or the cloud's is in this device's files | - | - | `FREE` |
+
+If the player takes the cloud's copy, the game stands still while it is loaded and written to
+this device's files: the save, the disk, then the state. Only then is it settled. A process
+that ends between any two of these finds one side's save and asks again; so does a write that
+failed. A question that is not answered comes again when the game is opened the next time,
+and so does one that a push raised while the app was leaving the screen.
+
+The files belong to one opening of the game (`GameSession`), and so does every answer. An
+opening that has ended sends, takes and writes down nothing more. A second state to send waits
+for the first.
+
+**Two copies of one slot.** Two devices that both wrote while they were offline leave two
+copies in Play Games. The app opens with the policy "manual" (until v3.8.3 "most recently
+modified", with which Play Games threw one away by its time stamp before the app saw it), gets
+both, and `settle` in `CloudConflict.kt` says what is done. Time stamps have no say. A copy is
+`past` if this device has sent it, taken it or given it up: then it holds that copy or a later
+state itself, and nothing is lost with it. `CloudConflictTest` reads this table; the columns
+are this device's copy, as Play Games holds it.
+
+| the cloud's copy | cannot be read | empty | past | unknown |
+| --- | --- | --- | --- | --- |
+| cannot be read | `LEAVE` | `LEAVE` | `LEAVE` | `LEAVE` |
+| empty | `LEAVE` | `SERVER` | `MINE` | `MINE` |
+| past | `LEAVE` | `SERVER` | `SERVER` | `MINE` |
+| unknown | `LEAVE` | `SERVER` | `SERVER` | `ASK` |
+
+`SERVER` and `MINE` keep that one, and the same bytes on both sides are one copy. What is
+kept then goes through the events above, so another device's copy is still a question. `ASK`
+is the same question with the two copies in it; closing the dialog leaves both in place. `LEAVE`
+changes nothing, and no state is sent (`ANOTHER`). Play Games may answer a settled pair with
+another pair: that is settled again, up to four times, and then left. After the player has chosen,
+another pair is a new question instead, unless both copies are the same or one is empty, and the
+choice counts as carried out only when the copy that is kept has the chosen bytes. The automatic push
+settles nothing: it leaves the two as they are, and the next opening of the game sees to them.
+
+The numbered slots are only sent, never fetched. A conflict that turns up there is asked about
+too; the cloud's copy, if chosen, goes into the slot only if that still holds what it held when
+the player was asked, and this device's copy in the conflict never does.
+
+None of it has run against the Play Games service. Run-sheet rows R9 and R10 of
+`docs/mobile-v2.9.3-run-sheet.md` are to do that.
 
 ## Prerequisites
 
@@ -419,6 +491,26 @@ reviewers make the final call; this records what RustyNES will ask for and why.
   says "started from power-on: RetroAchievements hardcore does not allow
   resuming a saved state". JVM test: `MobileExtrasTest`. iOS has no auto-resume
   path, so nothing changes there.
+- **What the automatic state is worth (v3.8.3, `crates/rustynes-mobile/src/resume.rs`,
+  `AutoStates.kt`).** It is taken only while the game is the player's own: a movie's and a
+  netplay session's memory is not, and until v3.8.3 it was kept and could be put back over
+  the save. It is resumed only if it holds the very save that is on file. If the game has
+  saved since, it starts from that save and says so: content decides, not a clock. Every
+  place that ends a game (pause, close, another game, the app's end) keeps it by the one
+  function.
+- **A state from the cloud (v3.8.3, `CloudSync.kt`).** Another device's copy is
+  always a question to the player, and until it is answered this device sends none. States and
+  events: "The automatic state in the cloud" above.
+- **One game in another's place (v3.8.3, `GameGate.kt`, `Turns.kt`).** The running game
+  stands still from the moment its save, disk and state are written until the next one is in
+  its place. The two can be the same game, and a frame in between made progress that one of
+  the two sessions then lost. A write that comes later still (one that had failed) does not
+  replace what the later session has written.
+- **The saved login (v3.8.3).** Every new game's controller logs in with it
+  (`startSavedLogin`); it did only once the achievements sheet had been opened.
+- **Pace (v3.8.3).** A frame lasts what the core says for the game's region
+  (`frame_period_nanos`), also when the sound does not lead the loop: a PAL or Dendy game
+  ran 20 % too fast when muted.
 - **`T-ANDROID-GPU-FRAMESKIP`.** With the GPU renderer on, the 61,440-pixel
   RGBA -> ARGB pack is no longer done every frame: `CpuFrame` remembers the
   frame and packs it only when something reads it. A clip recording or an

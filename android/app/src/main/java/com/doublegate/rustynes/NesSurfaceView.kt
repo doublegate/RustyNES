@@ -43,6 +43,30 @@ class NesSurfaceView(context: Context) : SurfaceView(context), SurfaceHolder.Cal
     private var sizeDirty = false
     private var surfaceGone = false
 
+    /** v3.8.3: called once, on the main thread, when the native renderer cannot be
+     *  built. The view then draws nothing, and the app shows the picture itself. */
+    var onUnusable: (() -> Unit)? = null
+
+    /** The game's frame rate, for the display ([Surface.setFrameRate]). */
+    private var frameRate = 1e9f / DEFAULT_PERIOD_NANOS
+
+    /** Tell the display how long a frame of this game lasts. Main thread. */
+    fun setFramePeriod(nanos: Long) {
+        if (nanos <= 0) return
+        val rate = 1e9f / nanos
+        if (rate == frameRate) return
+        frameRate = rate
+        applyFrameRate(holder)
+    }
+
+    private fun applyFrameRate(holder: SurfaceHolder) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            runCatching {
+                holder.surface.setFrameRate(frameRate, Surface.FRAME_RATE_COMPATIBILITY_DEFAULT)
+            }
+        }
+    }
+
     /** The latest frame, consumed atomically by the render thread (`getAndSet(null)`)
      *  so a frame is never re-rendered and there's no torn read. */
     private val latestFrame = java.util.concurrent.atomic.AtomicReference<ByteArray?>(null)
@@ -125,20 +149,13 @@ class NesSurfaceView(context: Context) : SurfaceView(context), SurfaceHolder.Cal
             surfaceGone = false
         }
         wake()
-        // v1.8.8 "Atlas" (Workstream J): declare the exact NES NTSC frame rate so the
+        // v1.8.8 "Atlas" (Workstream J): declare the game's exact frame rate so the
         // system picks/keeps the closest display mode and paces correctly. Without this,
         // Android 15+ defaults games to 60 Hz, but the NES master clock yields ~60.0988
         // fps — the ~0.1 Hz mismatch causes a periodic dropped/duplicated frame (judder).
         // FRAME_RATE_COMPATIBILITY_DEFAULT lets the system honor it without forcing a
-        // mode switch on panels that can't hit it exactly. API 30+ only (no-op below).
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            runCatching {
-                holder.surface.setFrameRate(
-                    60.0988f,
-                    Surface.FRAME_RATE_COMPATIBILITY_DEFAULT,
-                )
-            }
-        }
+        // mode switch on panels that can't hit it exactly. API 30+ only.
+        applyFrameRate(holder)
     }
 
     override fun surfaceDestroyed(holder: SurfaceHolder) {
@@ -189,7 +206,9 @@ class NesSurfaceView(context: Context) : SurfaceView(context), SurfaceHolder.Cal
                 if (gone) break
                 if (resize && surface != null) {
                     handle = if (handle == 0L) {
-                        NativeRenderer.nativeInitSurface(surface, w, h)
+                        NativeRenderer.nativeInitSurface(surface, w, h).also {
+                            if (it == 0L) post { onUnusable?.invoke() }
+                        }
                     } else {
                         NativeRenderer.nativeResize(handle, w, h)
                         handle
@@ -228,5 +247,6 @@ class NesSurfaceView(context: Context) : SurfaceView(context), SurfaceHolder.Cal
     private companion object {
         /** Idle safety-net wake: one display frame. */
         const val IDLE_PARK_NANOS = 16_666_667L
+        const val DEFAULT_PERIOD_NANOS = 16_639_267L
     }
 }

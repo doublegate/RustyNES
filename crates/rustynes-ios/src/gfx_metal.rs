@@ -25,6 +25,7 @@
 use core::ffi::c_void;
 use core::ptr::NonNull;
 use raw_window_handle::{RawDisplayHandle, RawWindowHandle, UiKitDisplayHandle, UiKitWindowHandle};
+use rustynes_gfx_shaders::frame_texture::FrameTexture;
 
 /// NES framebuffer dimensions (must match `rustynes_mobile::{FRAME_WIDTH,_HEIGHT}`).
 const NES_W: u32 = 256;
@@ -61,7 +62,7 @@ pub struct MetalGfx {
     device: wgpu::Device,
     queue: wgpu::Queue,
     config: wgpu::SurfaceConfiguration,
-    nes_texture: wgpu::Texture,
+    nes_texture: FrameTexture,
     /// R16Uint palette-index texture for the Bisqwit NTSC pass (filter 4).
     index_texture: wgpu::Texture,
     uniform_buf: wgpu::Buffer,
@@ -90,7 +91,7 @@ pub struct MetalGfx {
     /// Lazily-(re)created RGBA texture holding an active HD-pack's composited frame
     /// (v1.9.5). Sized to the pack's upscaled output, which can exceed 256x240 (up
     /// to 10x). `None` until the first `render_hd`; rebuilt when the size changes.
-    hd_texture: Option<wgpu::Texture>,
+    hd_texture: Option<FrameTexture>,
     /// The bind group for `hd_texture` (rebuilt alongside it).
     hd_bind_group: Option<wgpu::BindGroup>,
     /// The current HD-pack texture dimensions `(w, h)`, or `(0, 0)` if none.
@@ -165,8 +166,8 @@ impl MetalGfx {
             .map_err(|e| format!("request_device: {e}"))?;
 
         let caps = surface.get_capabilities(&adapter);
-        // Match the NES texture format to the surface format so the sRGB round-trip
-        // is identity (the framebuffer is already in the final colour space).
+        // An sRGB surface where there is one. The NES texture is then sRGB too, so the
+        // round-trip is identity (the framebuffer is already in the final colour space).
         let format = caps
             .formats
             .iter()
@@ -188,21 +189,10 @@ impl MetalGfx {
         };
         surface.configure(&device, &config);
 
-        let nes_texture = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("nes framebuffer"),
-            size: wgpu::Extent3d {
-                width: NES_W,
-                height: NES_H,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-            view_formats: &[],
-        });
-        let nes_view = nes_texture.create_view(&wgpu::TextureViewDescriptor::default());
+        // Its format follows from the core's bytes and not from the surface
+        // (`frame_texture`, v3.8.3).
+        let nes_texture = FrameTexture::new(&device, format, NES_W, NES_H);
+        let nes_view = nes_texture.view();
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("nes sampler (nearest)"),
             address_mode_u: wgpu::AddressMode::ClampToEdge,
@@ -569,25 +559,7 @@ impl MetalGfx {
         // self-correcting after an HD-pack frame wrote a neutral (plain-blit)
         // uniform into the shared buffer (v1.9.5). One 64-byte write — negligible.
         self.write_uniforms();
-        self.queue.write_texture(
-            wgpu::TexelCopyTextureInfo {
-                texture: &self.nes_texture,
-                mip_level: 0,
-                origin: wgpu::Origin3d::ZERO,
-                aspect: wgpu::TextureAspect::All,
-            },
-            fb,
-            wgpu::TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some(NES_W * 4),
-                rows_per_image: Some(NES_H),
-            },
-            wgpu::Extent3d {
-                width: NES_W,
-                height: NES_H,
-                depth_or_array_layers: 1,
-            },
-        );
+        self.nes_texture.upload(&self.queue, fb);
 
         // Since wgpu 29, `get_current_texture` returns the `CurrentSurfaceTexture`
         // enum, not a `Result` (unchanged in 30).
@@ -677,22 +649,8 @@ impl MetalGfx {
         }
         // (Re)create the HD texture + bind group when the size changes.
         if self.hd_dims != (w, h) || self.hd_texture.is_none() {
-            let format = self.config.format;
-            let tex = self.device.create_texture(&wgpu::TextureDescriptor {
-                label: Some("hd-pack composited frame"),
-                size: wgpu::Extent3d {
-                    width: w,
-                    height: h,
-                    depth_or_array_layers: 1,
-                },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format,
-                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-                view_formats: &[],
-            });
-            let tex_view = tex.create_view(&wgpu::TextureViewDescriptor::default());
+            let tex = FrameTexture::new(&self.device, self.config.format, w, h);
+            let tex_view = tex.view();
             let bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("hd-pack bind group"),
                 layout: &self.bgl,
@@ -723,25 +681,7 @@ impl MetalGfx {
         else {
             return;
         };
-        self.queue.write_texture(
-            wgpu::TexelCopyTextureInfo {
-                texture: tex,
-                mip_level: 0,
-                origin: wgpu::Origin3d::ZERO,
-                aspect: wgpu::TextureAspect::All,
-            },
-            fb,
-            wgpu::TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some(w * 4),
-                rows_per_image: Some(h),
-            },
-            wgpu::Extent3d {
-                width: w,
-                height: h,
-                depth_or_array_layers: 1,
-            },
-        );
+        tex.upload(&self.queue, fb);
 
         // Plain letterboxed blit: no filter params (the HD pack is the look).
         let (sx, sy) = self.letterbox_scale();
