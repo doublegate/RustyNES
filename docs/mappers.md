@@ -2412,6 +2412,11 @@ The player does what `nesdev_wiki/NSF.xhtml` asks, since v3.8.0 in all of these:
 | FDS tunes: `$6000-$DFFF` is RAM; `$5FF6` and `$5FF7` bank `$6000-$7FFF` and start from `$076` and `$077` | Done, as bankswitched RAM; see below. A new song starts from the file again |
 | `$8000-$FFFF` is read-only on other tunes, and `$5FF8-$5FFF` are write-only | Done. A program that loads below `$8000` is in RAM there, and can be written to (v3.8.3) |
 | Several expansion chips: "many NSF players only support the lowest address, which avoids these conflicts" | Each has the addresses the page lists and no mirrors (v3.8.3); a chip alone keeps its mirrors |
+| `NSFe`, `RATE`: the play speeds for NTSC, PAL and Dendy | Done (v3.8.3); it was ignored. No tune runs on a Dendy |
+| `NSFe`, `BANK`: "If the bank chunk is present, this NSFe should use bankswitching" | Done (v3.8.3); eight zeros counted as none |
+| `NSFe`: a chunk whose name opens with a capital letter is mandatory, and a player that cannot read it "should not attempt to play the file" | Refused, and the message names the chunk (v3.8.3); it was skipped. So is a `VRC7` chunk that asks for a YM2413 or brings its own patches |
+| `NSFe`: `INFO` "must appear before 'DATA' chunk" and "must be at least 9 bytes long" | Refused with that reason (v3.8.3). Both are musts of the page. A file that breaks them was made by hand or damaged; none is at hand to tell |
+| `NSFe`: `NEND` marks the end | A file without it still plays |
 | Reads: `$4040-$407F`, `$4090`, `$4092` (FDS); `$4800` (N163); `$5205-$5206`, `$5C00-$5FF5` (MMC5) | Done; the last two as the multiplier and as RAM |
 
 **FDS banks.** The page allows more than one reading: "Some NSF player

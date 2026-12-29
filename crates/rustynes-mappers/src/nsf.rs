@@ -139,11 +139,15 @@ pub struct Nsf {
     /// Either of the two region bits, which up to v3.7.6 meant PAL. Save states
     /// from then depend on it ([`Self::legacy_timer_period`]).
     legacy_pal: bool,
+    /// The speed [`Self::legacy_timer_period`] goes by, where it is not the file's: an
+    /// `NSFe`'s `RATE` chunk was not read up to v3.8.2, and the save states that function
+    /// is for ran at the default rate.
+    legacy_speed_us: Option<u16>,
     /// NSF2's features, of [`NSF2_FEATURES`]; 0 for an NSF of version 1 (v3.8.3).
     nsf2: u8,
     /// NTSC play-speed divider (header `$6E-$6F`), in microseconds per `play`
     /// call. `0` means "use the hardware default" (≈16639 µs ≈ 60.0988 Hz).
-    /// Classic `NESM` only; `NSFe` has no µs word and derives the rate from region.
+    /// An `NSFe` has it in its `RATE` chunk (v3.8.3).
     pub play_speed_ntsc: u16,
     /// PAL play-speed divider (header `$78-$79`), in microseconds per `play`
     /// call. `0` means the PAL hardware default (≈19997 µs ≈ 50.007 Hz).
@@ -195,10 +199,9 @@ pub fn is_nsf(bytes: &[u8]) -> bool {
 
 /// Parse an NSF-family music file — classic `NESM` **or** extended `NSFE`.
 ///
-/// Dispatches on the container magic; both fill the same [`Nsf`]. `NSFe` carries
-/// its play rate through the region flags (no µs divider), so its
-/// [`Nsf::play_speed_ntsc`]/[`Nsf::play_speed_pal`] stay `0` and
-/// [`Nsf::effective_speed_us`] resolves them to the region default.
+/// Dispatches on the container magic; both fill the same [`Nsf`]. An `NSFe` without a
+/// `RATE` chunk leaves [`Nsf::play_speed_ntsc`]/[`Nsf::play_speed_pal`] at `0`, which
+/// [`Nsf::effective_speed_us`] resolves to the region default.
 ///
 /// # Errors
 ///
@@ -281,6 +284,7 @@ pub fn parse_nsf(bytes: &[u8]) -> Result<Nsf, MapperError> {
         expansion,
         pal,
         legacy_pal,
+        legacy_speed_us: None,
         nsf2,
         play_speed_ntsc,
         play_speed_pal,
@@ -345,10 +349,31 @@ impl Nsf {
     /// `play` from the vblank NMI; the test has to stay exactly that, because it
     /// says which of the two images an old save state's CPU is in.
     fn legacy_timer_period(&self) -> Option<u32> {
-        let us = u64::from(self.speed_us(self.legacy_pal));
+        let us = self.legacy_speed_us;
+        let us = u64::from(us.unwrap_or_else(|| self.speed_us(self.legacy_pal)));
         // Max speed (65535 µs) → ~117k cycles, always fits u32.
         let cycles = u32::try_from(us * u64::from(NTSC_CPU_HZ) / 1_000_000).unwrap_or(u32::MAX);
         (cycles.abs_diff(NTSC_FRAME_CYCLES) > 2).then_some(cycles.max(1))
+    }
+}
+
+/// Why a file with this chunk, none of those [`parse_nsfe`] reads, cannot be played, or
+/// `None` if the chunk may be skipped.
+fn nsfe_unreadable(tag: &[u8], body: &[u8]) -> Option<alloc::string::String> {
+    match tag {
+        // A 0 names the VRC7 itself. The rest are a YM2413 or patches of the tune's own,
+        // neither of which the VRC7 here can be given.
+        b"VRC7" if body.len() <= 1 && body.first().is_none_or(|&chip| chip == 0) => None,
+        b"VRC7" => Some(
+            "it asks for a YM2413 or for patches of its own in place of the VRC7's, which this \
+             player does not have"
+                .into(),
+        ),
+        [b'A'..=b'Z', ..] => Some(format!(
+            "it needs its \"{}\" chunk to play, which this player cannot read",
+            tag.escape_ascii()
+        )),
+        _ => None,
     }
 }
 
@@ -356,16 +381,24 @@ impl Nsf {
 ///
 /// Layout: the 4-byte `NSFE` magic, then a sequence of chunks each prefixed by
 /// a little-endian `u32` size + a 4-byte `FourCC` tag, terminated by the zero-length
-/// `NEND` chunk (or EOF). We consume `INFO` (required, first), `DATA` (the
-/// program image, required), and the optional `BANK` (initial 4 KiB banks) and
-/// `auth` (game / artist / copyright / ripper NUL-separated strings). Unknown
-/// chunks are skipped — including mandatory (uppercase-initial) ones we do not
-/// model, which is the tolerant behaviour real players use for base-2A03 tunes.
+/// `NEND` chunk (or EOF). We consume `INFO` (required, before `DATA`), `DATA` (the
+/// program image, required), and the optional `BANK` (initial 4 KiB banks), `RATE`
+/// (the play speeds), `NSF2` (its feature flags) and `auth` (game / artist /
+/// copyright / ripper NUL-separated strings).
+///
+/// Since v3.8.3 the rest follows `NSFe.xhtml` where it had not: a chunk whose tag
+/// opens with a capital letter "is mandatory, and if the `NSFe` player cannot read
+/// this type of chunk it should not attempt to play the file" (up to then it was
+/// skipped like the others); `INFO` "must appear before 'DATA' chunk" and "must be at
+/// least 9 bytes long"; and a `BANK` chunk by being there means bank switching,
+/// eight zeros too.
 ///
 /// # Errors
 ///
-/// Returns [`MapperError::Invalid`] on a truncated file, a chunk that runs past
-/// EOF, a missing/short `INFO`, or a missing `DATA`.
+/// Returns [`MapperError::Invalid`], with the reason for the player, on a truncated
+/// file, a chunk that runs past EOF, a missing, short or late `INFO`, a missing
+/// `DATA`, or a mandatory chunk this player cannot read.
+#[allow(clippy::too_many_lines)] // one chunk after another, then the shared struct
 fn parse_nsfe(bytes: &[u8]) -> Result<Nsf, MapperError> {
     let inval = |m: &str| MapperError::Invalid(alloc::format!("NSFE: {m}"));
     if !is_nsfe(bytes) {
@@ -374,7 +407,8 @@ fn parse_nsfe(bytes: &[u8]) -> Result<Nsf, MapperError> {
     let mut pos = NSFE_MAGIC.len();
     let mut info: Option<&[u8]> = None;
     let mut data: Option<&[u8]> = None;
-    let mut banks = [0u8; 8];
+    let mut banks = None;
+    let mut rate = [0u16; 2];
     let mut nsf2 = 0;
     let (mut song_name, mut artist, mut copyright) = (
         Box::<str>::default(),
@@ -395,10 +429,24 @@ fn parse_nsfe(bytes: &[u8]) -> Result<Nsf, MapperError> {
         match tag {
             b"NEND" => break,
             b"INFO" => info = Some(body),
+            b"DATA" if info.is_none() => {
+                return Err(inval("its DATA chunk comes before its INFO chunk"));
+            }
             b"DATA" => data = Some(body),
+            // "If this chunk is less than 8 bytes, presume 0 for the missing bytes. If
+            // longer, ignore the extra bytes."
             b"BANK" => {
+                let mut eight = [0u8; 8];
                 let n = body.len().min(8);
-                banks[..n].copy_from_slice(&body[..n]);
+                eight[..n].copy_from_slice(&body[..n]);
+                banks = Some(eight);
+            }
+            // NTSC, then PAL and Dendy, both optional: "If the PAL speed is omitted, its
+            // default rate should be used". No tune plays on a Dendy here.
+            b"RATE" => {
+                for (speed, word) in rate.iter_mut().zip(body.as_chunks::<2>().0) {
+                    *speed = u16::from_le_bytes(*word);
+                }
             }
             // The byte an NSF2 header has at $07C.
             b"NSF2" => nsf2 = body.first().copied().unwrap_or(0) & NSF2_FEATURES,
@@ -414,14 +462,18 @@ fn parse_nsfe(bytes: &[u8]) -> Result<Nsf, MapperError> {
                 artist = take(parts.next());
                 copyright = take(parts.next());
             }
-            _ => { /* skip unknown / unmodelled chunk */ }
+            _ => {
+                if let Some(why) = nsfe_unreadable(tag, body) {
+                    return Err(inval(&why));
+                }
+            }
         }
         pos = body_end;
     }
 
     let info = info.ok_or_else(|| inval("missing required INFO chunk"))?;
-    if info.len() < 8 {
-        return Err(inval("INFO chunk shorter than 8 bytes"));
+    if info.len() < 9 {
+        return Err(inval("its INFO chunk is shorter than 9 bytes"));
     }
     let prg = data
         .ok_or_else(|| inval("missing required DATA chunk"))?
@@ -433,7 +485,7 @@ fn parse_nsfe(bytes: &[u8]) -> Result<Nsf, MapperError> {
     let pal = info[6] & 0b01 != 0;
     let legacy_pal = info[6] & 0b11 != 0;
     let expansion = info[7];
-    let total_songs = info.get(8).copied().unwrap_or(1).max(1);
+    let total_songs = info[8].max(1);
     // NSFe starting track is 0-based; the shared struct stores 1-based.
     let starting_song = info.get(9).copied().unwrap_or(0).saturating_add(1);
 
@@ -441,7 +493,7 @@ fn parse_nsfe(bytes: &[u8]) -> Result<Nsf, MapperError> {
         return Err(inval("INFO load address is below $6000"));
     }
 
-    let bankswitched = banks.iter().any(|&b| b != 0);
+    let bankswitched = banks.is_some();
     let mut prg = prg;
     if bankswitched {
         let pad = (load_addr & 0x0FFF) as usize;
@@ -460,15 +512,18 @@ fn parse_nsfe(bytes: &[u8]) -> Result<Nsf, MapperError> {
         init_addr,
         play_addr,
         bankswitched,
-        initial_banks: banks,
+        initial_banks: banks.unwrap_or_default(),
         expansion,
         pal,
         legacy_pal,
+        legacy_speed_us: Some(if legacy_pal {
+            PAL_STD_SPEED_US
+        } else {
+            NTSC_STD_SPEED_US
+        }),
         nsf2,
-        // NSFe has no µs divider — the region flag drives the rate via
-        // `effective_speed_us` (NTSC 60 Hz vs PAL 50 Hz).
-        play_speed_ntsc: 0,
-        play_speed_pal: 0,
+        play_speed_ntsc: rate[0],
+        play_speed_pal: rate[1],
         prg,
         song_name,
         artist,
@@ -2335,6 +2390,120 @@ mod tests {
         let nsf = parse_nsf(&synth_nsfe(true)).expect("valid pal nsfe");
         assert!(nsf.pal);
         assert_eq!(nsf.effective_speed_us(), PAL_STD_SPEED_US);
+    }
+
+    /// An `NSFe` of these chunks and an `NEND`.
+    fn nsfe_of(chunks: &[(&[u8; 4], &[u8])]) -> Vec<u8> {
+        let mut f = b"NSFE".to_vec();
+        for (tag, body) in chunks.iter().chain(&[(b"NEND", &[][..])]) {
+            f.extend_from_slice(&u32::try_from(body.len()).unwrap().to_le_bytes());
+            f.extend_from_slice(*tag);
+            f.extend_from_slice(body);
+        }
+        f
+    }
+
+    /// Load, init and play at `$8000`, `$8000` and `$8003`; `region`; one song.
+    const fn nsfe_info(region: u8) -> [u8; 9] {
+        [0x00, 0x80, 0x00, 0x80, 0x03, 0x80, region, 0, 1]
+    }
+
+    /// `NSFe.xhtml`, "RATE": NTSC, PAL and Dendy speeds, the last two optional.
+    #[test]
+    fn nsfe_rate_sets_the_play_speed() {
+        let speed = |region: u8, rate: &[u8]| {
+            let file = nsfe_of(&[
+                (b"INFO", &nsfe_info(region)),
+                (b"DATA", &[0x60; 8]),
+                (b"RATE", rate),
+            ]);
+            let nsf = parse_nsf(&file).expect("plays");
+            // A state from before v3.8.0 is of a player that did not read the chunk.
+            assert_eq!(nsf.legacy_timer_period().is_some(), region == 1);
+            nsf.effective_speed_us()
+        };
+        let (fast, slow) = (5003u16.to_le_bytes(), 40_000u16.to_le_bytes());
+        let both = [fast, slow].concat();
+        assert_eq!(speed(0, &fast), 5003);
+        assert_eq!(speed(0, &both), 5003);
+        assert_eq!(speed(1, &both), 40_000);
+        assert_eq!(speed(1, &[both, vec![1, 0]].concat()), 40_000);
+        assert_eq!(speed(1, &fast), PAL_STD_SPEED_US, "PAL left out");
+        assert_eq!(speed(0, &[]), NTSC_STD_SPEED_US);
+        assert_eq!(speed(0, &[0x8B]), NTSC_STD_SPEED_US, "half a word");
+    }
+
+    /// And the player calls PLAY by it: the period is the chunk's.
+    #[test]
+    fn nsfe_rate_is_what_the_player_counts() {
+        let file = nsfe_of(&[
+            (b"INFO", &nsfe_info(0)),
+            (b"DATA", &[0x60; 8]),
+            (b"RATE", &5003u16.to_le_bytes()),
+        ]);
+        let m = NsfMapper::new(&parse_nsf(&file).unwrap());
+        assert_eq!(m.play_period, 5003 * u64::from(NTSC_CPU_HZ));
+    }
+
+    /// "If the bank chunk is present, this `NSFe` should use bankswitching", whatever is
+    /// in it; "If this chunk is less than 8 bytes, presume 0 for the missing bytes".
+    #[test]
+    fn an_nsfe_bank_chunk_means_banks() {
+        let parse = |bank: Option<&[u8]>| {
+            let mut data = vec![0x60u8; 0x1000];
+            data.resize(0x2000, 0x61);
+            let info = nsfe_info(0);
+            let mut chunks: Vec<(&[u8; 4], &[u8])> = vec![(b"INFO", &info), (b"DATA", &data)];
+            chunks.extend(bank.map(|bank| (b"BANK", bank)));
+            parse_nsf(&nsfe_of(&chunks)).expect("plays")
+        };
+        assert!(!parse(None).bankswitched);
+        for bank in [&[0u8; 8][..], &[], &[0; 3], &[0, 0, 0, 0, 0, 0, 0, 0, 9]] {
+            let nsf = parse(Some(bank));
+            assert!(nsf.bankswitched, "{bank:?}");
+            assert_eq!(nsf.initial_banks, [0; 8], "{bank:?}");
+            let mut m = NsfMapper::new(&nsf);
+            m.cpu_write(REG_PREPARE, 0);
+            // Bank 0 is everywhere, and the registers answer.
+            assert_eq!((m.cpu_read(0x8000), m.cpu_read(0x9000)), (0x60, 0x60));
+            m.cpu_write(0x5FF9, 1);
+            assert_eq!(m.cpu_read(0x9000), 0x61);
+        }
+        assert_eq!(parse(Some(&[0, 1])).initial_banks, [0, 1, 0, 0, 0, 0, 0, 0]);
+    }
+
+    /// The page's musts, each with a reason the player gets to read.
+    #[test]
+    fn an_nsfe_this_player_cannot_play_says_why() {
+        let (info, data) = (nsfe_info(0), [0x60u8; 8]);
+        let refused = |chunks: &[(&[u8; 4], &[u8])], why: &str| match parse_nsf(&nsfe_of(chunks)) {
+            Err(MapperError::Invalid(said)) => {
+                assert!(said.starts_with("NSFE: ") && said.contains(why), "{said}");
+            }
+            other => panic!("{why}: {:?}", other.map(|n| n.prg.len())),
+        };
+        let with = |tag: &'static [u8; 4], body: &'static [u8]| {
+            [(b"INFO", &info[..]), (b"DATA", &data[..]), (tag, body)]
+        };
+        refused(&with(b"ABCD", &[]), "\"ABCD\" chunk");
+        refused(&with(b"Zz\0\xFF", &[1]), "\"Zz\\x00\\xff\" chunk");
+        refused(&with(b"VRC7", &[1]), "YM2413");
+        refused(&with(b"VRC7", &[0; 129]), "YM2413");
+        refused(&[(b"DATA", &data), (b"INFO", &info)], "before its INFO");
+        refused(&[(b"INFO", &info[..8]), (b"DATA", &data)], "shorter than 9");
+        refused(&[(b"INFO", &info)], "DATA");
+        // Optional ones, the plain VRC7, and whatever follows NEND are no obstacle.
+        for (tag, body) in [
+            (b"aBCD", &[1u8][..]),
+            (b"[BCD", &[1]),
+            (b"VRC7", &[0]),
+            (b"NEND", &[]),
+        ] {
+            let chunks = [(b"INFO", &info[..]), (b"DATA", &data[..]), (tag, body)];
+            let mut file = nsfe_of(&chunks);
+            file.extend_from_slice(&[0, 0, 0, 0, b'X', b'X', b'X', b'X']);
+            assert!(parse_nsf(&file).is_ok(), "{tag:?}");
+        }
     }
 
     #[test]
