@@ -433,9 +433,8 @@ class Saves(unittest.TestCase):
         self.assertEqual(records, {left: a, stays: b})
         # The record is damaged while the game goes on writing: it stays as it is.
         p.page.evaluate(SEED, {left: a, MAIN_UNIT: [7] * 100})
-        p.page.wait_for_timeout(5000)
+        p.until(lambda: any("is not replaced" in x for x in p.log), "the refusal", 30)
         self.assertEqual(p.page.evaluate(RECORDS), {left: a, MAIN_UNIT: [7] * 100})
-        self.assertTrue(any("is not replaced" in x for x in p.log), p.log[-12:])
 
     @photographed
     def test_a_visit_that_cannot_read_the_save_does_not_replace_it(self) -> None:
