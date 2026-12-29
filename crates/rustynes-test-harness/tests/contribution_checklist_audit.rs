@@ -418,7 +418,10 @@ fn documents_count_what_is_there() {
     let manifest = read("Cargo.toml");
     let members = manifest.split_once("\nmembers = [").expect("members").1;
     let members = members.split_once("\n]").expect("the end of members").0;
-    let crates = members.matches("\"crates/").count();
+    let crates = members
+        .lines()
+        .filter(|line| line.trim_start().starts_with("\"crates/"))
+        .count();
     let said = format!("The workspace has {crates} crates");
     assert!(
         read("docs/architecture.md").contains(&said),

@@ -17,7 +17,9 @@
 //! Per `docs/testing-strategy.md` §Layer 3.
 
 use rustynes_core::Nes;
-use rustynes_core::rustynes_mappers::RomError;
+use rustynes_core::rustynes_mappers::{
+    Region, RomError, parse_header, serialize_header_preserving,
+};
 
 use crate::outcome::{Outcome, Protocol, Step, stores_to_6000};
 
@@ -146,24 +148,27 @@ pub fn run_nes_blargg_with(
 ///
 /// Many PAL test ROMs (the `pal_apu_tests` corpus, the older blargg PAL
 /// builds) ship as plain iNES 1.0 with no NES-2.0 region byte, so
-/// [`Nes::from_rom`] would default them to NTSC. This stamps the 16-byte
-/// header of a *copy* to mark NES 2.0 (byte 7 bits 2-3 = `10`) and set the
-/// region nibble (byte 12 bits 0-1 = `01` = PAL) so the core's existing
-/// region-aware construction path selects PAL dividers. The ROM body is
-/// untouched, and the original slice is never mutated.
+/// [`Nes::from_rom`] would default them to NTSC. The header of the *copy* says
+/// PAL in NES 2.0's region field, so the core's own region-aware construction
+/// path selects the PAL dividers. The ROM body is untouched, and the original
+/// slice is never mutated.
 ///
-/// Returns `None` when the buffer is too short to hold a 16-byte header, in
-/// which case callers fall back to the ROM as-is.
+/// The header is read and written again, not patched: bytes 8 to 15 mean
+/// something else in iNES 1.0 (byte 8 is a RAM size there and the upper mapper
+/// bits and the submapper in NES 2.0), so setting the NES 2.0 mark alone could
+/// make another cartridge of the image. A header that is NES 2.0 already keeps
+/// every other bit.
+///
+/// Returns `None` when the buffer does not begin with a header, in which case
+/// callers fall back to the ROM as-is.
 fn pal_forced_copy(rom_bytes: &[u8]) -> Option<Vec<u8>> {
-    if rom_bytes.len() < 16 {
-        return None;
-    }
-    let mut v = rom_bytes.to_vec();
-    // NES 2.0 marker: header byte 7 bits 2-3 = 0b10 (preserve other bits).
-    v[7] = (v[7] & 0xF3) | 0x08;
-    // Region nibble: header byte 12 bits 0-1 = 0b01 = PAL.
-    v[12] = (v[12] & 0xFC) | 0x01;
-    Some(v)
+    let (original, _) = rom_bytes.split_first_chunk::<16>()?;
+    let mut header = parse_header(original).ok()?;
+    header.is_nes2 = true;
+    header.region = Region::Pal;
+    let mut copy = rom_bytes.to_vec();
+    copy[..16].copy_from_slice(&serialize_header_preserving(&header, original));
+    Some(copy)
 }
 
 /// Pass/fail verdict decoded from a blargg **on-screen** (PPU-reported) test
@@ -588,6 +593,26 @@ mod tests {
     const SIGN: [u8; 15] = [
         0xA9, 0xDE, 0x8D, 0x01, 0x60, 0xA9, 0xB0, 0x8D, 0x02, 0x60, 0xA9, 0x61, 0x8D, 0x03, 0x60,
     ];
+
+    #[test]
+    fn a_pal_copy_is_the_same_cartridge() {
+        let mut ines1 = [0u8; 16];
+        // PRG-RAM of 2 x 8 KiB in byte 8, which NES 2.0 reads as mapper bits 8 to 11, and a
+        // dumper's text in the tail.
+        ines1.copy_from_slice(b"NES\x1A\x02\x01\x13\x00\x02\x00\x00\x00Dude");
+        let mut nes2 = [0u8; 16];
+        nes2.copy_from_slice(b"NES\x1A\x02\x01\x13\x08\x30\x00\x07\x00\x00\x00\x00\x01");
+        for original in [ines1, nes2] {
+            let before = parse_header(&original).unwrap();
+            let after = parse_header(&pal_forced_copy(&original).unwrap()).unwrap();
+            let mut want = before;
+            want.is_nes2 = true;
+            want.region = Region::Pal;
+            assert_eq!(after, want);
+        }
+        assert_eq!(pal_forced_copy(&nes2).unwrap()[..12], nes2[..12]);
+        assert_eq!(pal_forced_copy(b"no header at all"), None);
+    }
 
     /// An NROM image that runs `parts` in order from `$8000` and then spins.
     fn rom(parts: &[&[u8]]) -> Vec<u8> {
