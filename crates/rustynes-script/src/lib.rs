@@ -2457,6 +2457,12 @@ mod tests {
         assert!(log[1].starts_with("px="));
         assert_eq!(log[2], "oob=nil");
         assert!(eng.take_screen_painted() && !eng.take_screen_painted());
+        let mut empty = ScriptEngine::new().expect("engine");
+        empty
+            .load("emu.onFrame(function() emu:setScreenBuffer({}) end)")
+            .expect("load");
+        empty.on_frame(&mut nes).expect("on_frame");
+        assert!(!empty.take_screen_painted(), "nothing was painted");
         // The paint landed: top-left pixel is now opaque red.
         assert_eq!(&nes.framebuffer()[0..4], &[0xFF, 0x00, 0x00, 0xFF]);
 

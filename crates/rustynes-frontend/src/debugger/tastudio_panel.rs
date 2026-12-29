@@ -273,11 +273,12 @@ impl TasStudioPanelState {
         editor: Option<&TasEditor>,
     ) {
         // A pass that draws one detached window draws no other panel.
-        if super::current_detach_target().is_none()
-            && !detached.contains(WINDOW)
-            && let Some(editor) = editor
-        {
-            self.leave_name(editor);
+        if super::current_detach_target().is_none() && !detached.contains(WINDOW) {
+            // Nobody sees a cell, so no script is asked about one.
+            self.cells.begin();
+            if let Some(editor) = editor {
+                self.leave_name(editor);
+            }
         }
     }
 }

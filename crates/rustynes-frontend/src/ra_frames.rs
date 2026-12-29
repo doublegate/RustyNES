@@ -15,10 +15,11 @@
 //!
 //! The copy is the console's 2 KiB of work RAM and what the cartridge shows at
 //! `$6000-$7FFF`: 10 KiB, taken only while a game's achievements are loaded. Anything else
-//! (registers, `$4020-$5FFF`, program ROM) is read from the console as it is when the
-//! frame is evaluated, as all of it was before.
+//! (registers, `$4020-$5FFF`, program ROM, which a bank switch changes) is kept address by
+//! address: what an evaluation has asked for once is in the copies from then on. The first
+//! time it is read from the console as it is by then, as all of it was before.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, VecDeque};
 
 use rustynes_core::Nes;
 
@@ -30,8 +31,16 @@ const MOST: usize = 600;
 const WRAM: usize = 0x800;
 const CART: usize = 0x2000;
 
+/// How many addresses outside that are kept. No set of achievements reads as many; past
+/// it they are read from the console.
+const MOST_ELSEWHERE: usize = 4096;
+
 /// The memory of one finished frame.
-type Memory = [u8; WRAM + CART];
+struct Memory {
+    ram: [u8; WRAM + CART],
+    /// Other addresses that are read, in order.
+    elsewhere: Vec<(u16, u8)>,
+}
 
 /// See the module's description. One belongs to the emulation core, and is used under
 /// its lock.
@@ -42,6 +51,8 @@ pub struct RaFrames {
     waiting: VecDeque<Box<Memory>>,
     /// Buffers to use again, so that playing allocates nothing.
     spare: Vec<Box<Memory>>,
+    /// The addresses outside the copies that this game's achievements have read.
+    elsewhere: BTreeSet<u16>,
 }
 
 impl RaFrames {
@@ -51,6 +62,7 @@ impl RaFrames {
         if !wanted {
             self.clear();
             self.spare = Vec::new();
+            self.elsewhere.clear();
         }
     }
 
@@ -74,12 +86,21 @@ impl RaFrames {
         } else {
             self.waiting.pop_front()
         };
-        let mut memory = buffer.unwrap_or_else(|| Box::new([0; WRAM + CART]));
-        let (wram, cart) = memory.split_at_mut(WRAM);
+        let mut memory = buffer.unwrap_or_else(|| {
+            Box::new(Memory {
+                ram: [0; WRAM + CART],
+                elsewhere: Vec::new(),
+            })
+        });
+        let (wram, cart) = memory.ram.split_at_mut(WRAM);
         wram.copy_from_slice(&nes.wram()[..WRAM]);
         for (at, byte) in (0x6000..).zip(cart) {
             *byte = nes.cpu_bus_peek(at);
         }
+        memory.elsewhere.clear();
+        let elsewhere = self.elsewhere.iter();
+        let read = elsewhere.map(|&at| (at, nes.cpu_bus_peek(at)));
+        memory.elsewhere.extend(read);
         self.waiting.push_back(memory);
     }
 
@@ -92,17 +113,28 @@ impl RaFrames {
         mut look: impl FnMut(&mut Nes, &dyn Fn(&mut Nes, u16) -> u8) -> bool,
     ) -> bool {
         let mut any = false;
+        let elsewhere = std::cell::RefCell::new(&mut self.elsewhere);
         while let Some(memory) = self.waiting.pop_front() {
             any = true;
             let read = |nes: &mut Nes, at: u16| match at {
-                0x0000..=0x1FFF => memory[usize::from(at) % WRAM],
-                0x6000..=0x7FFF => memory[WRAM + usize::from(at - 0x6000)],
-                _ => nes.cpu_bus_peek(at),
+                0x0000..=0x1FFF => memory.ram[usize::from(at) % WRAM],
+                0x6000..=0x7FFF => memory.ram[WRAM + usize::from(at - 0x6000)],
+                _ => {
+                    let kept = &memory.elsewhere;
+                    if let Ok(i) = kept.binary_search_by_key(&at, |&(a, _)| a) {
+                        return kept[i].1;
+                    }
+                    let mut elsewhere = elsewhere.borrow_mut();
+                    if elsewhere.len() < MOST_ELSEWHERE {
+                        elsewhere.insert(at);
+                    }
+                    nes.cpu_bus_peek(at)
+                }
             };
             let reset = look(nes, &read);
             self.spare.push(memory);
             if reset {
-                self.clear();
+                self.spare.extend(self.waiting.drain(..));
             }
         }
         any
@@ -153,6 +185,29 @@ mod tests {
         nes.sram_mut()[0x45] = 21;
         frames.finished(&mut nes);
         assert_eq!(seen(&mut frames, &mut nes, 0x6045), [20, 21]);
+    }
+
+    /// What is read elsewhere is of the frame as well, from the second time an address is
+    /// read: a condition over RAM and a bank of ROM held between two frames, where neither
+    /// had it.
+    #[cfg(feature = "debug-hooks")]
+    #[test]
+    fn what_achievements_read_elsewhere_is_of_the_frame() {
+        let set = |nes: &mut Nes, value| {
+            nes.debug_poke_rom(rustynes_core::RomSpace::Prg, 0, value)
+                .unwrap();
+        };
+        let (mut frames, mut nes) = (RaFrames::default(), nes());
+        frames.want(true);
+        frames.finished(&mut nes);
+        assert_eq!(seen(&mut frames, &mut nes, 0x8000), [0xE6], "learnt");
+        for value in 1..=3 {
+            // As a bank switched in would.
+            set(&mut nes, value);
+            frames.finished(&mut nes);
+        }
+        set(&mut nes, 9);
+        assert_eq!(seen(&mut frames, &mut nes, 0x8000), [1, 2, 3]);
     }
 
     /// After a reset the frames before it are no business of the game's.

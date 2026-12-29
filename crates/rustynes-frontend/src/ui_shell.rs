@@ -291,8 +291,13 @@ pub enum MenuAction {
 pub enum LeaveRow {
     /// The game's save cannot be written, for this reason.
     Save(String),
-    /// A movie recording of this many frames.
-    Movie(usize),
+    /// A movie recording.
+    Movie {
+        /// How long it is.
+        frames: usize,
+        /// Its number among those that could not be written; `None` is the one under way.
+        kept: Option<usize>,
+    },
     /// The `TAStudio` project.
     Project,
     /// The HD-Pack Builder's capture, of this many tiles.
@@ -306,7 +311,7 @@ impl LeaveRow {
     fn text(&self) -> String {
         match self {
             Self::Save(why) => crate::tf!(LeaveSave, why),
-            Self::Movie(frames) => crate::tf!(LeaveMovie, frames),
+            Self::Movie { frames, .. } => crate::tf!(LeaveMovie, frames),
             Self::Project => crate::t!(LeaveProject).to_owned(),
             Self::Pack(tiles) => crate::tf!(LeavePack, tiles),
             Self::Encoding => crate::t!(LeaveEncoding).to_owned(),
@@ -317,7 +322,7 @@ impl LeaveRow {
     fn button(&self) -> Option<&'static str> {
         match self {
             Self::Save(_) => Some(crate::t!(LeaveTryAgain)),
-            Self::Movie(_) | Self::Project | Self::Pack(_) => Some(crate::t!(LeaveSaveAs)),
+            Self::Movie { .. } | Self::Project | Self::Pack(_) => Some(crate::t!(LeaveSaveAs)),
             Self::Encoding => None,
         }
     }
@@ -637,6 +642,10 @@ impl UiShell {
         // floating windows + modals still take the `&Context`, reachable via
         // `ui.ctx()`.
         let ctx = root_ui.ctx().clone();
+        // First of all: a window that is open behind the question took the key.
+        #[cfg(not(target_arch = "wasm32"))]
+        let stay =
+            (self.leave.is_some() && esc_closes(&ctx, &mut true)).then_some(LeaveAnswer::Stay);
         if self.menu_visible {
             self.menu_bar(root_ui, config, frame, &mut out);
         }
@@ -647,7 +656,9 @@ impl UiShell {
         self.shortcuts_window(&ctx, config);
         self.barcode_window(&ctx, frame, &mut out);
         #[cfg(not(target_arch = "wasm32"))]
-        if let Some(answer) = self.leave.as_ref().and_then(|v| leave_window(&ctx, v)) {
+        if let Some(answer) =
+            stay.or_else(|| self.leave.as_ref().and_then(|v| leave_window(&ctx, v)))
+        {
             out.action = Some(MenuAction::Leave(answer));
         }
         #[cfg(not(target_arch = "wasm32"))]
@@ -2572,7 +2583,13 @@ fn esc_closes(ctx: &egui::Context, open: &mut bool) -> bool {
     }
 }
 
-/// v3.8.3 — the question what to do with unsaved work. Escape is "keep playing".
+#[cfg(not(target_arch = "wasm32"))]
+fn leave_window_id() -> egui::Id {
+    egui::Id::unique("leave-question")
+}
+
+/// v3.8.3 — the question what to do with unsaved work. Escape is "keep playing", which
+/// `UiShell::build` takes before any other window can.
 #[cfg(not(target_arch = "wasm32"))]
 fn leave_window(ctx: &egui::Context, view: &LeaveView) -> Option<LeaveAnswer> {
     let mut answer = None;
@@ -2582,20 +2599,27 @@ fn leave_window(ctx: &egui::Context, view: &LeaveView) -> Option<LeaveAnswer> {
         crate::t!(LeaveTitle)
     };
     egui::Window::new(title)
+        .id(leave_window_id())
         .collapsible(false)
         .resizable(false)
         .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
         .show(ctx, |ui| {
             ui.set_width(420.0);
-            for row in &view.rows {
-                ui.add_space(6.0);
-                ui.label(row.text());
-                if let Some(label) = row.button()
-                    && ui.button(label).clicked()
-                {
-                    answer = Some(LeaveAnswer::Save(row.clone()));
-                }
-            }
+            // The answers below stay on the screen, however low the window is.
+            let room = (ctx.content_rect().height() - 110.0).max(40.0);
+            egui::ScrollArea::vertical()
+                .max_height(room)
+                .show(ui, |ui| {
+                    for row in &view.rows {
+                        ui.add_space(6.0);
+                        ui.label(row.text());
+                        if let Some(label) = row.button()
+                            && ui.button(label).clicked()
+                        {
+                            answer = Some(LeaveAnswer::Save(row.clone()));
+                        }
+                    }
+                });
             ui.separator();
             ui.horizontal(|ui| {
                 if ui.button(crate::t!(LeaveStay)).clicked() {
@@ -2613,9 +2637,6 @@ fn leave_window(ctx: &egui::Context, view: &LeaveView) -> Option<LeaveAnswer> {
                 }
             });
         });
-    if answer.is_none() && esc_closes(ctx, &mut true) {
-        answer = Some(LeaveAnswer::Stay);
-    }
     answer
 }
 
@@ -3240,6 +3261,39 @@ mod tests {
             netplay_detail: None,
             lag_frames: Some(0),
         }
+    }
+
+    /// v3.8.3 — a long list in a low window leaves the answers on the screen.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn the_leave_question_fits_a_low_window() {
+        let view = LeaveView {
+            rows: vec![LeaveRow::Save("no space left".into()); 8],
+            quitting: true,
+        };
+        let ctx = egui::Context::default();
+        let size = egui::vec2(512.0, 240.0);
+        for _ in 0..4 {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| {
+                leave_window(ui.ctx(), &view);
+            });
+            out.textures_delta.clear();
+        }
+        let rect = ctx
+            .memory(|m| m.area_rect(leave_window_id()))
+            .expect("shown");
+        assert!(rect.top() >= 0.0 && rect.bottom() <= 240.0, "{rect:?}");
+        // And Escape answers it before another window sees the key.
+        let source = include_str!("ui_shell.rs");
+        let build = source
+            .split("let stay = (self.leave.is_some()")
+            .nth(1)
+            .unwrap();
+        assert!(build.contains("self.settings_window(&ctx"));
     }
 
     /// v3.8.3 — the shortcuts window shows the mat's keys as they are bound.

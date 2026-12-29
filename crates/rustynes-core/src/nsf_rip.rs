@@ -434,8 +434,8 @@ fn repeated_routine(
     .then_some(routine)
 }
 
-/// [`repeated_routine`] for the init: the outermost in ROM of the routines that every one
-/// of `chains` enters below `depth`, if it sets the engine up. That is two channels in
+/// [`repeated_routine`] for the init: of the routines in ROM that every one of `chains`
+/// enters below `depth`, the outermost that sets the engine up. That is two channels in
 /// some call, as a driver's, or (v3.8.3) nothing but `$4015` and `$4017`: turning the
 /// channels on is all that some do, and a helper that loads one channel does not.
 fn repeated_init(t: &Tracer, chains: &[&[u32]], depth: usize) -> Option<u16> {
@@ -449,8 +449,8 @@ fn repeated_init(t: &Tracer, chains: &[&[u32]], depth: usize) -> Option<u16> {
             let routine = target(chains[0])?;
             (chains.iter().all(|c| target(c) == Some(routine))).then_some(routine)
         })
-        .find(|&routine| routine >= 0x8000)
-        .filter(|&routine| {
+        .filter(|&routine| routine >= 0x8000)
+        .find(|&routine| {
             let mut its = t.writes.iter().filter(|w| {
                 w.chain.iter().any(|&c| {
                     let call = t.calls[c as usize];
@@ -1269,6 +1269,7 @@ mod tests {
     fn the_init_is_looked_for_in_rom() {
         use CallKind::{Jsr, Nmi};
         const HELPER: u16 = 0x0300;
+        const OUTER: u16 = 0x9000;
         let init = |setup: &[(CallKind, u16)], writes: &[(&[u32], u16)]| {
             let mut calls = setup.to_vec();
             calls.extend([(Nmi, NMI), (Jsr, PLAY)]);
@@ -1293,6 +1294,17 @@ mod tests {
             Some(INIT)
         );
         assert_eq!(init(&[(Jsr, HELPER)], &[(&[0], 0x4000)]), None);
+        // Within one that sets nothing up, and that the driver calls too.
+        let calls = [
+            (Jsr, OUTER),
+            (Jsr, INIT),
+            (Jsr, OUTER),
+            (Jsr, INIT),
+            (Jsr, PLAY),
+            (Jsr, OUTER),
+        ];
+        let writes: [(&[u32], u16); 3] = [(&[0, 1], 0x4015), (&[2, 3], 0x4015), (&[4, 5], 0x4000)];
+        assert_eq!(init(&calls, &writes), Some(INIT));
         assert_eq!(
             init(
                 &[(Jsr, HELPER), (Jsr, INIT), (Jsr, HELPER), (Jsr, INIT)],

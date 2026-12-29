@@ -751,19 +751,43 @@ impl AvRecorder {
     /// # Errors
     /// [`AvError::Encode`] if `ffmpeg` cannot be spawned or exits non-zero, or if its
     /// output cannot be put in place.
-    pub fn stop(self) -> Result<PathBuf, AvError> {
+    pub fn stop(self) -> Result<Saved, AvError> {
         self.stop_with("ffmpeg")
     }
 
-    /// [`Self::stop`] with another program in the place of `ffmpeg`.
-    fn stop_with(mut self, encoder: &str) -> Result<PathBuf, AvError> {
-        // Close both, so that ffmpeg reads fully written files.
-        for capture in [self.video.as_mut(), self.audio.as_mut()]
+    /// Nothing can encode it, for the reason `why`: keep the captures. Returns the reason
+    /// with where they are.
+    pub fn give_up(mut self, why: &str) -> String {
+        self.close();
+        self.keep = true;
+        format!("{why}; {}", self.kept_at())
+    }
+
+    /// Close the captures, so that ffmpeg reads fully written files. Returns what of
+    /// their end was lost.
+    fn close(&mut self) -> Option<String> {
+        let captures = [self.video.as_mut(), self.audio.as_mut()];
+        let lost = captures.into_iter().flatten().filter_map(Capture::close);
+        lost.reduce(|all, one| format!("{all}; {one}"))
+    }
+
+    /// Where the captures are, for the player, and what they are.
+    fn kept_at(&self) -> String {
+        let picture = format!(
+            "{NES_W}x{NES_H} rgba at {}/{} frames a second",
+            self.params.fps_num, self.params.fps_den
+        );
+        let sound = format!("f32le mono at {} Hz", self.params.sample_rate);
+        let kept: Vec<String> = [(&self.video, picture), (&self.audio, sound)]
             .into_iter()
-            .flatten()
-        {
-            capture.close();
-        }
+            .filter_map(|(c, what)| Some(format!("{} ({what})", c.as_ref()?.path.display())))
+            .collect();
+        format!("what was captured is kept at {}", kept.join(" and "))
+    }
+
+    /// [`Self::stop`] with another program in the place of `ffmpeg`.
+    fn stop_with(mut self, encoder: &str) -> Result<Saved, AvError> {
+        let lost = self.close();
         // By what is in the files: frames and samples are counted for a stream that is
         // not captured as well.
         let captures = [self.video.as_ref(), self.audio.as_ref()];
@@ -773,24 +797,14 @@ impl AvRecorder {
         }
         let outcome = self.encode(encoder);
         self.keep = matches!(&outcome, Err((_, false)));
-        outcome.map_err(|(why, published)| {
-            if published {
-                return why;
-            }
-            let picture = format!(
-                "{NES_W}x{NES_H} rgba at {}/{} frames a second",
-                self.params.fps_num, self.params.fps_den
-            );
-            let sound = format!("f32le mono at {} Hz", self.params.sample_rate);
-            let kept: Vec<String> = [(&self.video, picture), (&self.audio, sound)]
-                .into_iter()
-                .filter_map(|(c, what)| Some(format!("{} ({what})", c.as_ref()?.path.display())))
-                .collect();
-            AvError::Encode(format!(
-                "{why}; what was captured is kept at {}",
-                kept.join(" and ")
-            ))
-        })
+        outcome
+            .map(|path| Saved { path, lost })
+            .map_err(|(why, published)| {
+                if published {
+                    return why;
+                }
+                AvError::Encode(format!("{why}; {}", self.kept_at()))
+            })
     }
 
     /// Run `encoder` over the closed captures and put its output in place. An error says
@@ -835,6 +849,15 @@ impl AvRecorder {
     }
 }
 
+/// A recording that was encoded ([`AvRecorder::stop`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Saved {
+    /// The file.
+    pub path: PathBuf,
+    /// What of its end is missing, if it could not be written.
+    pub lost: Option<String>,
+}
+
 /// One stream's capture file.
 struct Capture {
     path: PathBuf,
@@ -842,7 +865,7 @@ struct Capture {
     file: Option<io::BufWriter<std::fs::File>>,
     /// The bytes of one frame or sample.
     unit: u64,
-    /// The bytes it was closed with.
+    /// The bytes it was given and, once closed, those it holds.
     len: u64,
 }
 
@@ -861,31 +884,36 @@ impl Capture {
     /// Append whole frames or samples.
     fn write(&mut self, bytes: &[u8]) -> io::Result<()> {
         let file = self.file.as_mut().ok_or(io::ErrorKind::BrokenPipe)?;
-        file.write_all(bytes)
+        file.write_all(bytes)?;
+        self.len += bytes.len() as u64;
+        Ok(())
     }
 
     /// Write what is buffered, as far as that goes, and close the file. Where a full disk
     /// ended it inside a frame, that rest is cut off: whatever this flush says, for a
     /// frame is larger than the buffer and went to the file past it.
-    fn close(&mut self) {
-        let Some(mut file) = self.file.take() else {
-            return;
-        };
-        if let Err(e) = file.flush() {
-            eprintln!(
-                "rustynes: the end of {} could not be written: {e}",
-                self.path.display()
-            );
-        }
+    ///
+    /// Returns what could not be done. The file still counts as holding what it was given:
+    /// one whose length nobody could read or cut is not an empty one, to be deleted.
+    fn close(&mut self) -> Option<String> {
+        let mut file = self.file.take()?;
+        let mut lost = file.flush().err().map(|e| {
+            let path = self.path.display();
+            format!("the end of {path} could not be written: {e}")
+        });
         // Not dropped as it is: that would try once more.
         let (file, _) = file.into_parts();
         match cut_to_whole(&file, self.unit) {
             Ok(len) => self.len = len,
-            Err(e) => eprintln!(
-                "rustynes: {} may end inside a frame: {e}",
-                self.path.display()
-            ),
+            Err(e) => {
+                let path = self.path.display();
+                lost.get_or_insert_with(|| format!("{path} may end inside a frame: {e}"));
+            }
         }
+        if let Some(lost) = &lost {
+            eprintln!("rustynes: {lost}");
+        }
+        lost
     }
 }
 
@@ -1489,6 +1517,38 @@ mod tests {
             capture.close();
             assert_eq!(std::fs::metadata(path).unwrap().len(), whole as u64);
         }
+    }
+
+    /// What cannot be cut, or measured, is kept, and said to be short. A file opened for
+    /// reading stands for a disk that takes nothing any more.
+    #[test]
+    fn a_capture_that_cannot_be_closed_is_not_lost() {
+        let dir = tempfile::tempdir().unwrap();
+        for encoder in ["true", "false"] {
+            let mut rec = recorder(&dir.path().join("a.gif"));
+            rec.push_video(&vec![0; FRAME_BYTES]).unwrap();
+            let video = rec.video.as_mut().unwrap();
+            video.write(&[0; 9]).unwrap();
+            video.file.as_mut().unwrap().flush().unwrap();
+            let path = video.path.clone();
+            video.file = Some(io::BufWriter::new(std::fs::File::open(&path).unwrap()));
+            match rec.stop_with(encoder) {
+                Ok(saved) => assert!(saved.lost.unwrap().contains("inside a frame")),
+                Err(e) => {
+                    assert!(e.to_string().contains("is kept at"), "{e}");
+                    assert!(path.exists());
+                }
+            }
+        }
+        // Nor what nothing could be started to encode.
+        let mut rec = recorder(&dir.path().join("b.gif"));
+        rec.push_video(&vec![0; FRAME_BYTES]).unwrap();
+        let path = rec.video.as_ref().unwrap().path.clone();
+        assert!(
+            rec.give_up("no thread")
+                .starts_with("no thread; what was captured")
+        );
+        assert_eq!(std::fs::metadata(path).unwrap().len(), FRAME_BYTES as u64);
     }
 
     /// Sound that a picture-only take was given is nothing recorded.

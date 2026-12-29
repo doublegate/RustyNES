@@ -36,9 +36,9 @@ console moves in any row.
 | --- | --- | --- | --- | --- |
 | `CX-DE-01`, `AG-DE-01`: the first frame after a saved login runs with cheats | high | real, for the frames before the first publish | What holds is published when the emulation thread starts and as a game is installed. The maintainer's rule of v3.8.2 is as it was: hardcore counts when logged in, or while a saved login is tried | `the_first_threaded_frame_of_a_saved_login_is_in_hardcore` |
 | `CX-DE-08`, `CX+desktop 4`: a rewind step is a frame played, to achievements | high | real | Each finished forward frame is evaluated, and nothing else is | `a_frame_is_over_once` |
-| `CX-DE-09`, `CX+desktop 5`: frames caught up in one turn are evaluated once, on later memory | high | real | Each leaves a copy of the memory achievements read; all are evaluated in order. Registers, `$4020`-`$5FFF` and ROM are still read as they are then | `each_frame_of_the_thread_is_evaluated` |
+| `CX-DE-09`, `CX+desktop 5`: frames caught up in one turn are evaluated once, on later memory | high | real | Each leaves a copy of the memory achievements read; all are evaluated in order. Other addresses are kept with the frame once an evaluation has read them | `each_frame_of_the_thread_is_evaluated` |
 | `CX-DE-10`, `AG-DE-07`: a speedrun timer sees a frame a breakpoint stopped inside | medium | real | It waits for the end of the frame | `a_frame_is_over_once` |
-| `AG+desktop M-04`, `AG-DE-07`: RAM cheats and lag frames count on such a frame | medium | real. Edits made in the debugger go in at once, which is what they are for | As above | `a_frame_is_over_once` |
+| `AG+desktop M-04`, `AG-DE-07`: RAM cheats and lag frames count on such a frame | medium | real. Edits made in the debugger go in when the game goes on, which is what they are for | As above | `a_frame_is_over_once` |
 | `CX-DE-17`: mouse motion is used again or lost | medium | real | A sum, from which one frame takes | `mouse_motion_is_taken_once` |
 
 ## Netplay
@@ -69,15 +69,15 @@ console moves in any row.
 
 | Finding | Verdict | What became of it |
 | --- | --- | --- |
-| `CX-UN-05`: the NSF ripper verifies a recording that stops early | real | It has to run to the end, make the calls that are due and write in them |
-| `CX-UN-08`: HD pack conditions read the banks of the frame's end | real | Done with the core (`core-and-boards.md`) |
+| `CX-UN-05`: the NSF ripper verifies a recording that stops early | real | It has to run to the end, make about the calls that are due (`docs/audio-stems.md` has the allowance), and write in at least one |
+| `CX-UN-08`: HD pack conditions read the banks of the frame's end | real | Open here: `T-HDPACK-CONTENT-AT-FETCH`. The change is on the branch of the core and the boards, and is done when that lands |
 | `CX-UN-09`: one setting of the wrong kind puts all back to their defaults | real | It costs that setting; the file is copied first |
 | `CX-UN-12`: the ripper goes through the whole run once for each frame | real | Once |
 | `CX-UN-13`, `AG-UN-11`: the ripper drops an init that only writes `$4015`, and takes one in RAM (`T-DEBUG-REVIEW-774`) | real | Both fixed |
 | `AG-UN-11`, the rest of `T-DEBUG-REVIEW-774` and `T-EPOCH15-FOLLOWUPS` | real, open in part | The stack follower's items were done with the core. Open: a `PLA` at the top of a fresh stack before a `JSR`, a setup routine called in more frames than the driver, and the three cases of the Lua debugger |
 | `AG-UN-12`: the TAStudio cell callbacks are never asked (`T-LUA-TAS-CELLS`) | real | They are, between two passes |
-| `T-NETPLAY-PING` | done | Measured by the sealed UDP transports, without a new protocol number |
+| `T-NETPLAY-PING` | done for the desktop | Measured by the sealed UDP transports, without a new protocol number. Open: Android and iOS, where the bridge still returns no `ping_ms` during a match (`Transport::round_trip` has it) |
 | `T-RACE-BENCH-FOLLOWUPS`, `T-GFX-SHADER-COUNT` | done | |
-| `T-FRONTEND-REVIEW-834` | done | The arithmetic on an HD pack's coordinates is with the core's HD work |
+| `T-FRONTEND-REVIEW-834` | in part | Open: the maintainer scripts with fixed names under `/tmp`. The arithmetic on an HD pack's coordinates is with the core's HD work |
 | `T-FINDER-FOLLOWUPS` | in part | Open: a camera shift over the seam (needs a recording that shows it), a witness with nothing in common, `Follower::step`'s allocation (needs a measurement) |
 | `T-MARK-FOLLOWUPS` | in part | Open: what changes which answer is found (the order in `Solver::held`, the reasons of `first_to_race`), which needs the recordings measured again, and the tidying from #840 |

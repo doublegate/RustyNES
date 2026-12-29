@@ -1075,7 +1075,7 @@ const DISPLAY_SYNC_RATE_FALLBACK: f32 = 0.02;
 #[cfg(all(not(target_arch = "wasm32"), feature = "av-record"))]
 struct AvFinalize {
     /// The `AvRecorder::stop` running on its own thread.
-    handle: std::thread::JoinHandle<Result<PathBuf, crate::av_record::AvError>>,
+    handle: std::thread::JoinHandle<Result<crate::av_record::Saved, crate::av_record::AvError>>,
     /// Frames recorded, for the completion message.
     frames: u64,
     /// The write that failed and ended it early, if one did.
@@ -1318,6 +1318,9 @@ pub struct App {
     /// v3.8.3 — the player has said to go without saving.
     #[cfg(not(target_arch = "wasm32"))]
     let_go: bool,
+    /// v3.8.3 — a save that cannot be written was among it.
+    #[cfg(not(target_arch = "wasm32"))]
+    save_let_go: bool,
     /// v3.8.3 — a finished movie that could not be written.
     #[cfg(not(target_arch = "wasm32"))]
     kept_movies: Vec<rustynes_core::Movie>,
@@ -1780,6 +1783,8 @@ impl App {
             is_shut_down: false,
             leaving: None,
             let_go: false,
+            #[cfg(not(target_arch = "wasm32"))]
+            save_let_go: false,
             kept_movies: Vec::new(),
             project_in_file: None,
             auto_paused: false,
@@ -2247,6 +2252,11 @@ impl App {
         let Some(_still) = self.may_leave_game(&leave_ops::Leave::CloseRom) else {
             return;
         };
+        // v3.8.3 — a match does not go on over no game, nor over another
+        // (`load_rom_at`). The menu has no such entries during one; a key and a dropped file
+        // are not asked.
+        #[cfg(not(target_arch = "wasm32"))]
+        self.end_netplay();
         #[cfg(target_arch = "wasm32")]
         {
             self.leave_browser_netplay();
@@ -2687,6 +2697,9 @@ impl App {
         let rate_changed;
         #[cfg(all(not(target_arch = "wasm32"), feature = "retroachievements"))]
         let hardcore_began;
+        // v3.8.3 — as in `close_rom`, now that there is a game to take its place.
+        #[cfg(not(target_arch = "wasm32"))]
+        self.end_netplay();
         {
             // By a handle of its own: the last step below needs all of `self`.
             let core = self.emu.clone();
@@ -3986,12 +3999,12 @@ impl App {
                 broke_off,
             } = self.av_finalize.remove(at);
             let status = match handle.join() {
-                Ok(Ok(path)) => {
+                Ok(Ok(crate::av_record::Saved { path, lost })) => {
                     eprintln!(
                         "rustynes: A/V recording -> {} ({frames} frames)",
                         path.display()
                     );
-                    broke_off.map_or_else(
+                    broke_off.or(lost).map_or_else(
                         || StatusMessage::success(crate::tf!(AvSaved, path.display())),
                         |why| StatusMessage::error(crate::tf!(AvSavedUpTo, why, path.display())),
                     )
@@ -4021,6 +4034,7 @@ impl App {
             let mut emu = self.emu.lock();
             (emu.take_ended_av_recording(), emu.av_recorder.take())
         };
+        self.av_armed = false;
         for (recorder, why) in ended {
             self.encode_av(recorder, why);
         }
@@ -4051,11 +4065,19 @@ impl App {
     /// the whole encode. `broke_off` is why the recording ended early, if it did.
     #[cfg(all(not(target_arch = "wasm32"), feature = "av-record"))]
     fn encode_av(&mut self, recorder: crate::av_record::AvRecorder, broke_off: Option<String>) {
+        use std::sync::{Arc, Mutex, PoisonError};
         let frames = recorder.frames();
+        // Not moved into the thread: one that does not start would drop it, and its files.
+        let ours = Arc::new(Mutex::new(Some(recorder)));
+        let theirs = Arc::clone(&ours);
         let status = match std::thread::Builder::new()
             .name("av-finalize".into())
-            .spawn(move || recorder.stop())
-        {
+            .spawn(move || {
+                let mut slot = theirs.lock().unwrap_or_else(PoisonError::into_inner);
+                let recorder = slot.take().expect("nobody else takes it");
+                drop(slot);
+                recorder.stop()
+            }) {
             Ok(handle) => {
                 let status = broke_off.as_ref().map_or_else(
                     || StatusMessage::info(crate::t!(AvFinishing)),
@@ -4069,8 +4091,11 @@ impl App {
                 status
             }
             Err(e) => {
-                eprintln!("rustynes: A/V recording finalize thread failed: {e}");
-                StatusMessage::error(crate::tf!(AvFailed, e))
+                let mut slot = ours.lock().unwrap_or_else(PoisonError::into_inner);
+                let why = e.to_string();
+                let why = slot.take().map_or_else(|| why.clone(), |r| r.give_up(&why));
+                eprintln!("rustynes: A/V recording finalize thread failed: {why}");
+                StatusMessage::error(crate::tf!(AvFailed, why))
             }
         };
         self.ui.set_status(status);
@@ -4447,9 +4472,10 @@ impl App {
             Ok(identity) => {
                 // v3.8.3 — a session cannot be paused, and paced past the player's pause;
                 // but the sound went on standing still, for good. The pause comes back if
-                // no session comes of this (`NetplayRequest::Leave`).
+                // no session comes of this (`Self::end_netplay`), unless it was the lost
+                // focus that paused.
                 if self.ui.paused {
-                    self.paused_before_netplay = true;
+                    self.paused_before_netplay = !self.auto_paused;
                     self.auto_paused = false;
                     self.set_paused(false);
                 }
@@ -4471,11 +4497,45 @@ impl App {
             .set_status(StatusMessage::error(crate::tf!(NpRefused, why)));
     }
 
+    /// v3.8.3 — the one way out of netplay on the desktop: the Leave button, a save that
+    /// cannot be written, closing the game, opening another, and the end of the program all
+    /// come through here, and nothing else calls [`crate::netplay_ui::NetplayUi::leave`].
+    ///
+    /// Until then the session has the console, also one that failed: the game stands still,
+    /// and what is set waits. A session that takes another's place has it from that one, so
+    /// nothing ends between the two.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn end_netplay(&mut self) {
+        if !self.netplay.is_active() {
+            return;
+        }
+        self.netplay.leave();
+        // Before the emulation thread has the game again: it ran some frames of a game that
+        // was to stay paused, with the settings of the session.
+        self.apply_what_netplay_held_back();
+        if std::mem::take(&mut self.paused_before_netplay) {
+            // Hardcore has no say: this is the pause of before, and no frame has run since.
+            self.now_paused(true);
+        }
+        // v2.8.0 Phase 5 increment 3 — netplay released: resume the
+        // emulation thread (single-player produce returns to it). The
+        // thread also re-bases its pacer from `next_frame_time`.
+        #[cfg(feature = "emu-thread")]
+        if let Some(thread) = self.emu_thread.as_ref() {
+            self.emu.lock().next_frame_time = Some(Instant::now());
+            thread.control().set_netplay_paused(false);
+        }
+        // Clear the HUD back to Idle.
+        if let Some(debugger) = self.debugger.as_mut() {
+            debugger.set_netplay_status(netplay_status_view(&self.netplay.status()));
+        }
+    }
+
     /// v3.8.0 — leave a netplay session that cannot go on because the game's
     /// save could not be written, before it replaces the save RAM.
     #[cfg(not(target_arch = "wasm32"))]
     fn leave_netplay_for_unwritten_save(&mut self) {
-        self.handle_netplay_request(crate::debugger::NetplayRequest::Leave);
+        self.end_netplay();
         self.refuse_for_unwritten_save();
     }
 
@@ -5871,7 +5931,9 @@ impl App {
 
     /// v3.8.3 — the settings of the console itself that were changed while netplay ran it.
     /// They are part of what the peers agreed on, so a change on one side parted them. They
-    /// wait until the session is over.
+    /// wait until the session is over. Only what a change in the Settings applies to a
+    /// running game: the power-on options are no such thing, and applying them clears the
+    /// work RAM.
     fn apply_what_netplay_held_back(&self) {
         {
             let mut guard = self.emu.lock();
@@ -5885,7 +5947,6 @@ impl App {
         #[cfg(not(target_arch = "wasm32"))]
         {
             self.sync_expansion_device();
-            self.apply_ppu_hardware_config();
         }
     }
 
@@ -8317,6 +8378,9 @@ impl App {
         self.script_no = self.script_no.wrapping_add(1);
         self.script_draws.clear();
         self.script_screen = None;
+        if let Some(dbg) = self.debugger.as_mut() {
+            dbg.tas_cells().clear();
+        }
         let src = match crate::bounded_read::read_to_string(path) {
             Ok(s) => s,
             Err(e) => {
@@ -8840,9 +8904,6 @@ impl App {
     /// startup has no such push (its first console is configured on load).
     #[cfg(not(target_arch = "wasm32"))]
     fn apply_ppu_hardware_config(&self) {
-        if self.netplay_is_active() {
-            return; // `apply_what_netplay_held_back`
-        }
         let mut guard = self.emu.lock();
         if let Some(nes) = guard.nes.as_mut() {
             push_ppu_hardware_config(&self.config, nes);
@@ -9122,6 +9183,11 @@ impl App {
             )));
             return;
         }
+        self.now_paused(paused);
+    }
+
+    /// [`Self::set_paused`] once nothing is against it.
+    fn now_paused(&mut self, paused: bool) {
         self.ui.paused = paused;
         // v1.7.1 — engage a sticky audio pause gate so the cpal callback plays
         // silence WITHOUT draining the buffered tail. Otherwise the producer
@@ -9940,27 +10006,7 @@ impl App {
     fn handle_netplay_request(&mut self, req: crate::debugger::NetplayRequest) {
         use crate::debugger::NetplayRequest;
         match req {
-            NetplayRequest::Leave => {
-                self.netplay.leave();
-                // Before the emulation thread has the game again: it ran some frames of a
-                // game that was to stay paused, with the settings of the session.
-                self.apply_what_netplay_held_back();
-                if std::mem::take(&mut self.paused_before_netplay) {
-                    self.set_paused(true);
-                }
-                // v2.8.0 Phase 5 increment 3 — netplay released: resume the
-                // emulation thread (single-player produce returns to it). The
-                // thread also re-bases its pacer from `next_frame_time`.
-                #[cfg(all(not(target_arch = "wasm32"), feature = "emu-thread"))]
-                if let Some(thread) = self.emu_thread.as_ref() {
-                    self.emu.lock().next_frame_time = Some(Instant::now());
-                    thread.control().set_netplay_paused(false);
-                }
-                // Clear the HUD back to Idle.
-                if let Some(debugger) = self.debugger.as_mut() {
-                    debugger.set_netplay_status(netplay_status_view(&self.netplay.status()));
-                }
-            }
+            NetplayRequest::Leave => self.end_netplay(),
             NetplayRequest::Host { .. }
             | NetplayRequest::Join { .. }
             | NetplayRequest::Spectate { .. }

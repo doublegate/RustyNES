@@ -2025,7 +2025,8 @@ impl VmBackend for MluaBackend {
                             rgba.extend_from_slice(&argb.to_be_bytes());
                         }
                         nes_cell.borrow_mut().debug_set_framebuffer(&rgba);
-                        screen_painted.set(true);
+                        // An empty table paints nothing, and takes nothing back.
+                        screen_painted.set(screen_painted.get() || !rgba.is_empty());
                     }
                     Ok(())
                 })?,

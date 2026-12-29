@@ -40,6 +40,9 @@ pub struct TasCells {
     looks: BTreeMap<Cell, CellLook>,
     /// The cells whose look is of now.
     asked: BTreeSet<Cell>,
+    /// The last one that was asked for. The next ones are those after it, so that a script
+    /// that has all of them asked for again in every redraw still answers for the last.
+    last: Option<Cell>,
     /// The script and the state of the project they were asked of.
     asked_of: Option<(u32, u64)>,
 }
@@ -68,8 +71,11 @@ impl TasCells {
         // What is out of sight is not kept: a project has hours of cells.
         self.looks.retain(|cell, _| self.shown.contains(cell));
         self.asked.retain(|cell| self.shown.contains(cell));
-        let news = self.shown.difference(&self.asked);
-        news.copied().take(PER_REDRAW).collect()
+        let news = self.shown.difference(&self.asked).copied();
+        let (before, after): (Vec<_>, Vec<_>) = news.partition(|&cell| Some(cell) <= self.last);
+        let news: Vec<Cell> = after.into_iter().chain(before).take(PER_REDRAW).collect();
+        self.last = news.last().copied().or(self.last);
+        news
     }
 
     /// The script's answer.
@@ -159,6 +165,17 @@ mod tests {
         assert_eq!(cells.wanted(2, 6), [(5, 1), (6, 1)]);
         draw(&mut cells, 0..2);
         assert!(cells.looks.is_empty() && cells.wanted(2, 6).contains(&(0, 1)));
+        // Asked to ask again in every redraw, it still gets round to all of them.
+        let mut told = BTreeSet::new();
+        for _ in 0..3 {
+            draw(&mut cells, 0..PER_REDRAW + 14);
+            for cell in cells.wanted(2, 6) {
+                told.insert(cell);
+                cells.answer(cell, CellLook::default());
+            }
+            cells.ask_again();
+        }
+        assert_eq!(told.len(), PER_REDRAW + 14);
         draw(&mut cells, 0..5000);
         assert_eq!(cells.wanted(2, 6).len(), PER_REDRAW);
     }

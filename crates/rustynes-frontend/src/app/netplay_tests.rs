@@ -94,9 +94,9 @@ fn netplay_has_the_console_to_itself() {
 fn a_pause_gives_way_to_netplay() {
     // It is back before the emulation thread has the game again.
     let source = include_str!("../app.rs");
-    let leave = source.split("NetplayRequest::Leave => {").nth(1).unwrap();
+    let leave = source.split("fn end_netplay(&mut self) {").nth(1).unwrap();
     let find = |what: &str| leave.find(what).unwrap();
-    assert!(find("self.set_paused(true);") < find("set_netplay_paused(false)"));
+    assert!(find("self.now_paused(true);") < find("set_netplay_paused(false)"));
     assert!(find("self.apply_what_netplay_held_back();") < find("set_netplay_paused(false)"));
     let mut app = app(true);
     app.set_paused(true);
@@ -108,4 +108,99 @@ fn a_pause_gives_way_to_netplay() {
     app.handle_netplay_request(HOST);
     app.handle_netplay_request(NetplayRequest::Leave);
     assert!(!app.ui.paused);
+}
+
+/// There is one way out ([`App::end_netplay`]), and one state that is outside.
+#[test]
+fn there_is_one_way_out_of_netplay() {
+    let production = |text: &'static str| text.split("\nmod tests {").next().unwrap();
+    let app = production(include_str!("../app.rs"));
+    let all = [
+        app,
+        include_str!("leave_ops.rs"),
+        include_str!("race_ops.rs"),
+        include_str!("find_ops.rs"),
+    ];
+    let leaves = all.map(|text| text.matches("netplay.leave()").count());
+    assert_eq!(
+        leaves,
+        [1, 0, 0, 0],
+        "somebody ends a session by themselves"
+    );
+    let end = app.split("fn end_netplay(&mut self) {").nth(1).unwrap();
+    assert!(end.find("self.netplay.leave();") < end.find("\n    }\n"));
+    let ui = production(include_str!("../netplay_ui.rs"));
+    assert_eq!(ui.matches("self.state = NetplayState::Idle").count(), 1);
+}
+
+/// Whichever way a session ends, it ends whole: the game is the player's again with its
+/// memory as it was, the settings changed meanwhile are in it, the pause is back, and the
+/// emulation thread has it. Closing the game and opening another one end it too: the match
+/// went on over a game that was gone, or on another one.
+#[cfg(feature = "emu-thread")]
+#[test]
+fn every_way_out_of_netplay_is_whole() {
+    type Out = fn(&mut App);
+    let leave: Out = |app| app.handle_netplay_request(NetplayRequest::Leave);
+    let nestest = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../tests/roms/nestest/nestest.nes"
+    );
+    assert!(std::path::Path::new(nestest).exists());
+    let ways: [(&str, Out); 7] = [
+        ("leave", leave),
+        ("unwritten save", App::leave_netplay_for_unwritten_save),
+        ("a failed one", |app| {
+            let taken = std::net::UdpSocket::bind("0.0.0.0:0").unwrap();
+            app.handle_netplay_request(NetplayRequest::Host {
+                port: taken.local_addr().unwrap().port(),
+                num_players: 2,
+            });
+            assert_eq!(app.netplay.phase(), NetplayPhase::Error);
+            app.handle_netplay_request(NetplayRequest::Leave);
+        }),
+        ("another in its place", |app| {
+            app.handle_netplay_request(HOST);
+            app.handle_netplay_request(NetplayRequest::Leave);
+        }),
+        ("close", App::close_rom),
+        ("open", |app| {
+            let rom = concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../tests/roms/nestest/nestest.nes"
+            );
+            app.load_rom_from_path(std::path::Path::new(rom));
+        }),
+        ("quit", App::shut_down),
+    ];
+    for (name, out) in ways {
+        let mut app = app(true);
+        app.emu_thread = Some(crate::emu_thread::EmuThread::without_thread());
+        app.emu.lock().nes.as_mut().unwrap().wram_mut()[0x300] = 0x5A;
+        app.set_paused(true);
+        app.handle_netplay_request(HOST);
+        app.config.input.four_score = true;
+        app.config.input.expansion_device = ExpansionDevice::Zapper;
+        out(&mut app);
+        assert!(!app.netplay.is_active(), "{name}: the session goes on");
+        // A game that is opened runs, as it does without netplay.
+        assert_eq!(app.ui.paused, name != "open", "{name}: the pause");
+        let held = app
+            .emu_thread
+            .as_ref()
+            .map(|t| t.control().is_netplay_paused());
+        assert!(held != Some(true), "{name}: the thread is still kept off");
+        let mut emu = app.emu.lock();
+        let Some(nes) = emu.nes.as_mut() else {
+            assert_eq!(name, "close");
+            continue;
+        };
+        assert!(
+            nes.expansion_device(1).is_some(),
+            "{name}: the settings are lost"
+        );
+        if name != "open" {
+            assert_eq!(nes.wram()[0x300], 0x5A, "{name}: the memory is wiped");
+        }
+    }
 }

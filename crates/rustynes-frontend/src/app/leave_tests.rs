@@ -264,20 +264,24 @@ fn a_quit_asks_about_the_movie() {
     d.play();
     d.record(12);
     assert!(!d.quit());
-    assert_eq!(d.rows(), [LeaveRow::Movie(12)]);
+    assert_eq!(d.rows(), [row(12, None)]);
     assert!(d.app.emu.lock().movie.is_recording(), "it goes on");
     // The chooser was cancelled.
-    d.app.save_movie_to_leave(12, None);
+    d.app.save_movie_to_leave(None, None);
     assert!(d.app.emu.lock().movie.is_recording());
     // A file in the place of the folder.
     let nowhere = d.file("plain", b"x").join("a.rnm");
-    d.app.save_movie_to_leave(12, Some(&nowhere));
+    d.app.save_movie_to_leave(None, Some(&nowhere));
     assert!(!d.quit());
-    assert_eq!(d.rows(), [LeaveRow::Movie(12)], "still there to be saved");
+    assert_eq!(d.rows(), [row(12, Some(0))], "still there to be saved");
     let file = d.dir.path().join("a.rnm");
-    d.app.save_movie_to_leave(12, Some(&file));
+    d.app.save_movie_to_leave(Some(0), Some(&file));
     assert_eq!(frames_in(&file), 12);
     assert!(d.quit());
+}
+
+const fn row(frames: usize, kept: Option<usize>) -> LeaveRow {
+    LeaveRow::Movie { frames, kept }
 }
 
 fn frames_in(file: &Path) -> usize {
@@ -296,7 +300,7 @@ fn a_movie_that_cannot_be_written_is_offered_again() {
     let nowhere = d.file("plain", b"x").join("a.rnm");
     d.app.write_movie(movie, &nowhere);
     d.app.offer_kept_movie();
-    assert_eq!(d.rows(), [LeaveRow::Movie(5)]);
+    assert_eq!(d.rows(), [row(5, Some(0))]);
     assert!(!d.app.ui.leave.as_ref().unwrap().quitting);
     let file = d.dir.path().join("a.rnm");
     // "Keep playing" keeps it, and the next recording asks again before it starts.
@@ -304,8 +308,8 @@ fn a_movie_that_cannot_be_written_is_offered_again() {
     d.app.handle_movie_record_toggle();
     d.app.handle_movie_branch();
     assert!(!d.app.emu.lock().movie.is_recording());
-    assert_eq!(d.rows(), [LeaveRow::Movie(5)]);
-    d.app.save_movie_to_leave(5, Some(&file));
+    assert_eq!(d.rows(), [row(5, Some(0))]);
+    d.app.save_movie_to_leave(Some(0), Some(&file));
     d.app.settle_leaving();
     assert_eq!(frames_in(&file), 5);
     assert!(d.app.ui.leave.is_none() && d.has_game());
@@ -426,4 +430,64 @@ fn a_movie_key_does_not_end_a_recording() {
     same(&d);
     d.app.handle_movie_play_toggle();
     same(&d);
+}
+
+/// "Keep playing" also takes back a quit that was about to go on by itself, and lets go of
+/// nothing for later.
+#[test]
+fn staying_takes_the_quit_back() {
+    let mut d = Desk::new();
+    d.play();
+    d.save_in_game(9);
+    d.block_saves("battery", true);
+    assert!(!d.quit());
+    d.block_saves("battery", false);
+    // As when what it waited for has ended, before the player answers.
+    d.app.settle_leaving();
+    d.app.answer_leaving(LeaveAnswer::Stay);
+    assert!(!d.app.about_to_quit(), "it quits all the same");
+    assert!(!d.app.let_go);
+}
+
+/// Letting go of one thing is not letting go of a save that fails only then.
+#[test]
+fn a_save_that_fails_only_now_is_asked_about() {
+    let mut d = Desk::new();
+    d.play();
+    d.record(4);
+    assert!(!d.quit());
+    assert_eq!(d.rows().len(), 1, "the movie");
+    d.save_in_game(9);
+    d.block_saves("battery", true);
+    d.app.answer_leaving(LeaveAnswer::GoOn);
+    assert!(!d.app.about_to_quit(), "the save went without a word");
+    assert!(matches!(d.rows(), [LeaveRow::Save(_)]));
+    d.app.answer_leaving(LeaveAnswer::GoOn);
+    assert!(d.app.about_to_quit());
+}
+
+/// Two movies of one length are two: the row that is pressed is the one that is saved.
+#[test]
+fn the_movie_that_is_picked_is_the_one_saved() {
+    let mut d = Desk::new();
+    d.play();
+    let nowhere = d.file("plain", b"x").join("a.rnm");
+    let mut starts = Vec::new();
+    for value in [1, 2] {
+        d.record(6);
+        let mut movie = d.app.emu.lock().finish_recording().unwrap();
+        movie.frames[0].p1 = rustynes_core::Buttons::from_bits_truncate(value);
+        starts.push(movie.frames[0].p1);
+        d.app.write_movie(movie, &nowhere);
+    }
+    d.record(6);
+    assert!(!d.quit());
+    let kept = [Some(0), Some(1), None].map(|kept| row(6, kept));
+    assert_eq!(d.rows(), kept);
+    let file = d.dir.path().join("second.rnm");
+    d.app.save_movie_to_leave(Some(1), Some(&file));
+    let saved = rustynes_core::Movie::deserialize(&std::fs::read(&file).unwrap()).unwrap();
+    assert_eq!(saved.frames[0].p1, starts[1]);
+    assert!(d.app.emu.lock().movie.is_recording(), "the other goes on");
+    assert_eq!(d.app.kept_movies.len(), 1);
 }

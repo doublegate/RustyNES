@@ -90,11 +90,13 @@ impl App {
         let rows = if self.let_go {
             // The save is written all the same. The player may have let go of something
             // else, and the game has run on behind the question: the same disk opened
-            // again would come back as it was before that.
-            if *what != Leave::No {
-                let _told = self.emu.lock().write_save_now();
-            }
-            Vec::new()
+            // again would come back as it was before that. If that is what fails now, it
+            // is asked about: it was not on the list.
+            let failed = (*what != Leave::No)
+                .then(|| self.emu.lock().write_save_now())
+                .and_then(Result::err);
+            let new = failed.filter(|_| !self.save_let_go);
+            new.into_iter().map(LeaveRow::Save).collect()
         } else {
             self.unfinished(what)
         };
@@ -141,14 +143,18 @@ impl App {
             }
         }
         if matches!(what, Leave::Quit | Leave::No) {
-            rows.extend(self.kept_movies.iter().map(|m| LeaveRow::Movie(m.len())));
+            let kept = self.kept_movies.iter().enumerate();
+            rows.extend(kept.map(|(i, m)| LeaveRow::Movie {
+                frames: m.len(),
+                kept: Some(i),
+            }));
         }
         if *what == Leave::Quit {
             // A race's own recording is no movie of the player's.
             let emu = self.emu.lock();
             let frames = emu.movie.status().cursor;
             if emu.movie.is_recording() && !emu.race.is_active() && frames > 0 {
-                rows.push(LeaveRow::Movie(frames));
+                rows.push(LeaveRow::Movie { frames, kept: None });
             }
         }
         #[cfg(feature = "hd-pack")]
@@ -213,6 +219,10 @@ impl App {
             LeaveAnswer::Stay => {
                 self.leaving = None;
                 self.ui.leave = None;
+                // What it waited for may have ended just now, and asked to quit again.
+                self.quit_asked = false;
+                self.let_go = false;
+                self.save_let_go = false;
             }
             LeaveAnswer::GoOn => {
                 if self.leaving == Some(Leave::No) {
@@ -220,19 +230,23 @@ impl App {
                     self.ui
                         .set_status(StatusMessage::info(crate::t!(MovieNotSaved)));
                 }
+                let view = self.ui.leave.as_ref();
+                self.save_let_go |=
+                    view.is_some_and(|v| v.rows.iter().any(|r| matches!(r, LeaveRow::Save(_))));
                 self.let_go = true;
                 let quitting = self.leaving == Some(Leave::Quit);
                 self.settle_leaving();
                 // For this once. A quit takes it along.
                 self.let_go = quitting;
+                self.save_let_go &= quitting;
             }
             LeaveAnswer::Save(row) => {
                 match row {
                     // Asking again writes it.
                     LeaveRow::Save(_) | LeaveRow::Encoding => {}
-                    LeaveRow::Movie(frames) => {
+                    LeaveRow::Movie { kept, .. } => {
                         let path = self.ask_for_movie_file();
-                        self.save_movie_to_leave(frames, path.as_deref());
+                        self.save_movie_to_leave(kept, path.as_deref());
                     }
                     LeaveRow::Project => self.save_tas_project(),
                     #[cfg(feature = "hd-pack")]
@@ -245,17 +259,18 @@ impl App {
         }
     }
 
-    /// Write the movie the list shows with this many `frames` to `path`: a kept one, or the
-    /// recording under way, which ends. With no path chosen it goes on; one that cannot be
-    /// written is kept.
-    pub(super) fn save_movie_to_leave(&mut self, frames: usize, path: Option<&Path>) {
+    /// Write one movie of the list to `path`: the kept one of this number, or the recording
+    /// under way, which ends. With no path chosen it goes on; one that cannot be written is
+    /// kept. (New ones are put at the end, so a number holds while the list stands.)
+    pub(super) fn save_movie_to_leave(&mut self, kept: Option<usize>, path: Option<&Path>) {
         let Some(path) = path else { return };
-        let kept = self.kept_movies.iter().position(|m| m.len() == frames);
-        let movie = kept.map(|i| self.kept_movies.remove(i)).or_else(|| {
+        let movie = if let Some(i) = kept {
+            (i < self.kept_movies.len()).then(|| self.kept_movies.remove(i))
+        } else {
             let movie = self.race_change_picture(crate::emu::EmuCore::finish_recording);
             self.give_back_genie_codes();
             movie
-        });
+        };
         if let Some(movie) = movie {
             self.write_movie(movie, path);
         }
@@ -318,6 +333,8 @@ impl App {
         if let Some(mut thread) = self.emu_thread.take() {
             thread.shutdown();
         }
+        // The spectators of a match that is published get its end.
+        self.end_netplay();
         self.emu.lock().detach_battery();
         // A race finished since the last redraw is still kept.
         self.race_collect_result();

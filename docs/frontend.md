@@ -242,7 +242,9 @@ not the winit thread:
   (`rc_client` is single-threaded C), and evaluates every frame the emulation thread has
   finished, one by one and in order (v3.8.3, `ra_frames.rs`). While a game's achievements
   are loaded each such frame leaves a copy of work RAM and `$6000-$7FFF` (10 KiB) under
-  the lock it ran with; a rewind step, a frame a breakpoint stopped inside and a race
+  the lock it ran with, and the value of every other address (a register, ROM in a bank)
+  that an evaluation has read before; the first time one is read, it is from the console as
+  it is by then. A rewind step, a frame a breakpoint stopped inside and a race
   waiting for its ghost leave none. Before, one wakeup was one evaluation of whatever was
   in memory by then: frames caught up in one turn counted once, a value that stood for a
   single frame could be missed, and rewinding counted as playing. At most 600 frames wait
@@ -346,7 +348,8 @@ a chooser or an atomic write inside it is a failed assertion.
 What follows a frame waits for its end (v3.8.3): the speedrun timer and memory export, the
 raw RAM cheats and the lag-frame count skip a frame that a breakpoint has stopped inside,
 and run once when it is finished. An edit made in the debugger while the game stands there
-goes in at once.
+waits less: it goes in when the game goes on, before the rest of that frame, on Resume as on
+Frame Advance.
 
 A frame's path: the window thread publishes input to `SharedInput`; the
 emulation thread, paced, latches it as late as it can, runs the frame (and any
@@ -3131,7 +3134,10 @@ Netplay has the console to itself (v3.8.3). The session gives it the players' pa
 microphone key, a mouse, light gun, mat or keyboard, and changes of the console's settings
 (Four Score, DIP switches, Port-2 device, console model, PPU revision, OAM decay) reached one side only
 and parted the peers. The devices rest while a session runs, and the settings are applied when
-it is left. A game that was paused goes on when a session is asked for, and is paused
+it is left. Every way out of a session is one function, `App::end_netplay`: the Leave
+button, a save that cannot be written, closing the game, opening another (by the menu, a key
+or a dropped file), and the end of the program. A session that has failed still has the
+console until then, and one that takes another's place takes it over. A game that was paused goes on when a session is asked for, and is paused
 again if none comes of it. Design:
 [`netplay-webrtc.md`](netplay-webrtc.md), [`netplay-session.md`](netplay-session.md);
 settings: [`user-guide/configuration.md`](user-guide/configuration.md).
