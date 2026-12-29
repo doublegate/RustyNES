@@ -164,7 +164,7 @@ pub enum AppEvent {
     /// pushes, FDS flush, perf logging, RA drive) + requests a redraw.
     /// Native-only + behind the `emu-thread` feature.
     #[cfg(all(not(target_arch = "wasm32"), feature = "emu-thread"))]
-    EmuFrame(crate::emu_thread::Drove),
+    EmuFrame,
     /// v3.8.0 (`T-GHOST-RACE`) — a racing worker thread has finished. Native-only.
     #[cfg(not(target_arch = "wasm32"))]
     RaceJobDone,
@@ -1325,6 +1325,10 @@ pub struct App {
     /// (the `[ui] pause_on_focus_loss` `QoL`). Only an auto-pause is
     /// auto-resumed on regaining focus — a manual user pause is left alone.
     auto_paused: bool,
+    /// v3.8.3 — the game was paused when a netplay session was asked for, and no session
+    /// has begun yet.
+    #[cfg(not(target_arch = "wasm32"))]
+    paused_before_netplay: bool,
     /// v2.8.0 Phase 2 — the resolved pacing regime (config `pacing_mode` ×
     /// measured/declared display refresh × ROM region). Native-only.
     #[cfg(not(target_arch = "wasm32"))]
@@ -1775,6 +1779,7 @@ impl App {
             kept_movie: None,
             project_in_file: None,
             auto_paused: false,
+            paused_before_netplay: false,
             // Placeholder until `resumed()` reads the cartridge region;
             // any reasonable default (NTSC) keeps `WaitUntil` math sane
             // before the ROM is loaded.
@@ -2748,6 +2753,9 @@ impl App {
             {
                 hardcore_began = self.start_ra_hardcore_with_new_game();
             }
+            // v3.8.3 — and whatever else has changed since a frame ran last.
+            #[cfg(feature = "emu-thread")]
+            self.publish_shared_input();
         }
         #[cfg(all(not(target_arch = "wasm32"), feature = "retroachievements"))]
         if hardcore_began {
@@ -4419,14 +4427,31 @@ impl App {
             self.pause_emu_thread_for_netplay(on || in_session);
         });
         match claimed {
-            Ok(identity) => Some(identity),
+            Ok(identity) => {
+                // v3.8.3 — a session cannot be paused, and paced past the player's pause;
+                // but the sound went on standing still, for good. The pause comes back if
+                // no session comes of this (`NetplayRequest::Leave`).
+                if self.ui.paused {
+                    self.paused_before_netplay = true;
+                    self.auto_paused = false;
+                    self.set_paused(false);
+                }
+                Some(identity)
+            }
             Err(why) => {
-                eprintln!("rustynes: netplay refused: {why}");
-                self.ui
-                    .set_status(StatusMessage::error(format!("Netplay refused: {why}")));
+                self.refuse_netplay(why);
                 None
             }
         }
+    }
+
+    /// v3.8.3 — say on the screen why no netplay session starts. Most of the reasons were
+    /// on stderr only, and the button looked dead.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn refuse_netplay(&mut self, why: &str) {
+        eprintln!("rustynes: netplay refused: {why}");
+        self.ui
+            .set_status(StatusMessage::error(crate::tf!(NpRefused, why)));
     }
 
     /// v3.8.0 — leave a netplay session that cannot go on because the game's
@@ -4435,20 +4460,6 @@ impl App {
     fn leave_netplay_for_unwritten_save(&mut self) {
         self.handle_netplay_request(crate::debugger::NetplayRequest::Leave);
         self.refuse_for_unwritten_save();
-    }
-
-    /// v2.9.0 — the cold boot a spectator needs: the players' timeline starts at
-    /// a power-on with cleared save RAM, and a spectator running mid-game from
-    /// its own save would replay their inputs against a different console (found
-    /// following `CodeRabbit` on #561). Kept off the `.sav` like every other such
-    /// session; if it cannot be, the session is left.
-    #[cfg(not(target_arch = "wasm32"))]
-    fn cold_boot_spectator(&mut self) {
-        if self.netplay.phase() == crate::netplay_ui::NetplayPhase::Spectating
-            && !self.emu.lock().start_spectating()
-        {
-            self.leave_netplay_for_unwritten_save();
-        }
     }
 
     /// v2.9.9 (NF-12) — save a recording that a ROM install or Close ROM
@@ -5707,7 +5718,19 @@ impl App {
 
     /// Push the latest input state into the running emulator (controllers +
     /// expansion devices) — see [`crate::emu::EmuCore::latch`].
+    ///
+    /// v3.8.3: not into a console that netplay runs. The session gives it the players'
+    /// pads, and nothing else is exchanged: the microphone key, or a mouse, mat or
+    /// keyboard, reached this side's console alone and the peers parted. Nor when the
+    /// emulation thread runs the game, which latches what is published to it.
     fn latch_input(&self) {
+        if self.netplay_is_active() {
+            return;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.emu_thread_drives() {
+            return;
+        }
         let inputs = self.frame_inputs();
         self.emu.lock().latch(&inputs);
     }
@@ -5762,11 +5785,32 @@ impl App {
     /// console runs.
     #[cfg(not(target_arch = "wasm32"))]
     fn sync_expansion_device(&self) {
+        if self.netplay_is_active() {
+            return; // `apply_what_netplay_held_back`
+        }
         let device = self.config.input.expansion_device;
         let mut guard = self.emu.lock();
         if let Some(nes) = guard.nes.as_mut() {
             attach_expansion_device(device, nes);
         }
+    }
+
+    /// v3.8.3 — the settings of the console itself that were changed while netplay ran it.
+    /// They are part of what the peers agreed on, so a change on one side parted them. They
+    /// wait until the session is over.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn apply_what_netplay_held_back(&self) {
+        {
+            let mut guard = self.emu.lock();
+            if let Some(nes) = guard.nes.as_mut() {
+                nes.set_four_score(self.config.input.four_score);
+                self.apply_vs_db(nes);
+            }
+        }
+        self.sync_expansion_device();
+        self.apply_oam_decay();
+        self.apply_ppu_hardware_config();
+        self.apply_console_model();
     }
 
     /// Advance the emulator by exactly one frame. Netplay (native UDP /
@@ -6108,19 +6152,8 @@ impl App {
             power_pad_active: crate::wasm_touch::touch_power_pad_active(),
             // v1.2.0 Workstream D — SNES mouse: report the motion accumulated
             // since the last frame latch (drained by the produce / publish path).
-            // v1.5.0 D4 — scale the accumulated motion by the pointer-speed
-            // multiplier (1.0 = the prior 1:1 motion, byte-identical) before the
-            // ±127 clamp the serial mouse reports.
             #[cfg(not(target_arch = "wasm32"))]
-            #[allow(clippy::cast_possible_truncation)]
-            mouse_delta: {
-                let (ax, ay) = self.mouse_motion_accum;
-                let scale = f64::from(self.config.input.pointer_scale.clamp(0.1, 8.0));
-                (
-                    (ax * scale).clamp(-127.0, 127.0) as i16,
-                    (ay * scale).clamp(-127.0, 127.0) as i16,
-                )
-            },
+            mouse_delta: self.mouse_delta(),
             #[cfg(not(target_arch = "wasm32"))]
             mouse_right: self.mouse_right_pressed,
             #[cfg(not(target_arch = "wasm32"))]
@@ -6138,13 +6171,35 @@ impl App {
         }
     }
 
-    /// v1.2.0 Workstream D — drain the SNES-mouse motion accumulator after the
-    /// per-frame latch has consumed it. Called once per produced / published
-    /// frame so each NES poll sees only that frame's motion (a real serial mouse
-    /// reports movement-since-last-strobe). Native-only.
+    /// v1.2.0 Workstream D — take the motion [`Self::frame_inputs`] has just handed over
+    /// out of the accumulator. Called after every produce and publish, so that each NES
+    /// poll sees only that frame's motion (a real serial mouse reports
+    /// movement-since-last-strobe). v3.8.3: what one report cannot hold, and the part of a
+    /// pixel, stay for the next one; they were thrown away. Native-only.
     #[cfg(not(target_arch = "wasm32"))]
-    const fn drain_mouse_motion(&mut self) {
-        self.mouse_motion_accum = (0.0, 0.0);
+    fn drain_mouse_motion(&mut self) {
+        let (dx, dy) = self.mouse_delta();
+        let scale = f64::from(self.config.input.pointer_scale.clamp(0.1, 8.0));
+        let left = |sum: f64, taken: i16| {
+            // At most a few reports, or the pointer goes on when the hand has stopped.
+            (sum - f64::from(taken) / scale).clamp(-400.0 / scale, 400.0 / scale)
+        };
+        let (x, y) = self.mouse_motion_accum;
+        self.mouse_motion_accum = (left(x, dx), left(y, dy));
+    }
+
+    /// The motion since the last frame, as one report of the mouse. v1.5.0 D4 — scaled by
+    /// the pointer-speed multiplier (1.0 = the prior 1:1 motion, byte-identical) before
+    /// the ±127 clamp the serial mouse reports.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[allow(clippy::cast_possible_truncation)]
+    fn mouse_delta(&self) -> (i16, i16) {
+        let (ax, ay) = self.mouse_motion_accum;
+        let scale = f64::from(self.config.input.pointer_scale.clamp(0.1, 8.0));
+        (
+            (ax * scale).clamp(-127.0, 127.0) as i16,
+            (ay * scale).clamp(-127.0, 127.0) as i16,
+        )
     }
 
     /// v1.1.0 beta.1 (T-110-B2) — the configured turbo/autofire button mask
@@ -6241,7 +6296,9 @@ impl App {
             .as_ref()
             .map(|a| a.make_producer(self.config.audio.drc));
         let control = std::sync::Arc::new(crate::emu_thread::EmuControl::new());
-        let shared_input = std::sync::Arc::new(crate::emu_thread::SharedInput::default());
+        // v3.8.3 — with what holds now, hardcore above all: a saved login has begun it by
+        // here, and the thread's first frame ran on "nothing is refused".
+        let shared_input = std::sync::Arc::new(self.new_shared_input());
         // v1.5.0 H1 — the emu thread publishes produced frames into this
         // shared handoff; the present path takes them lock-free.
         self.present_buffer.reset();
@@ -6255,31 +6312,33 @@ impl App {
         ));
     }
 
+    /// What the emulation thread finds published when it starts.
+    #[cfg(all(not(target_arch = "wasm32"), feature = "emu-thread"))]
+    fn new_shared_input(&self) -> crate::emu_thread::SharedInput {
+        let shared = crate::emu_thread::SharedInput::default();
+        shared.publish(&self.frame_inputs());
+        shared
+    }
+
     /// v2.8.0 Phase 5 increment 3 — handle [`AppEvent::EmuFrame`]: the emu
     /// thread just produced a frame, so the winit thread does the UI-side
     /// housekeeping (perf/HUD/FDS/perf-log pushes), drives RA (it stays on
     /// this thread), republishes input for the next frame, and requests a
     /// redraw. Native-only + `emu-thread`.
     #[cfg(all(not(target_arch = "wasm32"), feature = "emu-thread"))]
-    #[cfg_attr(not(feature = "retroachievements"), allow(unused_variables))] // `drove`
-    fn on_emu_frame(&mut self, drove: crate::emu_thread::Drove) {
+    fn on_emu_frame(&mut self) {
         // v2.7.3 (DESK-03) — let the thread post the next wakeup. First, so a
         // frame produced while this handler runs still gets one.
         if let Some(thread) = self.emu_thread.as_ref() {
             thread.control().frame_event_handled();
-            // Review on #551: RA counts one `do_frame` per wakeup, so a live
-            // session turns fast-forward coalescing off.
-            #[cfg(feature = "retroachievements")]
-            thread.control().set_ra_every_frame(self.ra.is_some());
         }
         // RA stays on the winit thread (`rc_client` is single-threaded): the
-        // emu thread produced with `ra: None`, so drive it here against the
-        // freshly produced (between-frames) core state — mirroring the
-        // synchronous path's in-produce RA drive + `apply_produce_fx`.
+        // emu thread produced with `ra: None`, so evaluate here the frames it
+        // finished since the last time, each on the memory it left (v3.8.3,
+        // `ra_frames`) — mirroring the synchronous path's in-produce RA drive +
+        // `apply_produce_fx`.
         #[cfg(feature = "retroachievements")]
-        // Not a frame of the game while a race waits for its ghost. As it was
-        // then: the core may have moved on since.
-        self.poll_ra(drove == crate::emu_thread::Drove::Frame);
+        self.poll_ra();
         // v3.8.2 (S4.1) — after RA has been driven, as the synchronous path drives
         // it inside the produce.
         if let Some(thread) = self.emu_thread.as_ref() {
@@ -6342,14 +6401,14 @@ impl App {
         }
     }
 
-    /// Poll the RA session between frames; `ran` when a frame of the game has
-    /// just run.
+    /// Poll the RA session between frames, with those the emulation thread has finished
+    /// since the last time, if there are any.
     #[cfg(all(not(target_arch = "wasm32"), feature = "retroachievements"))]
-    fn poll_ra(&mut self, ran: bool) {
+    fn poll_ra(&mut self) {
         {
             let mut guard = self.emu.lock();
             if let Some(ra) = self.ra.as_mut() {
-                crate::emu::drive_ra(guard.nes.as_mut(), ra, ran);
+                crate::emu::drive_ra_frames(&mut guard, ra);
             }
         }
         self.settle_ra();
@@ -6365,7 +6424,7 @@ impl App {
     fn poll_ra_login(&mut self) {
         let Some(ra) = self.ra.as_mut() else { return };
         if ra.waits_for_server() {
-            self.poll_ra(false);
+            self.poll_ra();
             return;
         }
         ra.expire_toasts();
@@ -8627,6 +8686,9 @@ impl App {
     /// neither re-pushed it nor kept it, so the rebuilt PPU ran with the decay
     /// model off; the core now keeps it across the cycle.
     fn apply_oam_decay(&self) {
+        if self.netplay_is_active() {
+            return; // `apply_what_netplay_held_back`
+        }
         let enabled = self.config.emulation.oam_decay;
         self.emu
             .lock()
@@ -8663,6 +8725,9 @@ impl App {
     /// startup has no such push (its first console is configured on load).
     #[cfg(not(target_arch = "wasm32"))]
     fn apply_ppu_hardware_config(&self) {
+        if self.netplay_is_active() {
+            return; // `apply_what_netplay_held_back`
+        }
         let mut guard = self.emu.lock();
         if let Some(nes) = guard.nes.as_mut() {
             push_ppu_hardware_config(&self.config, nes);
@@ -8697,6 +8762,9 @@ impl App {
     /// function also re-applies the power-on work-RAM fill, which rewrites
     /// work RAM, so it must not run on a mid-game Settings change for this knob.
     fn apply_console_model(&self) {
+        if self.netplay_is_active() {
+            return; // `apply_what_netplay_held_back`
+        }
         let model = console_model_for(&self.config);
         self.emu
             .lock()
@@ -9379,6 +9447,7 @@ impl App {
     fn reset_ra(&mut self) {
         let Some(ra) = self.ra.as_mut() else { return };
         let mut guard = self.emu.lock();
+        guard.forget_ra_frames();
         let Some(nes) = guard.nes.as_mut() else {
             return;
         };
@@ -9421,8 +9490,7 @@ impl App {
         // then, so only the first can find a change) and release the file the
         // moment the session exists (`EmuCore::start_sandboxed_session`'s two
         // halves, split across the tick).
-        let connecting = self.netplay.phase() == crate::netplay_ui::NetplayPhase::Connecting;
-        if connecting {
+        if self.netplay.waits_to_begin() {
             // Claimed with the save written (`Self::claim_for_netplay`), and the
             // emulation thread parked since. Should anything have changed it all
             // the same and it cannot be written, there is no session.
@@ -9443,6 +9511,7 @@ impl App {
         // before every tick: on a disk it is a snapshot of the whole console.
         if let Some(before) = self.netplay.take_before_session() {
             emu.release_battery_for_session(before);
+            self.paused_before_netplay = false;
         }
         let Some(nes) = emu.nes.as_mut() else {
             return;
@@ -9737,17 +9806,13 @@ impl App {
             .hosted_base()
             .and_then(|base| rustynes_netplay::spectate_url(&base, match_id, None))
         else {
-            eprintln!(
-                "rustynes: watching via the relay needs a hosted base \
-                 ([netplay] hosted_base_url) and a match id of 1-32 of A-Z a-z 0-9 _ -"
-            );
+            self.refuse_netplay(crate::t!(NpEdgeNeeds));
             return;
         };
         let Some(identity) = self.claim_for_netplay() else {
             return;
         };
         self.netplay.start_edge_spectate(&url, identity);
-        self.cold_boot_spectator();
     }
 
     /// v2.3.0 — act on a netplay panel request (host / join / leave).
@@ -9770,6 +9835,10 @@ impl App {
                     self.emu.lock().next_frame_time = Some(Instant::now());
                     thread.control().set_netplay_paused(false);
                 }
+                self.apply_what_netplay_held_back();
+                if std::mem::take(&mut self.paused_before_netplay) {
+                    self.set_paused(true);
+                }
                 // Clear the HUD back to Idle.
                 if let Some(debugger) = self.debugger.as_mut() {
                     debugger.set_netplay_status(netplay_status_view(&self.netplay.status()));
@@ -9781,7 +9850,7 @@ impl App {
             | NetplayRequest::EdgeSpectate { .. }
                 if self.emu.lock().nes.is_none() =>
             {
-                eprintln!("rustynes: netplay needs a loaded ROM first");
+                self.refuse_netplay(crate::t!(NpNeedsGame));
             }
             // v3.7.0 (#646 review) — no session over live ROM edits: the
             // identity names the clean ROM, the console runs the edited one.
@@ -9792,9 +9861,7 @@ impl App {
                 if self.emu.lock().session_refusal().is_some() =>
             {
                 let why = self.emu.lock().session_refusal().unwrap_or_default();
-                eprintln!("rustynes: netplay refused: {why}");
-                self.ui
-                    .set_status(StatusMessage::error(format!("Netplay refused: {why}")));
+                self.refuse_netplay(why);
             }
             NetplayRequest::Host { .. }
             | NetplayRequest::Join { .. }
@@ -9805,13 +9872,7 @@ impl App {
                     emu.movie.is_recording() || emu.movie.is_playing()
                 } =>
             {
-                eprintln!(
-                    "rustynes: netplay is mutually exclusive with TAS movie \
-                     record/playback — stop the movie first"
-                );
-                self.ui.set_status(StatusMessage::error(
-                    "Netplay refused: end the race, or stop the movie, first".to_string(),
-                ));
+                self.refuse_netplay(crate::t!(NpMovieRuns));
             }
             NetplayRequest::Host { port, num_players } => {
                 // v2.8.0 Phase 5 increment 3 — this pauses the emulation thread
@@ -9839,7 +9900,7 @@ impl App {
                         .set_desync_forensics(self.config.netplay.desync_forensics);
                     self.netplay.start_join(addr, identity);
                 }
-                Err(e) => eprintln!("rustynes: bad host address {remote:?}: {e}"),
+                Err(_) => self.refuse_netplay(&crate::tf!(NpBadAddress, remote)),
             },
             // v3.7.0 (`T-NETPLAY-EDGE-SPECTATE`) — watch through the hosted
             // relay: the same ROM, emu-thread and cold-boot plumbing as a
@@ -9853,9 +9914,8 @@ impl App {
                         return;
                     };
                     self.netplay.start_spectate(addr, identity);
-                    self.cold_boot_spectator();
                 }
-                Err(e) => eprintln!("rustynes: bad host address {remote:?}: {e}"),
+                Err(_) => self.refuse_netplay(&crate::tf!(NpBadAddress, remote)),
             },
         }
     }
@@ -11281,6 +11341,8 @@ impl App {
                 .produce_due_frames(now, next, &inputs, &mut sinks)
         };
         self.apply_produce_fx(fx);
+        #[cfg(not(target_arch = "wasm32"))]
+        self.drain_mouse_motion();
     }
 
     /// Maximum frames to produce per pace iteration while fast-forwarding, so
@@ -11319,6 +11381,12 @@ impl App {
             // v3.8.2 (S4.1) — the rest of the burst would run past a stop.
             let stopped = fx.break_stop().is_some();
             self.apply_produce_fx(fx);
+            // The mouse has moved in this frame, and not again in the next one.
+            #[cfg(not(target_arch = "wasm32"))]
+            if self.mouse_delta() != (0, 0) {
+                self.drain_mouse_motion();
+                self.latch_input();
+            }
             let mut guard = self.emu.lock();
             let emu = &mut *guard;
             emu.perf.record_produce_cost(t0.elapsed());
@@ -12127,6 +12195,8 @@ impl App {
         // was configured before it was installed (v2.9.8), so the first frame
         // the thread can produce already has every power-on setting.
         #[cfg(all(not(target_arch = "wasm32"), feature = "emu-thread"))]
+        self.publish_shared_input();
+        #[cfg(all(not(target_arch = "wasm32"), feature = "emu-thread"))]
         if let Some(thread) = self.emu_thread.as_ref() {
             thread.control().set_has_rom(true);
         }
@@ -12615,7 +12685,7 @@ impl ApplicationHandler<AppEvent> for App {
             // v2.8.0 Phase 5 increment 3 — the emulation thread produced a
             // frame: do the winit-side housekeeping + request a redraw.
             #[cfg(all(not(target_arch = "wasm32"), feature = "emu-thread"))]
-            AppEvent::EmuFrame(drove) => self.on_emu_frame(drove),
+            AppEvent::EmuFrame => self.on_emu_frame(),
             #[cfg(not(target_arch = "wasm32"))]
             AppEvent::RaceJobDone => self.race_tick(),
             #[cfg(not(target_arch = "wasm32"))]
@@ -14237,8 +14307,9 @@ impl ApplicationHandler<AppEvent> for App {
                     // v2.9.9 (NF-12): this used to take the `Nes` out and put it
                     // back through `set_nes`, which now ends the movie session
                     // (it is the install point) -- a binding edit must not.
+                    // v3.8.3: nor does it change the console of a netplay session.
                     let mut guard = self.emu.lock();
-                    if let Some(nes) = guard.nes.as_mut() {
+                    if let Some(nes) = guard.nes.as_mut().filter(|_| !self.netplay_is_active()) {
                         nes.set_four_score(self.config.input.four_score);
                         self.apply_vs_db(nes);
                     }
@@ -14821,6 +14892,8 @@ mod race_ops;
 mod hardcore_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod leave_tests;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod netplay_tests;
 
 #[cfg(test)]
 mod tests {

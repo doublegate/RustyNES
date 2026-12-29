@@ -228,11 +228,23 @@ not the winit thread:
   drive on the RA build). Neither thread blocks the other on I/O or present.
 - It reads inputs from a lock-free `SharedInput` (published by the winit
   thread on every input event + gamepad pump) so the late input latch
-  survives the thread split.
+  survives the thread split. What holds when the thread starts, and when a game is
+  installed, is published before a frame can run (v3.8.3): a saved RetroAchievements
+  login begins hardcore before there is a thread, whose first frame ran with cheats.
+  Mouse motion in it is a sum that one frame takes from (`SharedInput::take`), at most
+  one report's worth; it was a value a second publish replaced and every frame of a
+  fast-forward or a catch-up played again.
 - **Netplay runs synchronously on the winit thread** (it owns the
   `UdpSocket`); while a session is active the emu thread is paused so the two
   never both drive the core. **RetroAchievements stays on the winit thread**
-  (`rc_client` is single-threaded C). Their HTTPS and WebSocket traffic
+  (`rc_client` is single-threaded C), and evaluates every frame the emulation thread has
+  finished, one by one and in order (v3.8.3, `ra_frames.rs`). While a game's achievements
+  are loaded each such frame leaves a copy of work RAM and `$6000-$7FFF` (10 KiB) under
+  the lock it ran with; a rewind step, a frame a breakpoint stopped inside and a race
+  waiting for its ghost leave none. Before, one wakeup was one evaluation of whatever was
+  in memory by then: frames caught up in one turn counted once, a value that stood for a
+  single frame could be missed, and rewinding counted as playing. At most 600 frames wait
+  (ten seconds, 6 MB); past that the oldest are given up. Their HTTPS and WebSocket traffic
   does not run there: the lobby signalling, the spectate relay,
   `rc_client`'s server calls and the badge downloads run on the
   `netplay-signal`, `netplay-edge`, `ra-http` and `ra-badge` worker threads,
@@ -328,6 +340,11 @@ a chooser or an atomic write inside it is a failed assertion.
 
 <!-- Diagram source: images/frontend/threading.mmd (both versions: python3 docs/images/render_mermaid.py) -->
 <picture><source media="(prefers-color-scheme: dark)" srcset="images/frontend/threading-dark.svg"><img src="images/frontend/threading-light.svg" alt="The native threading model. Input: the window thread&#x27;s input events and gamepad pump write SharedInput (lock-free), which the emulation thread latches late, paced by its pacer. Nes::run_frame (plus run-ahead) runs under the EmuHandle lock; an EmuFrame event starts the video path (the window thread takes a short lock and copies the framebuffer, shader passes and the egui shell draw on the copy, then present) and the audio path is the SPSC sample ring read by the cpal callback"></picture>
+
+What follows a frame waits for its end (v3.8.3): the speedrun timer and memory export, the
+raw RAM cheats and the lag-frame count skip a frame that a breakpoint has stopped inside,
+and run once when it is finished. An edit made in the debugger while the game stands there
+goes in at once.
 
 A frame's path: the window thread publishes input to `SharedInput`; the
 emulation thread, paced, latches it as late as it can, runs the frame (and any
@@ -2922,7 +2939,13 @@ byte-identical to the players' confirmed timeline (unit-tested). It runs behind
 the live match by the network latency; the status bar shows `NET spectate fN
 +pending` (`pending` = confirmed-but-unshown frames). The host-side
 broadcast/relay is a documented maintainer-manual carryover — see
-`docs/netplay-webrtc.md` §4.
+`docs/netplay-webrtc.md` §4. So a direct Spectate needs a broadcaster that forwards the
+match; the panel says so, and points to the relay, which RustyNES hosts can publish to.
+Since v3.8.3 nothing of the player's game is touched until there is a match to show: the
+cold boot comes with the first of it (`NetplayUi::take_console_to_watch`), for the relay
+as well. After 15 seconds without any, or 20 without anything new, the session ends with
+the reason. A relay that closes the connection is reported once the frames it sent before
+have been shown.
 
 Since v2.9.9 (NF-15) a spectator shows nothing until it has seen a player's
 `Sync` with its own identity (same ROM, same machine configuration); inputs
@@ -3083,7 +3106,16 @@ gets the inputs and runs its own emulator. The browser build has its own
 **Netplay (browser)** window that hosts or joins through the hosted lobby by
 room code, over WebRTC with TURN when a direct path fails; the Android and iOS
 apps join by room code too. A session refuses a peer of
-another emulation epoch or with other hardware options, with the reason. Design:
+another emulation epoch or with other hardware options, with the reason. A request that
+cannot be carried out (no game, an address that is none, no relay set up) says why on the
+status line, and a field that will not do is named below it (v3.8.3).
+
+Netplay has the console to itself (v3.8.3). The session gives it the players' pads; the
+microphone key, a mouse, light gun, mat or keyboard, and changes of the console's settings
+(Four Score, DIP switches, Port-2 device, console model, PPU revision, OAM decay) reached one side only
+and parted the peers. The devices rest while a session runs, and the settings are applied when
+it is left. A game that was paused goes on when a session is asked for, and is paused
+again if none comes of it. Design:
 [`netplay-webrtc.md`](netplay-webrtc.md), [`netplay-session.md`](netplay-session.md);
 settings: [`user-guide/configuration.md`](user-guide/configuration.md).
 

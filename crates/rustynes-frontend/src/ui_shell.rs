@@ -92,7 +92,7 @@ impl StatusMessage {
     const ERROR: egui::Color32 = egui::Color32::from_rgb(0xE0, 0x60, 0x60);
 
     /// Whether this is an error message.
-    fn is_error(&self) -> bool {
+    pub(crate) fn is_error(&self) -> bool {
         self.color == Self::ERROR
     }
 

@@ -359,7 +359,16 @@ catalog! {
     NpSpectateNote => "You are watching the match's confirmed input stream. Your controls do nothing and you send no input.", Some("Estás viendo el flujo de entradas confirmadas de la partida. Tus controles no hacen nada y no envías ninguna entrada.");
     NpError => "Error: {0}", Some("Error: {0}");
     NpHostNote => "Share your IP:port with the joiner. The host waits and learns the joiner's address from its first connect.", Some("Comparte tu IP:puerto con quien se une. El anfitrión espera y obtiene la dirección del invitado en su primera conexión.");
-    NpSpectateHint => "Watch a running match without joining it. You replay the confirmed input stream locally and send no input, so you cannot affect the players.", Some("Mira una partida en curso sin unirte. Reproduces localmente el flujo de entradas confirmadas y no envías ninguna entrada, así que no puedes afectar a los jugadores.");
+    NpRefused => "Netplay refused: {0}", Some("Juego en red rechazado: {0}");
+    NpNeedsGame => "load a game first", Some("carga un juego primero");
+    NpMovieRuns => "end the race, or stop the movie, first", Some("termina la carrera, o detén la película, primero");
+    NpBadAddress => "\"{0}\" is not an address; write it as IP:port, for example 192.168.1.5:7000", Some("\"{0}\" no es una dirección; escríbela como IP:puerto, por ejemplo 192.168.1.5:7000");
+    NpEdgeNeeds => "the relay needs a hosted server ([netplay] hosted_base_url in config.toml) and a match id of 1 to 32 letters, digits, _ or -", Some("el repetidor necesita un servidor alojado ([netplay] hosted_base_url en config.toml) y un id de partida de 1 a 32 letras, cifras, _ o -");
+    NpBadPort => "The port is a number from 0 to 65535.", Some("El puerto es un número de 0 a 65535.");
+    NpNoMatchId => "Type the match id first.", Some("Escribe primero el id de partida.");
+    NpNothingToWatch => "nothing came from that address. RustyNES sends its matches to spectators through the relay only: ask the host to publish the match, and watch it by its match id", Some("no llegó nada desde esa dirección. RustyNES solo envía sus partidas a los espectadores por el repetidor: pide al anfitrión que publique la partida y mírala con su id");
+    NpMatchGone => "nothing more came of the match; it is over, or its host cannot be reached", Some("no llegó nada más de la partida; ha terminado, o no se puede alcanzar al anfitrión");
+    NpSpectateHint => "For a broadcaster that forwards a match to spectators; a RustyNES host does not do that by itself, and is watched through the relay below. You replay the confirmed input stream locally and send no input, so you cannot affect the players.", Some("Para un emisor que reenvía una partida a los espectadores; un anfitrión de RustyNES no lo hace por sí mismo, y se le mira por el repetidor de abajo. Reproduces localmente el flujo de entradas confirmadas y no envías ninguna entrada, así que no puedes afectar a los jugadores.");
     NpPeersNote => "Both peers must run the SAME ROM (the handshake checks the SHA-256). The host is P1, the joiner is P2; both use their own player-1 controls.", Some("Ambos participantes deben ejecutar la MISMA ROM (la negociación comprueba el SHA-256). El anfitrión es P1 y el invitado es P2; ambos usan sus propios controles de jugador 1.");
     NpTopologyPlayers => "{0} players (mesh){1}", Some("{0} jugadores (malla){1}");
     NpYouDrive => "you drive: player {0} = {1}", Some("controlas: jugador {0} = {1}");

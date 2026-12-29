@@ -670,6 +670,22 @@ fn settle_network_controller_port(nes: &mut Nes, expansion: ExpansionDevice) {
     }
 }
 
+/// Drive an attached SNES mouse from the host's.
+#[cfg(not(target_arch = "wasm32"))]
+fn drive_snes_mouse(nes: &mut Nes, inputs: &FrameInputs) {
+    let (dx, dy) = inputs.mouse_delta;
+    // v1.5.0 D4 — reported sensitivity is now configurable (was hardcoded 0);
+    // default 0 keeps the report byte-identical.
+    nes.set_snes_mouse(
+        1,
+        dx,
+        dy,
+        inputs.mouse_pressed,
+        inputs.mouse_right,
+        inputs.mouse_sensitivity.min(2),
+    );
+}
+
 /// v3.7.4 (IN-2) — drive an attached Hori Track from the host: the axes from
 /// the mouse motion (4 host pixels a step, the signed 4-bit range), rotation
 /// switch at R (axis 1 points left, axis 2 down), its embedded pad from the
@@ -1211,6 +1227,9 @@ pub struct EmuCore {
     /// when a write failed, without one when its game was closed or replaced.
     #[cfg(all(not(target_arch = "wasm32"), feature = "av-record"))]
     av_ended: Option<(crate::av_record::AvRecorder, Option<String>)>,
+    /// v3.8.3 — the finished frames `RetroAchievements` has still to look at.
+    #[cfg(all(not(target_arch = "wasm32"), feature = "retroachievements"))]
+    ra_frames: crate::ra_frames::RaFrames,
     /// v1.6.0 "Studio" Workstream H — HD-pack HD-AUDIO mixer, installed by the
     /// host when a pack that declares `<bgm>`/`<sfx>` tracks loads. A read-only
     /// tap on the FRONTEND audio path: when `Some`, each produced frame the
@@ -1733,6 +1752,8 @@ impl EmuCore {
         // rate of the one it was started on, or stood armed with no game at all.
         #[cfg(all(not(target_arch = "wasm32"), feature = "av-record"))]
         self.end_av_recording(None);
+        #[cfg(all(not(target_arch = "wasm32"), feature = "retroachievements"))]
+        self.ra_frames.clear();
         // A recording begun and not one frame long is nothing to offer.
         if let Some(movie) = self.movie.finish_recording().filter(|m| !m.is_empty()) {
             self.interrupted_recording = Some(movie);
@@ -1831,6 +1852,8 @@ impl EmuCore {
             av_recorder: None,
             #[cfg(all(not(target_arch = "wasm32"), feature = "av-record"))]
             av_ended: None,
+            #[cfg(all(not(target_arch = "wasm32"), feature = "retroachievements"))]
+            ra_frames: crate::ra_frames::RaFrames::default(),
             #[cfg(all(not(target_arch = "wasm32"), feature = "hd-pack"))]
             hd_audio: None,
             lag_frames: 0,
@@ -1931,20 +1954,7 @@ impl EmuCore {
                     ExpansionDevice::PowerPad => {
                         nes.set_power_pad(1, inputs.power_pad);
                     }
-                    ExpansionDevice::SnesMouse => {
-                        let (dx, dy) = inputs.mouse_delta;
-                        // v1.5.0 D4 — reported sensitivity is now configurable
-                        // (was hardcoded 0); default 0 keeps the report
-                        // byte-identical.
-                        nes.set_snes_mouse(
-                            1,
-                            dx,
-                            dy,
-                            inputs.mouse_pressed,
-                            inputs.mouse_right,
-                            inputs.mouse_sensitivity.min(2),
-                        );
-                    }
+                    ExpansionDevice::SnesMouse => drive_snes_mouse(nes, inputs),
                     ExpansionDevice::FamilyKeyboard => {
                         nes.set_family_keyboard(1, inputs.family_keyboard);
                     }
@@ -1981,6 +1991,24 @@ impl EmuCore {
             if inputs.power_pad_active {
                 nes.set_power_pad(1, inputs.power_pad);
             }
+        }
+    }
+
+    /// v3.8.3 — the motion in `inputs` has been played in the first frame of a turn that
+    /// catches up: for the others the mouse lies still. It used to move as far in each.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn still_pointer(&mut self, inputs: &FrameInputs) {
+        if inputs.mouse_delta == (0, 0) {
+            return;
+        }
+        let still = FrameInputs {
+            mouse_delta: (0, 0),
+            ..*inputs
+        };
+        match (inputs.expansion, self.nes.as_mut()) {
+            (ExpansionDevice::SnesMouse, Some(nes)) => drive_snes_mouse(nes, &still),
+            (ExpansionDevice::HoriTrack, Some(nes)) => drive_hori_track(nes, &still),
+            _ => {}
         }
     }
 
@@ -2923,11 +2951,18 @@ impl EmuCore {
                 }
             }
 
+            // v3.8.3 — what is done once a frame waits for the frame to end. At a
+            // breakpoint inside it a split could be taken on a value the game had only
+            // for a moment, a cheat was poked between two instructions of the game and
+            // again at the end, and the frame counted as a lag frame if the stop came
+            // before the game had read the pad.
+            let finished = fx.breakpoint_hit.is_none();
             // v3.5.0 (`T-SPEEDRUN-MEMIF`) — time and publish the finished
             // persistent frame (both paths above end on it), before any
             // caller-side poke below changes RAM for the next one.
             #[cfg(not(target_arch = "wasm32"))]
-            if let Some(sr) = self.speedrun.as_mut()
+            if finished
+                && let Some(sr) = self.speedrun.as_mut()
                 && let Some(event) = sr.after_frame(nes)
                 && let Some(timer) = sr.timer()
             {
@@ -2966,6 +3001,7 @@ impl EmuCore {
                 crate::session_policy::hardcore::Feature::Cheats,
                 hardcore_blocked,
             ) && self.movie.mode() == crate::movie_ui::MovieMode::Idle
+                && finished
             {
                 for cheat in &self.raw_cheats {
                     match cheat.compare {
@@ -2986,7 +3022,8 @@ impl EmuCore {
             // `rom_write_refusal`, which also reads the movie state directly;
             // a refused one is drained like any locked poke and its reason
             // published. Every queued poke is drained either way, so nothing
-            // is deferred to a later unlocked frame.
+            // is deferred to a later unlocked frame. At a breakpoint too: an edit made
+            // while the game stands there is for the instruction it stands at.
             let hardcore_refuses = crate::session_policy::hardcore::refuses(
                 crate::session_policy::hardcore::Feature::MemoryEditor,
                 hardcore_blocked,
@@ -3048,21 +3085,23 @@ impl EmuCore {
             // per-frame output, so determinism is unaffected. Counted on forward
             // frames only (this is the non-rewind branch); a rewind step never
             // re-runs a frame, so it cannot create or undo a lag verdict.
-            if !nes.was_input_polled_this_frame() {
+            if finished && !nes.was_input_polled_this_frame() {
                 self.lag_frames = self.lag_frames.saturating_add(1);
             }
         }
 
         // v2.7.0 — drive RetroAchievements after the frame. Only the
-        // synchronous (winit-thread) drive passes a session; the emulation
-        // thread leaves `ra` None and drives RA itself per published frame.
+        // synchronous (winit-thread) drive passes a session; for the emulation
+        // thread, which cannot, the frame's memory is kept (`ra_frames`).
         #[cfg(all(not(target_arch = "wasm32"), feature = "retroachievements"))]
         {
+            // Not a frame of the game yet when a breakpoint stopped inside it.
+            let ran = !rewinding && fx.breakpoint_hit.is_none();
             if let Some(ra) = sinks.ra.as_deref_mut() {
-                // Not a frame of the game yet when a breakpoint stopped inside it.
-                let ran = !rewinding && fx.breakpoint_hit.is_none();
                 drive_ra(self.nes.as_mut(), ra, ran);
                 fx.ra_polled = true;
+            } else if ran && let Some(nes) = self.nes.as_mut() {
+                self.ra_frames.finished(nes);
             }
         }
         // v1.6.0 "Studio" Workstream G — A/V recording tap. A read-only copy of
@@ -3240,6 +3279,13 @@ impl EmuCore {
         }
     }
 
+    /// v3.8.3 — the game was reset: the achievements start over, and have no use for the
+    /// frames before it.
+    #[cfg(all(not(target_arch = "wasm32"), feature = "retroachievements"))]
+    pub fn forget_ra_frames(&mut self) {
+        self.ra_frames.clear();
+    }
+
     /// v3.8.3 — the A/V recording ends here, because of `why` if a write failed. What was
     /// captured is kept for the app to finish ([`Self::take_ended_av_recording`]): until
     /// v3.8.3 a full disk threw a long take away, with a line on stderr.
@@ -3335,6 +3381,10 @@ impl EmuCore {
         let mut produced = 0u32;
         while target <= now && produced < MAX_CATCHUP_FRAMES {
             let t0 = Instant::now();
+            #[cfg(not(target_arch = "wasm32"))]
+            if produced == 1 {
+                self.still_pointer(inputs);
+            }
             fx.merge(self.produce_one_frame(inputs, sinks));
             self.perf.record_produce_cost(t0.elapsed());
             self.perf.record_produced(Instant::now());
@@ -3784,19 +3834,6 @@ impl EmuCore {
         }
     }
 
-    /// v3.8.0 — begin watching a match: cold-boot the console as the players'
-    /// was, off the player's save ([`Self::start_sandboxed_session`]).
-    #[cfg(not(target_arch = "wasm32"))]
-    #[must_use = "false means nothing was done, to save the game"]
-    pub fn start_spectating(&mut self) -> bool {
-        self.start_sandboxed_session(|emu| {
-            emu.nes.as_mut().is_some_and(|nes| {
-                rustynes_core::power_on_for_movie(nes);
-                true
-            })
-        })
-    }
-
     /// v2.9.0 — stop persisting the cartridge's battery RAM for the rest of
     /// this ROM session, WITHOUT writing it: the live RAM now belongs to a
     /// session. The second half of [`Self::start_sandboxed_session`]. `before` is
@@ -4117,6 +4154,30 @@ pub(crate) fn drive_ra(
     }
     ra.refresh_views();
     ra.expire_toasts();
+}
+
+/// v3.8.3 — [`drive_ra`] for a game that runs on the emulation thread: evaluate each frame
+/// it has finished since the last call, in order and on the memory the frame left, or
+/// `idle` if there is none.
+#[cfg(all(not(target_arch = "wasm32"), feature = "retroachievements"))]
+pub(crate) fn drive_ra_frames(core: &mut EmuCore, ra: &mut rustynes_ra::RaSession) {
+    let any = core.nes.as_mut().is_some_and(|nes| {
+        core.ra_frames.each(nes, |nes, read| {
+            let reset = ra.do_frame(&mut |a| read(nes, a));
+            if reset {
+                nes.reset();
+                ra.reset(&mut |a| nes.cpu_bus_peek(a));
+            }
+            reset
+        })
+    });
+    if any {
+        ra.refresh_views();
+        ra.expire_toasts();
+    } else {
+        drive_ra(core.nes.as_mut(), ra, false);
+    }
+    core.ra_frames.want(ra.game_loaded);
 }
 
 /// Apply the player's configured console options to `nes` (only those that
@@ -4896,6 +4957,97 @@ pub(crate) mod tests {
             "{} samples, {due} due",
             rec.samples()
         );
+    }
+
+    /// v3.8.3 — a breakpoint inside a frame is not the end of it: no cheat is poked, the
+    /// timer sees nothing, no lag frame is counted and achievements get nothing. They all
+    /// come once, when the frame ends.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_frame_is_over_once() {
+        let mut core = EmuCore::new();
+        core.set_nes(Nes::from_rom(&pad_reading_rom()).unwrap());
+        core.produce_one_frame(&quiet_inputs(), &mut no_sinks());
+        core.reset_lag_frames();
+        core.speedrun = Some(
+            crate::speedrun_host::SpeedrunHost::new(
+                &crate::speedrun_host::SpeedrunOptions::default(),
+            )
+            .unwrap(),
+        );
+        core.raw_cheats = vec![RawCheat {
+            address: 0x20,
+            value: 7,
+            compare: None,
+            enabled: true,
+        }];
+        #[cfg(feature = "retroachievements")]
+        core.ra_frames.want(true);
+        let run = |core: &mut EmuCore| core.produce_one_frame(&quiet_inputs(), &mut no_sinks());
+        for frame in 0..5 {
+            let nes = core.nes.as_mut().unwrap();
+            nes.wram_mut()[0x20] = 0;
+            nes.add_breakpoint(0xC00A);
+            assert!(run(&mut core).break_stop().is_some(), "frame {frame}");
+            let nes = core.nes.as_mut().unwrap();
+            assert_eq!(
+                nes.wram()[0x20],
+                0,
+                "frame {frame}: between two instructions"
+            );
+            nes.clear_breakpoints();
+            assert_eq!(core.speedrun.as_ref().unwrap().game_bound(), frame > 0);
+            assert!(run(&mut core).break_stop().is_none());
+            assert_eq!(core.nes.as_ref().unwrap().wram()[0x20], 7);
+            assert!(core.speedrun.as_ref().unwrap().game_bound());
+        }
+        assert_eq!(core.lag_frames(), 0, "it reads the pad in every frame");
+        #[cfg(feature = "retroachievements")]
+        {
+            // A rewind step is no frame played.
+            core.nes.as_mut().unwrap().enable_rewind();
+            run(&mut core);
+            let mut back = quiet_inputs();
+            back.rewind_held = true;
+            for _ in 0..3 {
+                core.produce_one_frame(&back, &mut no_sinks());
+            }
+            let mut seen = 0;
+            let nes = core.nes.as_mut().unwrap();
+            core.ra_frames.each(nes, |_, _| {
+                seen += 1;
+                false
+            });
+            assert_eq!(seen, 6);
+        }
+    }
+
+    /// v3.8.3 — in a turn that catches up the mouse moves once.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn the_mouse_moves_once_in_a_turn_that_catches_up() {
+        let mut core = EmuCore::new();
+        core.set_nes(Nes::from_rom(&synth_nrom()).unwrap());
+        let mut inputs = quiet_inputs();
+        inputs.expansion = ExpansionDevice::SnesMouse;
+        inputs.mouse_delta = (9, -4);
+        for _ in 0..2 {
+            core.produce_one_frame(&quiet_inputs(), &mut no_sinks());
+        }
+        let device =
+            |core: &EmuCore| format!("{:?}", core.nes.as_ref().unwrap().expansion_device(1));
+        for (frames, dx) in [(1, "dx: 9"), (3, "dx: 0")] {
+            core.latch(&inputs);
+            let before = core.nes.as_ref().unwrap().frame();
+            let next = Instant::now();
+            let now = next + core.frame_duration * (frames - 1);
+            core.produce_due_frames(now, next, &inputs, &mut no_sinks());
+            assert_eq!(
+                core.nes.as_ref().unwrap().frame() - before,
+                u64::from(frames)
+            );
+            assert!(device(&core).contains(dx), "{frames}: {}", device(&core));
+        }
     }
 
     /// A game that reads the pad and nothing else, stopped at C00A between the

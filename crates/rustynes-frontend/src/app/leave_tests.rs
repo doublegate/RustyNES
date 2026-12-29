@@ -191,20 +191,20 @@ fn a_disk_opened_again_has_its_latest_save() {
 #[test]
 fn the_game_stands_still_while_it_is_replaced() {
     use super::leave_ops::Leave;
-    use crate::emu_thread::{Drove, EmuThread};
+    use crate::emu_thread::EmuThread;
     let mut d = Desk::new();
     d.play();
     d.app.emu_thread = Some(EmuThread::without_thread());
     let turn = |app: &App| app.emu_thread.as_ref().unwrap().turn(&app.emu);
     let still = d.app.may_leave_game(&Leave::CloseRom).expect("saved");
-    assert_eq!(turn(&d.app), Drove::Nothing);
+    assert!(!turn(&d.app));
     drop(still);
-    assert_eq!(turn(&d.app), Drove::Frame);
+    assert!(turn(&d.app));
     // And it goes on when the player has to be asked.
     d.save_in_game(9);
     d.block_saves("battery", true);
     assert!(d.app.may_leave_game(&Leave::CloseRom).is_none());
-    assert_eq!(turn(&d.app), Drove::Frame);
+    assert!(turn(&d.app));
 }
 
 /// A quit during a movie recording asks. The recording goes on until it is saved, and a
