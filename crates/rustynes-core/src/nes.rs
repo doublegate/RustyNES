@@ -3318,6 +3318,9 @@ impl Nes {
         // v3.8.2 (`T-FDS-REFUSAL-REPORT`) — nor is what the disk drive has to
         // tell the host in a snapshot.
         let disk_refusal = self.bus.disk_refusal();
+        // Nor what the debugger knows of the picture being drawn (v3.8.3).
+        #[cfg(feature = "debug-hooks")]
+        let marks = self.bus.ppu.drawing_marks();
         let applied = self.apply_snapshot(data);
         if applied.is_err() {
             // Our own fresh snapshot always restores (the round-trip
@@ -3339,6 +3342,8 @@ impl Nes {
             );
             self.bus.apu.put_pending_audio(pending_audio);
             self.bus.set_disk_refusal(disk_refusal);
+            #[cfg(feature = "debug-hooks")]
+            self.bus.ppu.put_drawing_marks(&marks);
         }
         self.restore_backup = backup;
         applied?;
@@ -8855,6 +8860,9 @@ mod unsaved_tests {
         let marks = |nes: &Nes| alloc::format!("{:?}", nes.bus.ppu.drawing_marks());
         assert_eq!(marks(&nes), marks(&twin), "fixture");
         let state = nes.snapshot();
+        // A load that is refused undoes itself.
+        assert!(nes.restore(&state[..state.len() - 1]).is_err());
+        assert_eq!(marks(&nes), marks(&twin), "refused");
         let unsaved = nes.take_unsaved();
         nes.restore_quiet(&state).unwrap();
         nes.put_unsaved(unsaved);

@@ -32,7 +32,7 @@ the epoch branch, which lands with emulation epoch 16; the others are on the mai
 | `CX-CO-16`: the NSF ripper copies the call chain at every instruction | low | real | Only for a write that needs one | no |
 | `AG-CO-03`: a frame counter position past its sequence | high | real | Refused, by the region's sequence | no |
 | `AG-CO-04`, `AG+core MIS-02`: a tape in a state, or a cycle count, makes the next `$4016` write fill hours of tape | high | real | The clocks of a state are held to each other, and the fill is done by bytes with one bound | no |
-| `AG-CO-05`: the TAS history loses states when one is stored out of order | high | real | Every state stays | no |
+| `AG-CO-05`: the TAS history loses states when one is stored out of order | high | real | Storing one out of order loses no other. The history still drops states when it is over its size | no |
 | `AG-CO-07`: Reset after a load forgets the mode of the last `$4017` | medium | real | Taken from the mode the state holds | yes |
 | `AG-CO-08`: a Famicom's Reset is 27 PPU dots | none | refuted | Pinned by a test since v3.8.0: 8 cycles of reset and the divider's restart, on a PPU that runs on | no |
 | `AG-CO-09`, `AG+core MIS-04`: Reset leaves a DMC DMA in progress | medium | real | Cleared, with the APU's own request | yes |
@@ -55,13 +55,13 @@ the epoch branch, which lands with emulation epoch 16; the others are on the mai
 | `CX-BO-02`, `AG+boards 2`: the Disk System and the NSF player across a power cycle | medium | real | `Mapper::power_cycle` puts them back; the disk stays as it is, unsaved writes too | yes |
 | `CX-BO-03`, `AG-BO-06`: PNG files of packs whose decoded size is not what was reckoned | medium | real | Every colour type and depth is made RGBA, and the size checked | no |
 | `CX-BO-04`: an MMC1 board with two RAM chips keeps the one without a battery too | low | real, open | No page in reach says which chip has the battery. Nothing is lost by keeping both: `T-MMC1-SOROM-NVRAM-BANK` | would |
-| `CX-BO-05`: a refused cheat takes the saved ones with it on Android | high | real | They stay | no |
+| `CX-BO-05`: a refused cheat takes the saved ones with it on Android | high | real | They stay (came with #856, which mends the same fault) | no |
 | `CX-BO-06`, `AG-BO-08`, `AG+boards 5`: NES 2.0 sizes misread by the game database and the cheat lookup | medium | real | One reading of the size fields for all | no |
 | `CX-BO-07`: bus-conflict submappers of mappers 2, 3 and 7 | medium | real | Followed | NES 2.0 images that state one |
 | `CX-BO-08`: a VRC4 without RAM gets it with the W bit | low | real | None | NES 2.0 images that state none |
 | `CX-BO-09`, `AG-BO-04`: UPS patches that change the last byte are refused | medium | real | Taken; the records end where the footer starts | no |
 | `CX-BO-10`, `AG-BO-01`, `AG+boards 4`: banks with no number in images between two powers of two (MMC3, UxROM, CNROM, 185) | medium | real | The mirroring rule the other boards had | such images |
-| `CX-BO-11`: the pack builder writes what the loader refuses | medium | real | It says so instead | no |
+| `CX-BO-11`: the pack builder writes what the loader refuses | medium | real | A recording with more tiles than one sheet may have is written as several sheets of up to 32,768 tiles | no |
 | `CX-BO-12`: parallax and conditions read at another moment than the picture's | medium | real | Taken with the picture, under run-ahead and in the rewind too | no |
 | `CX-BO-13`: the Namco 163's write protection | low | real | Built from the page. It starts writable, by assumption | yes, mapper 19 |
 | `CX-BO-14`: every addition is looked at for every pixel | low | real | Once a tile and picture | no |
@@ -86,7 +86,7 @@ the epoch branch, which lands with emulation epoch 16; the others are on the mai
 
 | Ticket | Verdict | What became of it | Moves output |
 | --- | --- | --- | --- |
-| `T-DATACH-SHARED-MAIN-UNIT` | built | One file for the main unit's memory; the last game that changes it wins. Each byte has one home: a game's own save keeps the 256 bytes it had before v3.8.3, unchanged, so opening a game replaces nothing. (Two earlier designs of this branch kept the memory in both files and joined them; each review of #859 found another way to lose one of them.) A file that cannot be read or has a wrong length is not written over, and the player is told; of a libretro `.srm` the frontend takes care, and the core copies one before the shared memory first replaces its bytes | no |
+| `T-DATACH-SHARED-MAIN-UNIT` | built | One file for the main unit's memory; the last game that changes it wins. Each byte has one home: a game's own save keeps the 256 bytes it had before v3.8.3, unchanged, so opening a game replaces nothing. (Two earlier designs of this branch kept the memory in both files and joined them; each review of #859 found another way to lose one of them.) A file that cannot be read or has a wrong length is not written over, and the player is told; of a libretro `.srm` the frontend takes care, and the core copies one before the shared memory first replaces its bytes, unless those are all zeros or all `$FF`, which nobody has used | no |
 | `T-HDPACK-CONTENT-AT-FETCH` | built | A tile's bytes are those of its fetch | no |
 | `T-HDPACK-RESTORE-PREFETCH` | built | The waiting tiles are named again after a load, where the pattern in the shifters is still that of the tile there now | no |
 | `T-DUALSYSTEM-REFUSED-LOAD-HISTORY` | built | A refused load keeps both consoles' histories | no |

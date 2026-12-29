@@ -2567,16 +2567,19 @@ impl Ppu {
     /// filters, so a black that could be both is `$0F`; a colour this palette does not have, from a state
     /// saved under another, becomes black.
     pub fn index_the_picture(&mut self) {
+        // Black is `$0F`, and never the `$0D` below black, with any emphasis; without one
+        // where that makes no difference.
         let known: alloc::collections::BTreeMap<[u8; 4], u16> = (0..512)
             .rev()
-            .chain([0x0F])
+            .filter(|i| i & 0x3F != 0x0D)
+            .chain((0..8).rev().map(|emphasis| emphasis << 6 | 0x0F))
             .map(|i| (self.rgba_lut[usize::from(i)], i))
             .collect();
-        let mut last = ([0; 4], 0x0F);
+        let mut last = (None, 0x0F);
         let (pixels, _) = self.framebuffer.as_chunks::<4>();
         for (index, rgba) in self.index_framebuffer.iter_mut().zip(pixels) {
-            if *rgba != last.0 {
-                last = (*rgba, known.get(rgba).copied().unwrap_or(0x0F));
+            if Some(*rgba) != last.0 {
+                last = (Some(*rgba), known.get(rgba).copied().unwrap_or(0x0F));
             }
             *index = last.1;
         }
@@ -3596,6 +3599,12 @@ impl Ppu {
         marks: &DrawingMarks,
     ) {
         self.put_stores(stash);
+        self.put_drawing_marks(marks);
+    }
+
+    /// The other half of [`Self::drawing_marks`], for a load that was refused and undone.
+    #[cfg(feature = "debug-hooks")]
+    pub const fn put_drawing_marks(&mut self, marks: &DrawingMarks) {
         [self.prov_bg_latch, self.prov_bg_cur, self.prov_bg_next] = marks.bg;
         self.prov_spr_addr = marks.spr;
         self.prov_extra_addr = marks.extra;
