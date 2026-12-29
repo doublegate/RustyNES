@@ -311,6 +311,43 @@ class Stage(unittest.TestCase):
             BUILD._safe_output(BUILD.ROOT / "site", stage), (BUILD.ROOT / "site").resolve()
         )
 
+    def built(self, root: Path, site: Path) -> int:
+        """A build that succeeds, with a stand-in for zensical, into `site`."""
+        _tree(root, ["docs/index.md"])
+        (root / "mkdocs.yml").write_text("site_name: t\n", encoding="utf-8")
+        stand_in = root / "zensical"
+        stand_in.write_text(
+            "#!/bin/sh\nmkdir -p site/assets/javascripts\n"
+            "for f in index.html 404.html assets/javascripts/bundle.0.js; do echo new > site/$f; done\n",
+            encoding="utf-8",
+        )
+        stand_in.chmod(0o755)
+        return BUILD.main(
+            ["--config", str(root / "mkdocs.yml"), "--stage-dir", str(root / "stage"),
+             "--site-dir", str(site), "--zensical", str(stand_in)]
+        )  # fmt: skip
+
+    def test_a_link_as_the_output_does_not_lose_its_target(self) -> None:
+        with tempfile.TemporaryDirectory() as t:
+            root = Path(t).resolve()
+            _tree(root, ["elsewhere/keep.md"])
+            (root / "out").symlink_to(root / "elsewhere")
+            with self.assertRaisesRegex(SystemExit, "symlink"):
+                self.built(root, root / "out")
+            self.assertTrue((root / "elsewhere" / "keep.md").is_file())
+
+    def test_replaces_a_handbook_and_nothing_else(self) -> None:
+        with tempfile.TemporaryDirectory() as t:
+            root = Path(t).resolve()
+            _tree(root, ["mine/keep.md"])
+            with self.assertRaisesRegex(SystemExit, "no built handbook"):
+                self.built(root, root / "mine")
+            self.assertTrue((root / "mine" / "keep.md").is_file())
+            (root / "empty").mkdir()
+            for site in ("new", "new", "empty"):  # the second one replaces the first
+                self.assertEqual(self.built(root, root / site), 0, site)
+                self.assertTrue((root / site / "index.html").is_file())
+
     def test_refuses_an_output_over_the_configs_own_docs_or_a_file(self) -> None:
         with tempfile.TemporaryDirectory() as t:
             root = Path(t).resolve()
@@ -353,6 +390,7 @@ class ThirdPartyAssets(unittest.TestCase):
         for html in (
             "<img src='https://x.example/a.png'>",
             "<img src=https://x.example/a.png>",
+            '<img src="https://x.example/a.png" src="a.png">',  # the first one counts
             '<img src="a.png" srcset="a.png 1x, https://x.example/2.png 2x">',
             '<source srcset="//x.example/2.png">',
             '<img srcset="a.png 1x,https://x.example/2.png 2x">',
@@ -362,6 +400,8 @@ class ThirdPartyAssets(unittest.TestCase):
             '<svg><image href="https://x.example/i.png"/></svg>',
             '<svg><use xlink:href="https://x.example/i.svg#a"/></svg>',
             '<link rel="preconnect" href="https://x.example">',
+            '<link rel="preload" as="image" href="a.png"'
+            ' imagesrcset="a.png 1x, https://x.example/2.png 2x">',
             "<link rel=dns-prefetch href=//x.example>",
             '<p style="background: url(https://x.example/b.png)">',
             "<style>@import 'https://x.example/c.css';</style>",
@@ -372,9 +412,11 @@ class ThirdPartyAssets(unittest.TestCase):
         for html in (
             '<a href="https://x.example/a.png">a</a>',
             '<link rel="alternate" href="https://x.example/feed">',
+            '<link rel="preload" as="image" imagesrcset="a.png 1x, b.png 2x">',
             '<svg xmlns="http://www.w3.org/2000/svg"><use href="#a"/></svg>',
             "<code>&lt;img src=&quot;https://x.example/a.png&quot;&gt;</code>",
             '<!-- <img src="https://x.example/a.png"> -->',
+            '<img src="a.png" src="https://x.example/a.png">',
             '<img srcset="a.png,https://x.example/2.png">',  # to a browser one name, of our own
             '<img srcset="data:image/png;base64,AA//x.example/BB== 1x, b.png 2x">',
             '<img src="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22">',
@@ -386,6 +428,9 @@ class ThirdPartyAssets(unittest.TestCase):
         for text in (
             '@import "https://x.example/f.css";',
             "@import url(//x.example/f.css);",
+            '@import/* the font */"https://x.example/f.css";',
+            "a{background:url(data:,/*)} b{background:url(https://x.example/b.png)} /* */",
+            "a::before{content:'/*'} b{background:url(https://x.example/b.png)} /* */",
             "@font-face{src:url( 'https://x.example/f.woff2' )}",
         ):
             self.assertEqual(self.hosts({css: text}), [f"{css}: x.example"], text)
