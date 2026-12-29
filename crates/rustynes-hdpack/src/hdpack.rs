@@ -4133,6 +4133,9 @@ mod tests {
         let mut comp = red_green_pack(&rules);
         let (fb, mut ts) = one_tile_scene(0x0040);
         ts[1] = ts[0];
+        for rec in &mut ts[2..] {
+            rec.chr_addr = HD_TILE_NONE;
+        }
         let watched = WatchedMemory::new();
         let first =
             |comp: &HdCompositor| [comp.frame()[0..4].to_vec(), comp.frame()[4..8].to_vec()];
