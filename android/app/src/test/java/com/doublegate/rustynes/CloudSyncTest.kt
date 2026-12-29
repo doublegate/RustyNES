@@ -31,6 +31,7 @@ class CloudSyncTest {
         NesControllerInterface by Unused.bridge, CloudFiles {
         override var ours = emptyList<String>()
         var full = false
+        var forgets = false
         var refuses = false
 
         override fun loadState(data: ByteArray) {
@@ -38,8 +39,10 @@ class CloudSyncTest {
             running = data.copyOf()
         }
 
-        override fun addOurs(hash: String) {
+        override fun addOurs(hash: String): Boolean {
+            if (forgets) return false
             ours = withHash(ours, hash)
+            return true
         }
 
         override fun slot() = slot
@@ -205,6 +208,23 @@ class CloudSyncTest {
         }
     }
 
+    /** What cannot be remembered is not done: a push would come back as a stranger's copy. */
+    @Test
+    fun nothing_is_sent_or_settled_that_cannot_be_remembered() {
+        val device = Device(state(1, 1), slot = state(1, 1))
+        device.forgets = true
+        assertNull(device.opened().startPush())
+        val sync = device.asking()
+        assertTrue(sync.arrived(state(5, 5)))
+        sync.keepMine(state(5, 5))
+        assertEquals(CloudState.HELD, sync.state)
+        assertEquals(AutoResume.NOT_STORED, sync.take(state(5, 5)))
+        assertEquals(CloudState.HELD, sync.state)
+        device.forgets = false
+        sync.keepMine(state(5, 5))
+        assertEquals(CloudState.FREE, sync.state)
+    }
+
     /** The answer never came (no network); another device had sent meanwhile. */
     @Test
     fun a_push_finds_a_copy_that_no_answer_told_of() {
@@ -286,14 +306,11 @@ class CloudSyncTest {
         assertEquals(order.sorted(), order)
         assertTrue(order[0] > 0)
         assertFalse("the slow read comes before", "read()" in held)
+        assertTrue("one at a time", "opening.withLock {" in open.substringBefore("read() to name()"))
         // Stopped, the state is kept again also when the player paused it since.
         val stop = app.substringAfter("override fun onStop()").substringBefore("override fun onStart()")
         assertTrue("onPauseSaveState()" in stop && "return" !in stop)
-        // A conflict's older copy does not go over the automatic slot.
         val play = File("src/play/java/com/doublegate/rustynes/CloudSave.kt").readText()
-        val resolve = play.substringAfter("fun resolveConflict(")
-        val guard = resolve.indexOf("if (conflict.slot != SaveStateStore.AUTO_SLOT) {")
-        assertTrue(guard in 0..<resolve.indexOf("SaveStateStore.save("))
         val push = play.substringAfter("fun pushSlot(").substringBefore("fun pullSlot(")
         assertTrue(push.indexOf("push.mayReplace(there)") in 0..<push.indexOf("snapshotContents.writeBytes("))
         // On the drive before the push leaves.

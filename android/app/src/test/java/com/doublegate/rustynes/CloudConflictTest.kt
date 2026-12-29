@@ -123,6 +123,22 @@ class CloudConflictTest {
         assertSame(Opened.None, answer(Opened.None, null))
     }
 
+    /** A numbered slot can be saved while the question stands. */
+    @Test
+    fun a_slot_that_was_saved_since_the_question_is_not_replaced() {
+        val asked = byteArrayOf(8)
+        assertTrue(mayReplaceSlot(byteArrayOf(8), asked))
+        assertFalse(mayReplaceSlot(byteArrayOf(9), asked))
+        assertFalse("removed", mayReplaceSlot(null, asked))
+        assertFalse("the automatic one", mayReplaceSlot(asked, null))
+        val play = File("src/play/java/com/doublegate/rustynes/CloudSave.kt").readText()
+        val resolve = play.substringAfter("fun resolveConflict(")
+        assertEquals("one place writes", 2, play.split("SaveStateStore.save(").size)
+        assertTrue(resolve.indexOf("if (manual && mayWrite()) {") in 0..<resolve.indexOf("SaveStateStore.save("))
+        assertTrue("before anything is settled", resolve.indexOf("!mayWrite()") in 0..<resolve.indexOf(".keep("))
+        assertTrue("fun mayWrite() = !keepLocal && mayReplaceSlot(" in resolve)
+    }
+
     /** The two phones of the document: both played offline, the other one was first to send. */
     @Test
     fun of_two_phones_that_played_offline_neither_copy_is_lost() {

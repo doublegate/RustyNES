@@ -105,6 +105,11 @@ internal fun <S> settleChoice(
     done(if (other) Opened.Unsettled else it)
 }
 
+/** Whether a chosen copy may go into a slot that holds [now]: only if that is still what it
+ *  [asked] about, held when the player got the question. */
+internal fun mayReplaceSlot(now: ByteArray?, asked: ByteArray?): Boolean =
+    now != null && asked != null && now.contentEquals(asked)
+
 /** The answer to asking the cloud for a slot. */
 sealed interface Pulled {
     /** There is no copy, or it could not be had. */

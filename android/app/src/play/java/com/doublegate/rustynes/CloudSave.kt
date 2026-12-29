@@ -60,6 +60,8 @@ class SaveConflict internal constructor(
     val cloudBytes: ByteArray,
     /** The two as Play Games handed them over, still open. */
     internal val copies: TwoCopies<Snapshot>,
+    /** What this device's slot held when the player was asked; null for the automatic slot. */
+    internal val slotBytes: ByteArray?,
 )
 
 class CloudSaveManager(
@@ -133,13 +135,14 @@ class CloudSaveManager(
         runCatching { client.discardAndClose(snapshot) }
     }
 
-    private fun ask(sha: String, slot: String, two: Opened.Two<Snapshot>): SaveConflict = SaveConflict(
+    private fun ask(sha: String, slot: String, two: Opened.Two<Snapshot>, slotBytes: ByteArray? = null) = SaveConflict(
         sha = sha,
         slot = slot,
         // Neither is null: such a pair is left alone ([settle]).
         localBytes = two.copies.mine ?: ByteArray(0),
         cloudBytes = two.copies.server ?: ByteArray(0),
         copies = two.copies,
+        slotBytes = slotBytes,
     )
 
     /**
@@ -167,7 +170,7 @@ class CloudSaveManager(
         fun write(opened: Opened<Snapshot>) {
             when (opened) {
                 is Opened.Two -> {
-                    onConflict(ask(sha, slot, opened))
+                    onConflict(ask(sha, slot, opened, bytes))
                     onDone(Sent.REFUSED)
                 }
                 Opened.None, Opened.Unsettled -> onDone(Sent.FAILED)
@@ -253,10 +256,12 @@ class CloudSaveManager(
     /**
      * Resolve a surfaced conflict by keeping the copy the user chose. If Play Games answers
      * with two copies once more, that is a new question and goes to [onConflict]; it is done
-     * only when the copy that is kept in the end is the chosen one ([settleChoice]). Also writes the choice locally so
-     * the device's `.rns` matches what was kept, except for the automatic slot (v3.8.3): the
-     * running game's own state is newer than the copy in the conflict, and a copy from the
-     * cloud gets there through the game ([CloudSync]).
+     * only when the copy that is kept in the end is the chosen one ([settleChoice]).
+     *
+     * The cloud's copy, if chosen, goes into a numbered slot too, but only over what was in it
+     * when the player was asked ([mayReplaceSlot]); this device's never does, for the one in the
+     * conflict can be older than the slot. Into the automatic slot neither goes here: a copy
+     * gets there through the game ([CloudSync]).
      */
     fun resolveConflict(
         conflict: SaveConflict,
@@ -270,18 +275,29 @@ class CloudSaveManager(
             onDone(false)
             return
         }
+        // A numbered slot can have been saved since the question.
+        val manual = conflict.slot != SaveStateStore.AUTO_SLOT
+        fun mayWrite() = !keepLocal && mayReplaceSlot(
+            SaveStateStore.load(appContext, conflict.sha, conflict.slot),
+            conflict.slotBytes,
+        )
+        if (manual && !keepLocal && !mayWrite()) {
+            leaveConflict(conflict)
+            onDone(false)
+            return
+        }
         val chosen = if (keepLocal) conflict.localBytes else conflict.cloudBytes
         conflict.copies.keep(keepLocal) { opened ->
             settleChoice(opened, chosen, { kept -> read(kept).also { close(client, kept) } }) {
                 when (it) {
                     is Opened.One -> {
-                        if (conflict.slot != SaveStateStore.AUTO_SLOT) {
+                        if (manual && mayWrite()) {
                             SaveStateStore.save(appContext, conflict.sha, conflict.slot, chosen)
                         }
                         onDone(true)
                     }
                     is Opened.Two -> {
-                        onConflict(ask(conflict.sha, conflict.slot, it))
+                        onConflict(ask(conflict.sha, conflict.slot, it, conflict.slotBytes))
                         onDone(false)
                     }
                     Opened.None, Opened.Unsettled -> onDone(false)

@@ -10,11 +10,11 @@ internal object CloudBook {
     fun ours(context: Context, sha: String): List<String> =
         prefs(context).getString("ours.$sha", null)?.split(',').orEmpty()
 
-    /** On the drive when this returns (`commit`): see [CloudFiles.addOurs]. */
+    /** Whether it is on the drive when this returns (`commit`): see [CloudFiles.addOurs]. */
     @Synchronized
-    fun add(context: Context, sha: String, hash: String) {
+    fun add(context: Context, sha: String, hash: String): Boolean {
         val all = withHash(ours(context, sha), hash)
-        prefs(context).edit().putString("ours.$sha", all.joinToString(",")).commit()
+        return prefs(context).edit().putString("ours.$sha", all.joinToString(",")).commit()
     }
 }
 

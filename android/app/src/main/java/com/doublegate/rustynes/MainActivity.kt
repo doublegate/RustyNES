@@ -100,6 +100,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import uniffi.rustynes_mobile.HostWarning
 import uniffi.rustynes_mobile.InternalException
@@ -1780,56 +1781,61 @@ private fun EmulatorScreen(
     // stream read (a cloud-backed SAF document can stall), the hash, the battery
     // and save-state loads, the recents / library writes -- on Dispatchers.IO, then
     // swap it in on the main thread. Before, all of it ran on the main thread.
+    // One at a time and in the order asked for (v3.8.3): of two opened quickly, the first could
+    // be ready last and take the place of the second.
+    val opening = remember { kotlinx.coroutines.sync.Mutex() }
     fun openRom(uri: Uri?, name: () -> String?, read: () -> ByteArray, errPrefix: String) {
         scope.launch {
-            runCatching {
-                // The slow part first: the running game goes on during it.
-                val (bytes, title) = withContext(Dispatchers.IO) { read() to name() }
-                status = emulator.gate.holding {
-                    val prepared = withContext(Dispatchers.IO) {
-                        // Write the running game's battery save and state first, so
-                        // reopening the same game reads them back. v3.8.3: it stands still
-                        // until the other is in its place, so nothing is missing.
-                        val failed = emulator.session?.keep(context)?.failed == true
-                        // And let a setting still in the queue arrive in the file.
-                        withContext(GameConfig.storing) {}
-                        // v3.8.2 — hardcore needs a login, so without a saved one the
-                        // game resumes where it was left.
-                        val savedLogin =
-                            AutoResume.savedLogin(settings.raEnabled, settings.raToken, settings.raUsername)
-                        val login = SavedLogin(settings.raUsername, settings.raToken).takeIf { savedLogin }
-                        prepareRom(context, bytes, uri, title, login, settings.raHardcore).also {
-                            // The same game would begin from the older file, and its next
-                            // save would replace what the running one has.
-                            check(!failed || it.sha != emulator.romSha) {
-                                context.getString(R.string.notice_save_not_written)
+            opening.withLock {
+                runCatching {
+                    // The slow part first: the running game goes on during it.
+                    val (bytes, title) = withContext(Dispatchers.IO) { read() to name() }
+                    status = emulator.gate.holding {
+                        val prepared = withContext(Dispatchers.IO) {
+                            // Write the running game's battery save and state first, so
+                            // reopening the same game reads them back. v3.8.3: it stands still
+                            // until the other is in its place, so nothing is missing.
+                            val failed = emulator.session?.keep(context)?.failed == true
+                            // And let a setting still in the queue arrive in the file.
+                            withContext(GameConfig.storing) {}
+                            // v3.8.2 — hardcore needs a login, so without a saved one the
+                            // game resumes where it was left.
+                            val savedLogin =
+                                AutoResume.savedLogin(settings.raEnabled, settings.raToken, settings.raUsername)
+                            val login = SavedLogin(settings.raUsername, settings.raToken).takeIf { savedLogin }
+                            prepareRom(context, bytes, uri, title, login, settings.raHardcore).also {
+                                // The same game would begin from the older file, and its next
+                                // save would replace what the running one has.
+                                check(!failed || it.sha != emulator.romSha) {
+                                    context.getString(R.string.notice_save_not_written)
+                                }
                             }
                         }
+                        publishRom(context, scope, emulator, prepared, settings)
                     }
-                    publishRom(context, scope, emulator, prepared, settings)
-                }
-                // v3.8.3: the new controller's login has not been answered yet, whatever
-                // the last one's was. Its answer is what identifies the game.
-                raGameLoaded = false
-                raWasLoggedIn = false
-                raWaits = null
-                openedGames++
-                // What was asked about the game before; it is asked again with that game.
-                cloudChoice = null
-                cloudConflict?.takeIf { it.first != null }?.let {
-                    host?.cloudSave?.leaveConflict(it.second)
-                    cloudConflict = null
-                }
-                emulator.showSubScreen = false
-                mediaTick++
-                recents = withContext(Dispatchers.IO) { RomLibrary.recents(context) }
-                libraryVersion++
-            }.onFailure {
-                status = "$errPrefix: ${it.message}"
-                // v2.9.7: an FDS disk with no BIOS stored -- ask for disksys.rom once,
-                // then load the same disk again (fdsBiosPicker below).
-                if (it is MobileException.MissingFdsBios) {
-                    pendingFdsRetry = { openRom(uri, name, read, errPrefix) }
+                    // v3.8.3: the new controller's login has not been answered yet, whatever
+                    // the last one's was. Its answer is what identifies the game.
+                    raGameLoaded = false
+                    raWasLoggedIn = false
+                    raWaits = null
+                    openedGames++
+                    // What was asked about the game before; it is asked again with that game.
+                    cloudChoice = null
+                    cloudConflict?.takeIf { it.first != null }?.let {
+                        host?.cloudSave?.leaveConflict(it.second)
+                        cloudConflict = null
+                    }
+                    emulator.showSubScreen = false
+                    mediaTick++
+                    recents = withContext(Dispatchers.IO) { RomLibrary.recents(context) }
+                    libraryVersion++
+                }.onFailure {
+                    status = "$errPrefix: ${it.message}"
+                    // v2.9.7: an FDS disk with no BIOS stored -- ask for disksys.rom once,
+                    // then load the same disk again (fdsBiosPicker below).
+                    if (it is MobileException.MissingFdsBios) {
+                        pendingFdsRetry = { openRom(uri, name, read, errPrefix) }
+                    }
                 }
             }
         }
@@ -3284,22 +3290,29 @@ private fun EmulatorScreen(
             text = { Text(stringResource(R.string.cloud_conflict_body)) },
             confirmButton = {
                 androidx.compose.material3.TextButton(onClick = {
-                    host?.cloudSave?.resolveConflict(conflict, keepLocal = true, another) { done ->
-                        if (done) session?.cloud?.keepMine(conflict.localBytes)
-                    }
                     cloudConflict = null
+                    host?.cloudSave?.resolveConflict(conflict, keepLocal = true, another) { done ->
+                        if (done) {
+                            session?.cloud?.keepMine(conflict.localBytes)
+                        } else if (cloudConflict == null) {
+                            status = context.getString(R.string.notice_choice_not_settled)
+                        }
+                    }
                 }) { Text(stringResource(R.string.cloud_conflict_keep_local)) }
             },
             dismissButton = {
                 androidx.compose.material3.TextButton(onClick = {
+                    cloudConflict = null
                     host?.cloudSave?.resolveConflict(conflict, keepLocal = false, another) { done ->
                         // v3.8.3: the running game goes on from it as well. It played on from
                         // its own, and its next state replaced the one just chosen.
-                        if (done && session != null) {
+                        if (!done) {
+                            // Unless it has become a new question.
+                            if (cloudConflict == null) status = context.getString(R.string.notice_choice_not_settled)
+                        } else if (session != null) {
                             takeChosen(session, conflict.cloudBytes)
                         }
                     }
-                    cloudConflict = null
                 }) { Text(stringResource(R.string.cloud_conflict_keep_cloud)) }
             },
         )

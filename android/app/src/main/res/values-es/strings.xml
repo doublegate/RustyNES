@@ -217,6 +217,7 @@
     <string name="notice_cloud_not_stored">la copia de la nube está en marcha, pero no se pudo guardar en este dispositivo; no se envía nada hasta que se abra el juego otra vez</string>
     <string name="notice_cloud_unsettled">la nube tiene una copia que no se pudo leer; se deja como está, y no se envía nada hasta que se abra el juego otra vez</string>
     <string name="notice_save_not_written">no se pudo guardar la partida del juego en marcha, así que no se abrió de nuevo</string>
+    <string name="notice_choice_not_settled">no se pudo aplicar la elección entre las dos copias; ambas se dejan como están</string>
     <string name="notice_older_resume">no se reanudó donde lo dejaste: el juego ha guardado después, así que empieza desde su partida</string>
     <string name="notice_hardcore_resume">iniciado desde el encendido: el modo hardcore de RetroAchievements no permite reanudar un estado guardado</string>
 </resources>

@@ -246,6 +246,10 @@ another pair is a new question instead, unless both copies are the same or one i
 choice counts as carried out only when the copy that is kept has the chosen bytes. The automatic push
 settles nothing: it leaves the two as they are, and the next opening of the game sees to them.
 
+The numbered slots are only sent, never fetched. A conflict that turns up there is asked about
+too; the cloud's copy, if chosen, goes into the slot only if that still holds what it held when
+the player was asked, and this device's copy in the conflict never does.
+
 None of it has run against the Play Games service. Run-sheet rows R9 and R10 of
 `docs/mobile-v2.9.3-run-sheet.md` are to do that.
 
@@ -495,7 +499,8 @@ reviewers make the final call; this records what RustyNES will ask for and why.
   place that ends a game (pause, close, another game, the app's end) keeps it by the one
   function.
 - **A state from the cloud (v3.8.3, `CloudSync.kt`).** Another device's copy is
-  always a question to the player, and until it is answered this device sends none. States and events: "The automatic state in the cloud" below.
+  always a question to the player, and until it is answered this device sends none. States and
+  events: "The automatic state in the cloud" above.
 - **One game in another's place (v3.8.3, `GameGate.kt`, `Turns.kt`).** The running game
   stands still from the moment its save, disk and state are written until the next one is in
   its place. The two can be the same game, and a frame in between made progress that one of

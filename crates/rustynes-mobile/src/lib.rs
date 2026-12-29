@@ -2890,6 +2890,7 @@ impl NesController {
             g.netplay_ended = None;
             // Nor is anything else of it left, should the port not be had again.
             g.netplay_port = 0;
+            g.netplay_error = None;
             g.netplay_desync = false;
             g.netplay_last_stalled = false;
             g.netplay_relayed = false;

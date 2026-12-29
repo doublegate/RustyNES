@@ -55,8 +55,8 @@ internal interface CloudFiles {
      */
     val ours: List<String>
 
-    /** Remember [hash], on the drive when this returns. */
-    fun addOurs(hash: String)
+    /** Remember [hash]; whether it is on the drive when this returns. */
+    fun addOurs(hash: String): Boolean
 
     /** The automatic slot. */
     fun slot(): ByteArray?
@@ -130,6 +130,7 @@ internal class CloudSync(private val ctrl: NesControllerInterface, private val f
      * The answer: the cloud's copy, or null when there is none or it could not be had. Whether
      * the player is to be asked which copy to keep. The game is not touched.
      */
+    @Synchronized
     fun arrived(copy: ByteArray?): Boolean {
         val known = copy == null || sha256Hex(copy) in past()
         if (!known) return on(CloudEvent.ANOTHER)
@@ -146,7 +147,7 @@ internal class CloudSync(private val ctrl: NesControllerInterface, private val f
         val resumed = loadCloudState(ctrl, copy)
         if (resumed != AutoResume.LOAD) return resumed
         if (!runCatching { files.store() }.getOrDefault(false)) return AutoResume.NOT_STORED
-        files.addOurs(sha256Hex(copy))
+        if (!files.addOurs(sha256Hex(copy))) return AutoResume.NOT_STORED
         on(CloudEvent.SETTLED)
         return AutoResume.LOAD
     }
@@ -154,8 +155,8 @@ internal class CloudSync(private val ctrl: NesControllerInterface, private val f
     /** The player has chosen this device's: [copy], which the cloud has, may be replaced. */
     @Synchronized
     fun keepMine(copy: ByteArray) {
-        if (!on(CloudEvent.SETTLED)) return
-        files.addOurs(sha256Hex(copy))
+        if (ended || state != CloudState.HELD) return
+        if (files.addOurs(sha256Hex(copy))) on(CloudEvent.SETTLED)
     }
 
     /** What is to be sent now, if anything. Then [sent] has to be called with the outcome. */
@@ -170,7 +171,7 @@ internal class CloudSync(private val ctrl: NesControllerInterface, private val f
         val slot = files.slot() ?: return null
         // Before it leaves. Whether it arrives may never be known, and if it does, the next
         // opening of the game may see it before the outcome comes back.
-        files.addOurs(sha256Hex(slot))
+        if (!files.addOurs(sha256Hex(slot))) return null
         sending = true
         return Push(slot, files.ours)
     }
