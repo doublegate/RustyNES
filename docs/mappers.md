@@ -581,6 +581,13 @@ Each has a test in `crates/rustynes-mappers/tests/board_rules_v3_8_3.rs`.
 - **UNIF:** `MIRR` 3 is one screen, not four; the multicarts of mappers 12, 37, 45, 47,
   114, 121, 182, 197 and 215 are not given RAM where they have a register or nothing;
   `TKSROM` is mapper 118, and `NINA-001` and `-002` submapper 1 of mapper 34.
+- **The MMC5's CHR bank registers** (`$5120-$512B`) are ten bits wide and put together
+  at the write, by the CHR mode then active ("When writing to these registers, all 10 bits
+  are written. The [...] source of the bits depends on the active CHR mode"). A later
+  `$5101` finds them as they are; it used to give the written byte another size. The page
+  has "?" for the bits below the larger banks: they are 0 here (`BestEffort`), and show
+  only after a change to a mode of smaller banks. Save state v10; v7 to v9 load as if their
+  banks had been written in the mode they are in.
 - **The two RAM chips of an MMC1 SOROM or SZROM** are told apart: the battery is on the
   second. See "MMC1 boards with two RAM chips" below.
 
