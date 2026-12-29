@@ -198,7 +198,7 @@ pub use message::{
     emulator_mismatch_text, fnv1a64,
 };
 #[cfg(all(not(target_arch = "wasm32"), feature = "netplay-client"))]
-pub use nat_connect::{NatConfig, NatConnect, NatPhase};
+pub use nat_connect::{NatConfig, NatConnect, NatPhase, parse_room_code};
 #[cfg(not(target_arch = "wasm32"))]
 pub use relay::{RelayUdpSocket, TurnClient, TurnConfig};
 pub use rng::SplitMix64;

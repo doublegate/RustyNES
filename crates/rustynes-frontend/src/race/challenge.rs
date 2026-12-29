@@ -34,7 +34,9 @@
 //! console that is and may not bring anybody help. A challenge of the online service has
 //! none: everybody who checks a run of it does so on the stock machine, so a file that
 //! has an id and a machine has been changed, and is refused
-//! ([`Challenge::from_toml`]; `online::board_of` refuses it again).
+//! ([`Challenge::from_toml`]; `online::board_of` refuses it again). Which copy of the game
+//! it is for the service's say by [`Challenge::print`] (v3.8.3), which can be compared
+//! with the machine of one's own copy and holds nothing that could be applied.
 //!
 //! Of the options (`not_for_a_challenge` holds to this, and a test has a line for each
 //! field, so that a new one is decided on):
@@ -89,9 +91,10 @@ pub const DEFAULT_LIMIT_FRAMES: u32 = 36_000;
 /// The largest challenge file read. A seed challenge is a few hundred bytes; a
 /// save state in hex is the bulk of the other kind.
 pub const MAX_CHALLENGE_BYTES: u64 = 16 * 1024 * 1024;
-/// The newest format read. A file that names its machine is of format 2 (v3.8.2), and any
-/// other is written as format 1, which every version reads.
-const CHALLENGE_FORMAT: u32 = 2;
+/// The newest format read. A file with a machine's print is of format 3 (v3.8.3), one that
+/// names its machine of format 2 (v3.8.2), and any other is written as format 1, which
+/// every version reads.
+const CHALLENGE_FORMAT: u32 = 3;
 
 /// What a replay says that the player gave up.
 pub const NOT_WANTED: &str = "Cancelled";
@@ -153,6 +156,9 @@ pub struct Challenge {
     /// `None` for one from the service, or from before v3.8.2, which say nothing about
     /// it; and for [`ChallengeStart::Inputs`], whose lead-in does.
     pub machine: Option<Arc<Movie>>,
+    /// v3.8.3 — for one from the service, the [`machine_print`] of the machine it is for.
+    /// `None` for one from before, which any copy of the game may run.
+    pub print: Option<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -178,6 +184,8 @@ struct RawChallenge {
     state: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     machine: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    print: Option<String>,
 }
 
 /// A service id, as the service makes them: `d-` and 8 digits, or `r-` and 8
@@ -225,6 +233,7 @@ impl Challenge {
             limit_frames,
             closes_at: None,
             machine: None,
+            print: None,
         }
     }
 
@@ -251,6 +260,7 @@ impl Challenge {
             epoch: self.epoch,
             limit_frames: self.limit_frames,
             closes_at: self.closes_at,
+            print: self.print.clone(),
         }
     }
 
@@ -295,6 +305,7 @@ impl Challenge {
             limit_frames: of.limit_frames,
             closes_at: of.closes_at,
             machine,
+            print: of.print.clone().filter(|_| of.id.is_some()),
         };
         let same = challenge
             .start_movie(rom)
@@ -327,6 +338,14 @@ impl Challenge {
         }
         if raw.format == 1 && raw.machine.is_some() {
             return Err("machine needs format = 2".to_string());
+        }
+        if let Some(print) = &raw.print {
+            if raw.format < 3 {
+                return Err("print needs format = 3".to_string());
+            }
+            if raw.id.is_none() || !valid_print(print) {
+                return Err("the challenge's print does not belong to it".to_string());
+            }
         }
         if let Some(id) = &raw.id
             && !valid_id(id)
@@ -396,6 +415,7 @@ impl Challenge {
             limit_frames: raw.limit_frames,
             closes_at: raw.closes_at,
             machine,
+            print: raw.print,
         })
     }
 
@@ -430,7 +450,11 @@ impl Challenge {
             ChallengeStart::State(b) => state = Some(hex::encode(b)),
         }
         toml::to_string(&RawChallenge {
-            format: if self.machine.is_some() { 2 } else { 1 },
+            format: match (&self.print, &self.machine) {
+                (Some(_), _) => 3,
+                (None, Some(_)) => 2,
+                (None, None) => 1,
+            },
             id: self.id.clone(),
             rom_sha256: hex::encode(self.rom_sha256),
             epoch: self.epoch,
@@ -442,6 +466,7 @@ impl Challenge {
             inputs,
             state,
             machine: self.machine.as_ref().map(|m| hex::encode(m.serialize())),
+            print: self.print.clone(),
         })
         .expect("plain values serialize")
     }
@@ -478,6 +503,15 @@ impl Challenge {
             return Err("the challenge is for a different ROM".to_string());
         }
         let mut options = HardwareOptions::capture(&nes);
+        if let Some(print) = &self.print
+            && *print != print_of(&nes)
+        {
+            return Err(
+                "the challenge was made with a copy of this game whose header says something \
+                 else, so the two would not run on the same machine; both need the same copy"
+                    .to_string(),
+            );
+        }
         if let Some(machine) = &self.machine {
             if let Some(what) = another_machine(machine, &machine_of(&nes, options)) {
                 return Err(other_header(what));
@@ -624,6 +658,29 @@ fn machine_of(nes: &Nes, options: HardwareOptions) -> Movie {
         StartPoint::PowerOn,
         Vec::new(),
     )
+}
+
+/// The [`Challenge::print`] of the machine that `rom` makes here, at stock options.
+///
+/// # Errors
+///
+/// The image does not load.
+pub fn machine_print(rom: &[u8]) -> Result<String, String> {
+    let nes = crate::hdpack_off::console(Nes::from_rom(rom)).map_err(|e| e.to_string())?;
+    Ok(print_of(&nes))
+}
+
+/// The first half of the SHA-256 of what [`Challenge::machine`] would be, in hex digits.
+/// Half is enough: it tells copies of one game apart, and proves nothing.
+fn print_of(nes: &Nes) -> String {
+    use sha2::{Digest as _, Sha256};
+    let machine = machine_of(nes, HardwareOptions::capture(nes)).serialize();
+    hex::encode(&Sha256::digest(machine)[..16])
+}
+
+/// Whether `text` can be a [`Challenge::print`].
+pub(super) fn valid_print(text: &str) -> bool {
+    text.len() == 32 && text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 /// What the cartridge header made different in `a` and `b`, if anything. The options
@@ -920,11 +977,11 @@ mod tests {
     fn a_bad_challenge_file_is_refused_with_its_reason() {
         let good = seed_challenge().to_toml();
         for (from, to, why) in [
-            ("format = 1", "format = 3", "format 3 is not supported"),
+            ("format = 1", "format = 4", "format 4 is not supported"),
             (
                 "format = 1",
-                "format = 3\nnew = 1",
-                "format 3 is not supported",
+                "format = 4\nnew = 1",
+                "format 4 is not supported",
             ),
             (
                 "format = 1",
@@ -982,6 +1039,38 @@ mod tests {
         c.id = Some("r-ABCD2345".into());
         let e = Challenge::from_toml(&c.to_toml()).expect_err("refused");
         assert!(e.contains("online service"), "{e}");
+    }
+
+    /// v3.8.3: one of the service says which copy of the game it is for by a print. It
+    /// comes back from a file, and a file cannot have one that is not the service's.
+    #[test]
+    fn a_challenge_of_the_service_keeps_its_print() {
+        let (rom, mut c) = on_a_machine();
+        c.machine = None;
+        c.id = Some("r-ABCD2345".into());
+        assert!(c.to_toml().starts_with("format = 1\n"), "one from before");
+        c.print = Some(machine_print(&rom).expect("loads"));
+        let text = c.to_file().expect("good");
+        assert!(text.starts_with("format = 3\n"));
+        assert_eq!(Challenge::from_toml(&text), Ok(c.clone()));
+        assert!(c.start_movie(&rom).is_ok());
+
+        let mut other = rom;
+        other[6] ^= 1; // the mirroring, which the ROM's hash leaves out
+        let e = c.start_movie(&other).expect_err("another machine");
+        assert!(e.contains("the same copy"), "{e}");
+        c.print = None;
+        assert!(c.start_movie(&other).is_ok(), "one from before cannot tell");
+
+        for (from, to, why) in [
+            ("format = 3", "format = 2", "needs format = 3"),
+            ("id = \"r-ABCD2345\"\n", "", "does not belong"),
+            ("print = \"", "print = \"0", "does not belong"),
+        ] {
+            assert!(text.contains(from), "{from}");
+            let e = Challenge::from_toml(&text.replacen(from, to, 1)).expect_err(why);
+            assert!(e.contains(why), "{e}");
+        }
     }
 
     /// A machine in a file is a console, not help: no codes and no overclock of either

@@ -2099,6 +2099,9 @@ impl HdCompositor {
                     return 0;
                 }
                 let content = contents.of(i, rec);
+                if content == u16::MAX {
+                    return 0;
+                }
                 *known
                     .entry(content)
                     .or_insert_with(|| calculate_hash(&tile_bytes(content, &mut chr_peek)))
@@ -2117,6 +2120,9 @@ impl HdCompositor {
                 }
                 // Tile identity (incl. palette) -> (exact, wildcard) keys, cached.
                 let content = contents.of(y * NES_W as usize + x, &rec);
+                if Contents::is_unknown(content, &rec) {
+                    continue;
+                }
                 let cache_key = (content, rec.chr_tile_index, rec.palette_colors);
                 let rules = match last {
                     Some((key, rules)) if key == cache_key => rules,
@@ -2259,6 +2265,9 @@ impl HdCompositor {
                     continue;
                 }
                 let content = contents.of(y * NES_W as usize + x, &rec);
+                if Contents::is_unknown(content, &rec) {
+                    continue;
+                }
                 let cache_key = (content, rec.chr_tile_index, rec.palette_colors);
                 let (exact, wild) = if let Some(&kw) = self.hash_cache.get(&cache_key) {
                     kw
@@ -2475,6 +2484,9 @@ impl HdCompositor {
             return Some(out);
         }
         let content = contents.of(uy * NES_W as usize + ux, &rec);
+        if Contents::is_unknown(content, &rec) {
+            return Some(out);
+        }
         let (exact, wild) = tile_keys(rec, content, &mut chr_peek);
         out.chr_hash = Some(exact);
         let Some(rules) = self
@@ -2841,6 +2853,12 @@ impl Contents<'_> {
             Self::Addressed => rec.chr_addr >> 4,
             Self::Fetched(ids) => ids.get(pixel).copied().unwrap_or(u16::MAX),
         }
+    }
+
+    /// Whether the content of `rec`, a tile of CHR-RAM, was not kept: it is no pack's tile
+    /// then, and not the one that is all zeros. A tile of CHR-ROM goes by its number.
+    const fn is_unknown(content: u16, rec: &HdTileSource) -> bool {
+        content == u16::MAX && rec.chr_tile_index == HD_CHR_RAM
     }
 
     /// The pattern address of an [`Self::Addressed`] peek, which has no more bits than that.
@@ -4163,6 +4181,30 @@ mod tests {
             assert!(now.replaced);
             let hash = seen.as_ref().unwrap().chr_hash;
             assert_eq!(now.chr_hash == hash, pair == [0, 0], "its own hash");
+        }
+    }
+
+    /// A tile there was no room to keep is none of the pack's, and not the empty one: the
+    /// original graphics stay.
+    #[test]
+    fn a_tile_that_was_not_kept_is_not_the_empty_one() {
+        let rule = format!("<tile>0,{},00000000,0,0,1,Y\n", "00".repeat(16));
+        let mut comp = red_green_pack(&rule);
+        let (fb, mut ts) = one_tile_scene(0x0040);
+        for rec in &mut ts[1..] {
+            rec.chr_addr = HD_TILE_NONE;
+        }
+        let watched = WatchedMemory::new();
+        for (id, replaced) in [(0, true), (u16::MAX, false)] {
+            let ids = vec![id; 256 * 240];
+            let fetched = HdFetched {
+                ids: &ids,
+                bytes: &[0; 16],
+            };
+            comp.composite_fetched(&fb, &ts, fetched, &watched);
+            assert_eq!(comp.frame()[..4] == [0xFF, 0, 0, 0xFF], replaced, "{id}");
+            let seen = comp.inspect_fetched((0, 0), &fb, &ts, fetched, &watched);
+            assert_eq!(seen.unwrap().replaced, replaced, "{id}");
         }
     }
 

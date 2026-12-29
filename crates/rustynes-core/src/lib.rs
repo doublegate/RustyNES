@@ -64,6 +64,7 @@ mod nes;
 #[cfg(feature = "guest-profiler")]
 pub mod profiler;
 mod rewind;
+pub mod save_copy;
 pub mod save_state;
 pub mod scheduler;
 pub mod shared_save;

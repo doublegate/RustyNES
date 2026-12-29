@@ -23,6 +23,8 @@ import os
 import socket
 import subprocess
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 
@@ -47,7 +49,7 @@ CLOSE_WELCOME = (584, 52)
 SAVES = """async () => {
   if (!(await indexedDB.databases()).some((d) => d.name === "rustynes")) return [];
   const wait = (q) => new Promise((r, j) => { q.onsuccess = () => r(q.result); q.onerror = () => j(q.error); });
-  const db = await wait(indexedDB.open("rustynes"));
+  const db = await wait((window.__open ?? indexedDB.open).call(indexedDB, "rustynes"));
   try {
     if (!db.objectStoreNames.contains("save-states")) return [];
     const store = db.transaction("save-states").objectStore("save-states");
@@ -66,6 +68,26 @@ RECORDS = """async () => {
     return Object.fromEntries(keys.map((k, i) => [k, Array.from(all[i])]));
   } finally { db.close(); }
 }"""
+# Until the page is loaded again its database takes this long to open, in milliseconds.
+SLOW_DATABASE = """(late) => {
+  const open = IDBFactory.prototype.open;
+  IDBFactory.prototype.open = function (...args) {
+    return new Proxy(open.apply(this, args), {
+      get(real, name) {
+        const value = real[name];
+        return typeof value === "function" ? value.bind(real) : value;
+      },
+      set(real, name, value) {
+        real[name] = name === "onsuccess" && value ? (e) => setTimeout(() => value(e), late) : value;
+        return true;
+      },
+    });
+  };
+}"""
+
+# The key of the memory the Datach's games share.
+MAIN_UNIT = "datach-main-unit:battery"
+
 SEED = """async (records) => {
   const open = indexedDB.open("rustynes", 1);
   open.onupgradeneeded = () => open.result.createObjectStore("save-states");
@@ -89,7 +111,41 @@ HTMLCanvasElement.prototype.getContext = function (kind) {
   if (kind === "webgl2" && context) window.__surface = true;
   return context;
 };"""
+# An IndexedDB that will not open while `window.__refused` is set, as in a private window or one
+# whose storage is broken. This file's own reads go past it.
+REFUSABLE = """window.__open = IDBFactory.prototype.open;
+IDBFactory.prototype.open = function () {
+  if (window.__refused) throw new DOMException("refused by the test", "UnknownError");
+  return window.__open.apply(this, arguments);
+};"""
+# The battery save in localStorage: [whether it says that it is newer, its bytes].
+LOCAL = """() => Object.keys(localStorage).filter((k) => k.includes("battery")).map((k) => {
+  const value = localStorage.getItem(k), newer = value.startsWith("newer:");
+  const bytes = atob(newer ? value.slice(6) : value);
+  return [newer, Array.from(bytes, (c) => c.charCodeAt(0))];
+})"""
+AUDIO = """const Made = window.AudioContext;
+window.AudioContext = class extends Made {
+  constructor(...args) { super(...args); window.__audio = this; window.__asked = 0; }
+  resume() { window.__asked += 1; return super.resume(); }
+};
+// Whether this browser has a sound output at all: a context of the test's own, which the page
+// knows nothing of. One without a device (a CI machine) never gets it to run.
+window.__sounds = async () => {
+  const own = new Made();
+  own.resume().catch(() => {});
+  for (let i = 0; i < 100 && own.state !== "running"; i++) await new Promise((r) => setTimeout(r, 100));
+  const state = own.state;
+  own.close().catch(() => {});
+  return state === "running";
+};"""
 NO_GRAPHICS = "wgpu init failed"  # what the page logs, and then goes on without a picture
+
+
+def drain(pipe) -> None:
+    with pipe:
+        while pipe.read(4096):
+            pass
 
 
 class Player:
@@ -100,6 +156,8 @@ class Player:
         self.context = test.browser.new_context(viewport={"width": 1280, "height": 1000})
         self.page = self.context.new_page()
         self.page.add_init_script(WEBGL2_ONLY)
+        self.page.add_init_script(REFUSABLE)
+        self.page.add_init_script(AUDIO)
         self.page.on("console", lambda m: self.log.append(m.text))
         self.open()
 
@@ -154,6 +212,21 @@ class Player:
         saves = self.page.evaluate(SAVES)
         self.test.assertLessEqual(len(saves), 1, f"{self.name} has the saves of several games")
         return saves[0] if saves else None
+
+    def local(self) -> list | None:
+        kept = self.page.evaluate(LOCAL)
+        self.test.assertLessEqual(len(kept), 1, f"{self.name}: {kept}")
+        return kept[0] if kept else None
+
+    def press_until(self, met, what: str) -> None:
+        """Press A, which makes a save, until `met`; a press can be lost on a slow machine."""
+        for _ in range(8):
+            self.press_a(1)
+            for _ in range(16):
+                if met():
+                    return
+                self.page.wait_for_timeout(250)
+        self.test.fail(f"{self.name}: pressed A in vain for {what}; console: {self.log[-12:]}")
 
     def count(self) -> int | None:
         save = self.save()
@@ -228,6 +301,11 @@ class Player:
             self.click(JOIN_ROLE)
         self.click(CONNECT)
 
+    def ended(self) -> list[str]:
+        """Why its session ended, if it did."""
+        mark = "browser netplay: ended: "
+        return [line.partition(mark)[2] for line in self.log if mark in line]
+
     def in_session(self) -> bool:
         return any("session started" in line for line in self.log)
 
@@ -283,48 +361,231 @@ class Saves(unittest.TestCase):
         saved = p.play_until(3)
         self.assertEqual(p.save()[:2], [0x5A, saved])
         self.assertEqual(len(p.save()), 8192)
+        self.assertTrue(p.page.locator("#no-graphics").is_hidden())
         p.open()
         p.load(self.rom)
         p.starts_with(saved)
         p.goes_on_from(saved)
 
+    def datach(self, counts_from: int | None) -> tuple[Path, str]:
+        """A Datach game's file and the key of its own record."""
+        rom = harness.datach_rom(counts_from)
+        path = self.rom.with_name(f"datach-{counts_from}.nes")
+        path.write_bytes(rom)
+        return path, hashlib.sha256(rom[16:]).hexdigest() + ":battery"
+
     @photographed
     def test_the_states_of_the_two_datach_records(self) -> None:
-        """The table in docs/mappers.md ("What each state of the two files leads to"), through the
-        browser's own store. That a game's own writes follow it too is tested natively."""
-        rom = harness.datach_rom()
-        path = self.rom.with_name("datach.nes")
-        path.write_bytes(rom)
-        own = hashlib.sha256(rom[16:]).hexdigest() + ":battery"
-        shared = "datach-main-unit:battery"
+        """The table in docs/mappers.md ("Where the Datach's memory is saved"), through the
+        browser's own store: opening a game writes nothing, whatever is there."""
+        path, own = self.datach(None)
         ours, theirs = [0x11] * 384, [0x22] * 256
-        joined = {own: theirs + ours[256:], shared: theirs, f"{own}:shared": theirs}
-        founded = {own: ours, shared: ours[:256], f"{own}:shared": ours[:256]}
-        unused = [0xFF] * 256 + ours[256:]
         p = self.player("datach")
-        # What is there, what it becomes, and what the player is told.
-        for before, after, said in [
-            ({own: ours}, founded, None),
-            ({own: ours, shared: theirs}, joined | {f"{own}:before-shared": ours}, None),
-            ({own: ours, shared: theirs, f"{own}:shared": ours[:256]}, joined, None),
-            ({own: unused}, {own: unused}, None),
-            ({own: ours, shared: [0xFF] * 256}, founded, None),
-            ({own: ours[:100], shared: theirs}, None, "is 100 bytes"),
-            ({own: ours[:300]}, None, "is 300 bytes"),
-            ({own: ours, shared: theirs[:100]}, None, "shared memory is not used"),
+        # What is there, and what the player is told.
+        for records, said in [
+            ({own: ours}, None),
+            ({MAIN_UNIT: theirs}, None),
+            ({own: ours, MAIN_UNIT: theirs}, None),
+            ({own: ours[:256], MAIN_UNIT: [0xFF] * 256}, None),
+            ({own: ours[:100], MAIN_UNIT: theirs}, "is 100 bytes"),
+            ({own: ours[:300]}, "is 300 bytes"),
+            ({own: ours, MAIN_UNIT: theirs[:100]}, "is not saved: the stored save is 100 bytes"),
         ]:
-            with self.subTest(before={k[-14:]: len(v) for k, v in before.items()}):
-                p.page.evaluate(SEED, before)
+            with self.subTest(records={k[-14:]: len(v) for k, v in records.items()}):
+                p.page.evaluate(SEED, records)
                 p.open()
                 p.load(path)
-                want = after or before
-                if after:
-                    p.until(lambda: p.page.evaluate(RECORDS) == want, "the records", 20)
                 p.page.wait_for_timeout(2500)  # longer than the game waits before it saves
-                self.assertEqual(p.page.evaluate(RECORDS), want)
-                troubles = [x for x in p.log if "is not used" in x or "not loaded" in x]
+                self.assertEqual(p.page.evaluate(RECORDS), records)
+                troubles = [x for x in p.log if "is not saved" in x or "not loaded" in x]
                 self.assertEqual(len(troubles), 1 if said else 0, p.log[-12:])
                 self.assertTrue(said is None or said in troubles[0], troubles)
+
+    @photographed
+    def test_a_save_that_was_longer_is_copied_before_it_is_written(self) -> None:
+        """A v3.8.2 record with both RAM chips of an MMC1 board: the game gets the chip with the
+        battery, and the next write is shorter, so the old record is copied first. If it cannot
+        be, the game is not saved and the record stays."""
+        rom = harness.two_chip_rom()
+        path = self.rom.with_name("two-chips.nes")
+        path.write_bytes(rom)
+        own = hashlib.sha256(rom[16:]).hexdigest() + ":battery"
+        both = [0x11] * 0x2000 + [0x22] * 0x2000
+        names = [f"{own}:before-v3.8.3"] + [f"{own}:before-v3.8.3.{n}" for n in range(2, 10)]
+        p = self.player("two-chips")
+        p.page.evaluate(SEED, {own: both, names[0]: [1]})
+        p.open()
+        p.load(path)
+        p.until(lambda: len(p.page.evaluate(RECORDS)[own]) == 0x2000, "the save in its new form")
+        records = p.page.evaluate(RECORDS)
+        self.assertEqual(records[own], [0x5A, 0, 0] + [0x22] * 0x1FFD)
+        self.assertEqual(
+            {k: v for k, v in records.items() if k != own}, {names[0]: [1], names[1]: both}
+        )
+        # Every name is taken.
+        records = {own: both, **{name: [n] for n, name in enumerate(names)}}
+        p.page.evaluate(SEED, records)
+        p.open()
+        p.load(path)
+        p.until(lambda: any("not loaded" in x and "copy" in x for x in p.log), "the refusal")
+        p.page.wait_for_timeout(2500)
+        self.assertEqual(p.page.evaluate(RECORDS), records)
+
+    @photographed
+    def test_two_datach_games_and_the_memory_they_share(self) -> None:
+        """Both have a save from before the shared memory, and the second is opened while the
+        browser still opens its database for the first. What a game writes into the memory goes to
+        the shared record and to nothing else, and the other game goes on from it."""
+        (first, left), (second, stays) = self.datach(0x40), self.datach(0x80)
+        a, b = [0x11] * 384, [0x22] * 384
+        p = self.player("datach")
+        p.page.evaluate(SEED, {left: a, stays: b})
+        p.open()
+        p.page.evaluate(SLOW_DATABASE, 1200)
+        for path in (first, second):
+            p.page.set_input_files("#rom-input", path)
+            p.page.wait_for_timeout(700)
+
+        def shared(base: int) -> list[int] | None:
+            """The shared record, once it has a number of the game that counts from `base`."""
+            memory = p.page.evaluate(RECORDS).get(MAIN_UNIT)
+            return memory if memory and base <= memory[0] < base + 0x40 else None
+
+        p.until(lambda: shared(0x80) is not None, "the second game's memory", 30)
+        self.assertEqual(shared(0x80)[1:], b[1:256])
+        # The first one now starts from the second's memory, and not from its own old one.
+        p.open()
+        p.load(first)
+        p.until(lambda: shared(0x40) is not None, "the first game's memory", 30)
+        self.assertEqual(shared(0x40)[1:], b[1:256])
+        records = p.page.evaluate(RECORDS)
+        del records[MAIN_UNIT]
+        self.assertEqual(records, {left: a, stays: b})
+        # The record is damaged while the game goes on writing: it stays as it is.
+        p.page.evaluate(SEED, {left: a, MAIN_UNIT: [7] * 100})
+        p.until(lambda: any("is not replaced" in x for x in p.log), "the refusal", 30)
+        self.assertEqual(p.page.evaluate(RECORDS), {left: a, MAIN_UNIT: [7] * 100})
+
+    @photographed
+    def test_a_visit_that_cannot_read_the_save_does_not_replace_it(self) -> None:
+        p = self.player("solo")
+        p.load(self.rom)
+        saved = p.play_until(3)
+        before = p.save()
+        p.open()
+        p.page.evaluate("() => { window.__refused = true; }")
+        p.load(self.rom)
+        p.press_until(lambda: p.local() is not None, "a save beside the one it was not shown")
+        self.assertFalse(p.local()[0], "it does not follow from that one, and says so")
+        # Not even once the browser opens it again.
+        p.page.evaluate("() => { window.__refused = false; }")
+        have = p.local()[1][1]
+        p.press_until(lambda: p.local()[1][1] > have, "the next save")
+        self.assertEqual(p.save(), before)
+        p.open()
+        p.load(self.rom)
+        p.starts_with(saved)
+
+    @photographed
+    def test_a_save_the_browser_refused_is_there_at_the_next_visit(self) -> None:
+        p = self.player("solo")
+        p.load(self.rom)
+        saved = p.play_until(2)
+        p.page.evaluate("() => { window.__refused = true; }")
+        p.press_until(lambda: p.local() is not None, "a save in the other store")
+        newer, kept = p.local()
+        self.assertTrue(newer and kept[1] > saved, f"{newer}, {kept[1]} after {saved}")
+        self.assertEqual(p.count(), saved, "the older one is untouched")
+        p.open()  # and the browser opens its store again
+        p.load(self.rom)
+        p.starts_with(kept[1])
+        self.assertIsNone(p.local(), "the copy went when its successor was stored")
+
+    @photographed
+    def test_stopped_sound_starts_again_at_a_click(self) -> None:
+        p = self.player("solo")
+        p.load(self.rom)
+        # The page's part is to ask, which needs no device: at a click, while the sound stands.
+        # Whether it then runs is the browser's part, and shown where the browser can.
+        sounds = p.page.evaluate("() => window.__sounds()")
+        state = "() => window.__audio.state"
+        if sounds:
+            p.until(lambda: p.page.evaluate(state) == "running", "sound")
+            p.page.evaluate("() => window.__audio.suspend()")
+        self.assertNotEqual(p.page.evaluate(state), "running")
+        asked = p.page.evaluate("() => window.__asked")
+        p.click(CLOSE_WELCOME)
+        self.assertGreater(p.page.evaluate("() => window.__asked"), asked, "asked at the click")
+        if sounds:
+            p.until(lambda: p.page.evaluate(state) == "running", "sound after a click", 10)
+        elif harness.BROWSER == "chromium":
+            self.fail("Chromium plays without a device, so here it must")
+
+    def test_a_browser_that_cannot_draw_is_told_so(self) -> None:
+        context = self.browser.new_context()
+        self.addCleanup(context.close)
+        page = context.new_page()
+        page.add_init_script("""delete Navigator.prototype.gpu;
+            HTMLCanvasElement.prototype.getContext = () => null;""")
+        page.goto(self.site.url)
+        note = page.locator("#no-graphics")
+        note.wait_for(state="visible", timeout=60000)
+        self.assertIn("WebGL", note.inner_text())
+
+    def test_one_failed_look_at_the_gamepads_is_not_the_last(self) -> None:
+        p = self.player("solo")
+        p.page.evaluate("""() => {
+            window.__looks = 0;
+            navigator.getGamepads = () => {
+                if (++window.__looks === 1) throw new Error("ordered by the test");
+                return [];
+            };
+        }""")
+        p.until(lambda: p.page.evaluate("() => window.__looks") > 3, "another look", 10)
+
+    def test_the_touch_controls_reach_a_program_that_has_just_started(self) -> None:
+        context = self.browser.new_context()
+        self.addCleanup(context.close)
+        page = context.new_page()
+        # Ahead of the page's own listener, so what the page then calls is written down; and
+        # behind it, so what it has called by the end of that very event is counted.
+        page.add_init_script("""const started = "TrunkApplicationStarted", said = [];
+            window.addEventListener(started, () => {
+                const real = window.wasmBindings;
+                window.wasmBindings = new Proxy(real, { get: (b, name) =>
+                    !String(name).startsWith("rustynes_touch_set") ? b[name]
+                        : (...args) => { said.push(`${String(name)} ${args}`); return b[name](...args); } });
+            });
+            window.addEventListener("DOMContentLoaded", () => {
+                document.getElementById("touch-powerpad").click();
+                window.addEventListener(started, () => { window.__said = [...said]; });
+            });""")
+        page.goto(self.site.url)
+        page.wait_for_function("() => window.__said", timeout=60000)
+        self.assertIn(
+            "rustynes_touch_set_power_pad_active true", page.evaluate("() => window.__said")
+        )
+
+    def signalling(self, server: str) -> tuple[subprocess.Popen, str]:
+        """The server, listening. Another program can take the free port first, so three tries."""
+        for _ in range(3):
+            with socket.socket() as s:
+                s.bind(("127.0.0.1", 0))
+                port = s.getsockname()[1]
+            process = subprocess.Popen(
+                [server, f"127.0.0.1:{port}"], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE
+            )
+            for _ in range(100):
+                if process.poll() is not None:
+                    break
+                with contextlib.suppress(OSError), socket.create_connection(("127.0.0.1", port)):
+                    # Its log goes nowhere from here on, and must not fill the pipe.
+                    threading.Thread(target=drain, args=(process.stderr,), daemon=True).start()
+                    return process, f"127.0.0.1:{port}"
+                time.sleep(0.1)
+            process.kill()
+            said = process.communicate()[1].decode(errors="replace").strip()
+        self.fail(f"the signalling server did not start (exit {process.returncode}): {said}")
 
     def meet(self, host: Player, guest: Player, url: str) -> None:
         """Bring both into one session. A machine busy enough to draw two pictures a second can
@@ -348,10 +609,7 @@ class Saves(unittest.TestCase):
             if os.environ.get("RUSTYNES_WEB_ALL"):
                 self.fail("RUSTYNES_SIGNALING is not set")
             self.skipTest("RUSTYNES_SIGNALING is not set")
-        with socket.socket() as s:
-            s.bind(("127.0.0.1", 0))
-            address = f"127.0.0.1:{s.getsockname()[1]}"
-        signalling = subprocess.Popen([server, address], stdout=subprocess.DEVNULL)
+        signalling, address = self.signalling(server)
         try:
             host, guest = self.player("host"), self.player("guest")
             guest.load(self.rom)
@@ -360,11 +618,16 @@ class Saves(unittest.TestCase):
             host_saved = host.play_until(guest_saved + 2)  # never the same number
             before = [host.save(), guest.save()]
             self.meet(host, guest, f"ws://{address}/")
+            # The server has done its part, and a match does not end with it (v3.8.3).
+            signalling.kill()
             host.press_a(3)
             guest.press_a(1)
             host.page.wait_for_timeout(4000)  # longer than the game waits before it saves
             self.assertEqual([host.save(), guest.save()], before, "during the session")
+            self.assertEqual([p.ended() for p in (host, guest)], [[], []])
             host.click(LEAVE)
+            # Nobody else can say so now: the connection itself does.
+            guest.until(lambda: guest.ended() == ["peer 0 left"], "the host's leaving")
             guest.click(LEAVE)
             guest.click(LEAVE_LOWER)  # the host's leaving may have reached it first
             host.page.wait_for_timeout(4000)

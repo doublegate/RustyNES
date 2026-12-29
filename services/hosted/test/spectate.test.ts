@@ -346,6 +346,35 @@ describe("relay", () => {
   // v3.7.0 review (#646, Antigravity): a batch overlapping frames already
   // relayed was stored and forwarded whole, so one advancing the log a frame
   // at a time stored up to 64 times the frames. Only the new frames are kept.
+  it("keeps a match for the whole time after its publisher has left", async () => {
+    for (const how of ["closes", "fails"]) {
+      const match = freshMatch();
+      const pub = await connect(match, `role=publish&key=${KEY}`);
+      pub.ws.send(sync());
+      const stub = env.SPECTATE.getByName(`match:${match}`);
+      // It published long ago, and has been there without a word since.
+      await runInDurableObject(stub, async (_i, state) => state.storage.setAlarm(Date.now() + 5_000));
+      const left = Date.now();
+      if (how === "closes") {
+        pub.ws.close(1000, "done");
+      } else {
+        await runInDurableObject(stub, async (o: Spectate, state) => {
+          await o.webSocketError(state.getWebSockets("publish")[0]);
+        });
+      }
+      const alarm = () => runInDurableObject(stub, async (_i, state) => (await state.storage.getAlarm()) ?? 0);
+      await vi.waitFor(async () => expect(await alarm()).toBeGreaterThanOrEqual(left + 3_600_000 - 1), CLOSE_BOUND_MS);
+      if (how === "fails") pub.ws.close(1000, "done");
+      // A viewer's leaving is none of it.
+      const viewer = await connect(match, "role=view");
+      await runInDurableObject(stub, async (_i, state) => state.storage.setAlarm(Date.now() + 9_000_000));
+      const before = await alarm();
+      viewer.ws.close(1000, "bye");
+      await sleep(100);
+      expect(await alarm()).toBe(before);
+    }
+  });
+
   it("stores and forwards only the new frames of an overlapping batch", async () => {
     const match = freshMatch();
     const pub = await connect(match, `role=publish&key=${KEY}`);

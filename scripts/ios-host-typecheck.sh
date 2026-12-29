@@ -132,7 +132,7 @@ wgpu = "${WGPU_REQ}"
 raw-window-handle = "0.6"
 pollster = "1.0"
 bytemuck = { version = "1", features = ["derive"] }
-rustynes-gfx-shaders = { path = "${ROOT}/crates/rustynes-gfx-shaders" }
+rustynes-gfx-shaders = { path = "${ROOT}/crates/rustynes-gfx-shaders", features = ["frame-texture"] }
 log = "0.4"
 EOF
 

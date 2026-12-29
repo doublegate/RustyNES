@@ -291,16 +291,17 @@ class Site:
         self.server.server_close()
 
 
-def battery_rom(pad: int = 1) -> bytes:
+def battery_rom(pad: int = 1, start: bytes = b"") -> bytes:
     """A home-made cartridge with save memory: $6000 = $5A marks a save, $6001 counts presses of A,
     and $6002 is the count it found when it was switched on.
 
     NROM with the battery bit, 16 KiB of program and 8 KiB of blank pictures. `pad` makes another
-    game of it (another hash, so another save).
+    game of it (another hash, so another save), and `start` is run first.
     """
     # fmt: off
     reset = bytes([
         0x78, 0xD8, 0xA2, 0xFF, 0x9A,              # SEI / CLD / LDX #$FF / TXS
+        *start,
         0xA9, 0x00, 0x85, 0x10,                    # last button state = 0
         0xAD, 0x00, 0x60, 0xC9, 0x5A, 0xF0, 0x0A,  # a save already there: keep it
         0xA9, 0x5A, 0x8D, 0x00, 0x60,              # else mark one,
@@ -326,10 +327,41 @@ def battery_rom(pad: int = 1) -> bytes:
     return b"NES\x1a" + bytes([1, 1, 2, 0]) + bytes(8) + bytes(prg) + bytes(0x2000)
 
 
-def datach_rom() -> bytes:
-    """A home-made Datach game (mapper 157) with a save chip of its own, which does nothing: a
-    save of 384 bytes, of which the first 256 are the adapter's that all of them share."""
+def two_chip_rom() -> bytes:
+    """[`battery_rom`] on an MMC1 board with two 8 KiB RAM chips (SOROM), of which the second has
+    the battery: it is switched in before anything else. Versions up to v3.8.2 saved both."""
+    bits = [0, 0, 0, 1, 0]  # $08, low bit first, one write to $A000 for each
+    rom = bytearray(
+        battery_rom(start=bytes(b for bit in bits for b in (0xA9, bit, 0x8D, 0x00, 0xA0)))
+    )
+    rom[6], rom[7], rom[10] = 0x12, 0x08, 0x77  # mapper 1 with a battery, NES 2.0, 8 + 8 KiB
+    return bytes(rom)
+
+
+def datach_rom(counts_from: int | None = None) -> bytes:
+    """A home-made Datach game (mapper 157) with a save chip of its own: a save of 384 bytes, of
+    which the first 256 are the adapter's that all of them share. With `counts_from` it writes
+    that number into the adapter's first byte, and the next one about every second and a half;
+    without, it does nothing."""
     prg = bytearray(b"\xea" * 0x8000)
-    prg[0x4000:0x4003] = bytes([0x4C, 0x00, 0xC0])  # JMP to itself
+    if counts_from is None:
+        code = bytes([0x4C, 0x00, 0xC0])  # JMP to itself
+    else:
+        line = [0x8D, 0x0D, 0x80]  # STA $800D: SDA is bit 6 of it, SCL bit 5
+        lines = lambda *levels: [b for level in levels for b in (0xA9, level, *line)]  # noqa: E731
+        one_bit = [*line, 0x09, 0x20, *line, 0x29, 0x40, *line]  # SCL low, high, low
+        # The byte in A, high bit first, and a clock for the chip's answer.
+        send = [0x85, 0x01, 0xA2, 0x08]  # STA $01; LDX #8
+        body = [0xA9, 0x00, 0x06, 0x01, 0x90, 0x02, 0xA9, 0x40, *one_bit, 0xCA]
+        send += [*body, 0xD0, 0x100 - len(body) - 2, 0xA9, 0x40, *one_bit, 0x60]
+        call = [0x20, 0x00, 0xC1]  # JSR $C100, where that is
+        start = [0x78, 0xA2, 0xFF, 0x9A, 0xA9, counts_from, 0x85, 0x00]
+        loop = [*lines(0x60, 0x20, 0x00), 0xA9, 0xA0, *call, 0xA9, 0x00, *call, 0xA5, 0x00, *call]
+        loop += [*lines(0x00, 0x20, 0x60), 0xE6, 0x00]  # stop; INC $00
+        loop += [0xA9, 0x08, 0xA2, 0x00, 0xA0, 0x00]  # LDA #8; LDX #0; LDY #0
+        loop += [0x88, 0xD0, 0xFD, 0xCA, 0xD0, 0xFA, 0x38, 0xE9, 0x01, 0xD0, 0xF5]  # and wait
+        loop += [0x4C, len(start), 0xC0]
+        code = bytes(start + loop).ljust(0x100, b"\xea") + bytes(send)
+    prg[0x4000 : 0x4000 + len(code)] = code
     prg[0x7FFA:] = bytes([0x00, 0xC0] * 3)
     return b"NES\x1a" + bytes([2, 0, 0xD2, 0x98, 0, 0, 0x10, 7, 0, 0, 0, 0]) + bytes(prg)

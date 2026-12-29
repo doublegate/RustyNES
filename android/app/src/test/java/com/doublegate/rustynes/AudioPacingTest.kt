@@ -353,4 +353,19 @@ class AudioPacingTest {
         assertFalse(audioMayPlay(visible = true, running = false))
         assertFalse(audioMayPlay(visible = false, running = false))
     }
+
+    /** v3.8.3: a muted PAL game runs at 50 pictures a second, and its sound has room. */
+    @Test
+    fun a_pal_game_has_its_own_period() {
+        val pacer = AudioPacer(48_000, 3_200, 16_639_267L)
+        assertEquals(799, pacer.framesPerFrame)
+        assertEquals(1_598, pacer.targetFrames)
+        pacer.frameNanos = 19_997_200L
+        assertEquals(960, pacer.framesPerFrame)
+        assertEquals(1_920, pacer.targetFrames)
+        assertEquals(19_997_200L, pacer.delayNanos(0, 0, 0, 0, audioDriven = false))
+        assertEquals(2 * 19_997_200L, pacer.maxDelayNanos)
+        pacer.frameNanos = 0
+        assertEquals("not a period", 19_997_200L, pacer.frameNanos)
+    }
 }

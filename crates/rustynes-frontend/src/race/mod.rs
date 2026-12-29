@@ -5180,13 +5180,82 @@ mod tests {
         std::fs::remove_file(&ours).expect("removed");
         c.limit_frames = limit;
         store.keep_challenge(&c).expect("writes");
+        // v3.8.3: two copies of the game with other headers have a challenge each, and
+        // both are counted with the others.
+        for (n, print) in ["0a".repeat(16), "0b".repeat(16)].into_iter().enumerate() {
+            c.print = Some(print);
+            store.keep_challenge(&c).expect("writes");
+            store.keep_challenge(&c).expect("again");
+            let kept = store.challenges(&sha);
+            assert_eq!(kept.len(), KEEP_CHALLENGES, "counted with the others");
+            assert_eq!(kept.iter().filter(|k| k.print.is_some()).count(), n + 1);
+        }
+        c.print = None;
         let kept = store.challenges(&sha);
         assert_eq!(kept.len(), KEEP_CHALLENGES);
         assert_eq!(kept[0].as_ref(), &c, "the newest is first");
+        // Those of one day in one order, whatever the folder lists first.
+        let prints = |n: usize| kept[n].print.as_deref().map(|p| p[..2].to_owned());
+        assert_eq!([prints(1), prints(2)], ["0a", "0b"].map(|p| Some(p.into())));
+        assert_eq!(kept[1].id, c.id);
         assert!(theirs.iter().all(|t| t.exists()), "not ours to delete");
         let setup = RaceSetup::for_challenge(rom(), kept[0].clone(), demo_map()).expect("same ROM");
         start(&mut core(), setup).expect("playable with no network");
         assert_eq!(store.challenges(&[0; 32]).len(), 0);
+    }
+
+    /// Files of one instant, as a copied folder has them or a file system with a coarse
+    /// clock: the oldest day still goes first, and the list has one order. It was the
+    /// folder's, which differs between file systems (v3.8.3).
+    #[test]
+    fn challenges_of_one_instant_are_kept_by_their_day() {
+        let sha = sha();
+        let at = std::time::UNIX_EPOCH + std::time::Duration::from_hours(500_000);
+        let prints = [None, Some("0a".repeat(16)), Some("0b".repeat(16))];
+        for backwards in [false, true] {
+            let dir = tempfile::tempdir().expect("tempdir");
+            let store = RaceStore::new(dir.path().to_path_buf());
+            let folder = dir.path().join("races").join(hex::encode(sha));
+            let mut c = Challenge::from_seed(sha, 3, demo_map().goal.clone(), 900);
+            let mut all: Vec<_> = (1..=KEEP_CHALLENGES / 3)
+                .flat_map(|day| prints.clone().map(|p| (format!("d-202612{day:02}"), p)))
+                .collect();
+            let expected: Vec<_> = {
+                let mut e = all.clone();
+                e.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+                e
+            };
+            if backwards {
+                all.reverse();
+            }
+            for (id, print) in all {
+                (c.id, c.print) = (Some(id), print);
+                store.keep_challenge(&c).expect("writes");
+            }
+            for file in std::fs::read_dir(&folder).expect("there").flatten() {
+                let file = std::fs::File::options()
+                    .append(true)
+                    .open(file.path())
+                    .expect("ours");
+                file.set_modified(at).expect("set");
+            }
+            let listed = || -> Vec<_> {
+                let kept = store.challenges(&sha);
+                kept.iter()
+                    .map(|c| (c.id.clone().expect("set"), c.print.clone()))
+                    .collect()
+            };
+            assert_eq!(listed(), expected, "backwards: {backwards}");
+            // Three more, each of which costs one of the oldest day.
+            for (n, print) in prints.iter().enumerate() {
+                (c.id, c.print) = (Some("d-20261231".into()), print.clone());
+                store.keep_challenge(&c).expect("writes");
+                let now = listed();
+                assert_eq!(now.len(), KEEP_CHALLENGES);
+                let oldest = now.iter().filter(|(id, _)| id == "d-20261201").count();
+                assert_eq!(oldest, 2 - n, "backwards: {backwards}");
+            }
+        }
     }
 
     #[test]

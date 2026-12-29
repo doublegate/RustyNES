@@ -534,7 +534,7 @@ web-sys = { workspace = true, features = [
     "WebSocket", "MessageEvent", "BinaryType", "CloseEvent",
     "RtcPeerConnection", "RtcConfiguration", "RtcDataChannel", "RtcDataChannelInit",
     "RtcDataChannelType", "RtcSessionDescription", "RtcSessionDescriptionInit",
-    "RtcSdpType", "RtcIceServer", "RtcPeerConnectionIceEvent", "RtcIceCandidate",
+    "RtcSdpType", "RtcDataChannelState", "RtcIceConnectionState", "RtcIceServer", "RtcPeerConnectionIceEvent", "RtcIceCandidate",
     "RtcIceCandidateInit", "RtcDataChannelEvent",
     # v1.2.0 Workstream F1/F2 — on-screen touch input. The Pointer-Events
     # overlay lives in web/index.html (translucent DOM/CSS, zero Rust binary

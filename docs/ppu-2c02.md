@@ -988,13 +988,17 @@ release and both mobile apps built the records every frame with no pack loaded, 
   (`Ppu::fetched_tiles`), from dot 337 of the pre-render line to dot 240 of line 0:
   where a state taken between frames, or by a debugger near them, stands. Not named: a
   state taken further into a picture (its line lacks them, with its sprites), an MMC5
-  split and extended attributes. The bus looks the nametable up without a bus access.
+  split and extended attributes. The bus looks the nametable up without a bus access. The
+  name is given only where the tile's row still has the bits in the shifters: a tile
+  rewritten after its fetch stays without one, but one whose other rows alone were
+  rewritten is named by the 16 bytes it has now, not by those it had.
 - **A tile's bytes are those of its fetch** (v3.8.3, `T-HDPACK-CONTENT-AT-FETCH`). A pack
   names a CHR-RAM tile by its 16 bytes. They were read at the end of the frame, through
   the banks mapped by then. A second list, `Ppu::hd_tile_content_ids`, now says for each
   record which of `Ppu::hd_tile_contents` its tile is; a peek at the fetch fills it. The
-  tiles go on from frame to frame and are cut to those shown when they pass 24,576 of the
-  49,152 there is room for.
+  tiles go on from frame to frame. At the end of each frame, also one that ends at the
+  skipped dot, they are cut to those shown if there are more than 24,576; there is room
+  for 49,152, and a frame fetches 23,618 at the most.
 - **The row is that of the fetch too** (v3.8.3), in the HD records and in the debugger's
   pixel provenance, which also chooses the second tile of the shifters where fine X has
   crossed into it. Read from `v`, it was a row too far in the last column.

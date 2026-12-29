@@ -1999,7 +1999,7 @@ impl Ppu {
             #[cfg(feature = "hd-pack")]
             hd_tile_source: Self::blank_hd_frame(),
             #[cfg(feature = "hd-pack")]
-            hd_tile_content: vec![0; FRAMEBUFFER_PIXELS].into_boxed_slice(),
+            hd_tile_content: vec![crate::hd_contents::NONE; FRAMEBUFFER_PIXELS].into_boxed_slice(),
             #[cfg(feature = "hd-pack")]
             hd_armed: true,
             #[cfg(feature = "hd-pack")]
@@ -2021,13 +2021,13 @@ impl Ppu {
             #[cfg(feature = "hd-pack")]
             hd_bg_idx_next: HD_CHR_RAM,
             #[cfg(feature = "hd-pack")]
-            hd_bg_con_latch: 0,
+            hd_bg_con_latch: crate::hd_contents::NONE,
             #[cfg(feature = "hd-pack")]
-            hd_bg_con_cur: 0,
+            hd_bg_con_cur: crate::hd_contents::NONE,
             #[cfg(feature = "hd-pack")]
-            hd_bg_con_next: 0,
+            hd_bg_con_next: crate::hd_contents::NONE,
             #[cfg(feature = "hd-pack")]
-            hd_spr_con: [0; 8],
+            hd_spr_con: [crate::hd_contents::NONE; 8],
             #[cfg(feature = "hd-pack")]
             hd_contents: Box::new(crate::hd_contents::HdContents::ready()),
             #[cfg(feature = "hd-pack")]
@@ -2999,7 +2999,8 @@ impl Ppu {
             return;
         }
         self.hd_tile_source = Self::blank_hd_frame();
-        self.hd_tile_content = vec![0; FRAMEBUFFER_PIXELS].into_boxed_slice();
+        self.hd_tile_content =
+            vec![crate::hd_contents::NONE; FRAMEBUFFER_PIXELS].into_boxed_slice();
         *self.hd_contents = crate::hd_contents::HdContents::ready();
         self.forget_hd_tiles();
     }
@@ -6798,7 +6799,7 @@ impl Ppu {
             arr
         };
         let hd_sprite_n = u8::try_from(p.covering_n).unwrap_or(4);
-        let mut content = 0;
+        let mut content = crate::hd_contents::NONE;
         let rec = if shows_sprite {
             let sprite = self.hd_slot(p.spr_slot);
             let flip_h = (sprite.attr & 0x40) != 0;
@@ -7869,8 +7870,8 @@ impl Ppu {
                 // (unflipped) replacement texel row to sample.
                 self.hd_spr_off_y[slot] = u8::try_from(in_tile_row & 0x07).unwrap_or(0);
                 // CHR-ROM absolute tile index for the sprite, or the CHR-RAM
-                // sentinel (the common mappers share BG/sprite CHR banking).
-                self.hd_spr_idx[slot] = bus.chr_phys(addr_lo).map_or(HD_CHR_RAM, |o| o / 16);
+                // sentinel. A board may bank sprites apart from the background.
+                self.hd_spr_idx[slot] = bus.chr_phys_sprite(addr_lo).map_or(HD_CHR_RAM, |o| o / 16);
                 self.hd_spr_con[slot] = self.hd_place_sprite(bus, addr_lo, self.hd_spr_idx[slot]);
             }
             // v2.3.2 "Lucid": the sprite's pattern ROW address (in-tile row
@@ -7983,7 +7984,7 @@ impl Ppu {
             self.spr_extra_x[count] = x;
             #[cfg(feature = "hd-pack")]
             if self.hd_armed {
-                let tile = bus.chr_phys(addr).map_or(HD_CHR_RAM, |o| o / 16);
+                let tile = bus.chr_phys_sprite(addr).map_or(HD_CHR_RAM, |o| o / 16);
                 let content = self.hd_place_sprite(bus, addr, tile);
                 self.hd_extra.push((addr, tile, content));
             }
@@ -8042,6 +8043,8 @@ impl Ppu {
             self.odd_frame = !self.odd_frame;
             self.frame_complete = true;
             self.snapshot_ntsc_phase();
+            #[cfg(feature = "hd-pack")]
+            self.compact_hd_contents();
             #[cfg(feature = "debug-hooks")]
             self.finish_owner_frame();
             self.dot0_replaced = true;
@@ -10425,6 +10428,27 @@ mod tests {
         let named = |place: u16| p.hd_tile_contents()[usize::from(place)][..2].to_vec();
         assert_eq!(named(p.hd_tile_content[7]), 44_000u16.to_le_bytes());
         assert_eq!(named(p.hd_spr_con[3]), 5u16.to_le_bytes());
+    }
+
+    /// A picture may end at the skipped dot of an odd frame too, and the next one needs
+    /// the same room.
+    #[cfg(feature = "hd-pack")]
+    #[test]
+    fn the_list_is_looked_at_where_an_odd_frame_ends() {
+        let mut p = Ppu::new(PpuRegion::Ntsc);
+        let mut bus = TestBus::new();
+        for n in 0..45_000u16 {
+            let mut tile = [0xAA; 16];
+            tile[..2].copy_from_slice(&n.to_le_bytes());
+            p.hd_contents.place(0, HD_CHR_RAM, || tile);
+        }
+        p.mask = PpuMask::from_bits_retain(0x18);
+        (p.mask_skip_pipe1, p.mask_for_skip_check) = (p.mask, p.mask);
+        (p.scanline, p.dot) = (p.region.prerender_line(), 339);
+        p.odd_frame = true;
+        p.tick(&mut bus);
+        assert_eq!((p.scanline, p.dot), (0, 0), "the dot was skipped");
+        assert!(!p.hd_contents.is_full());
     }
 
     #[test]

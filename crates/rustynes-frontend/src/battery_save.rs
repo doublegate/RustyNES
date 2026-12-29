@@ -65,7 +65,9 @@ use std::path::{Path, PathBuf};
 use rustynes_core::Nes;
 
 use crate::battery_policy::BatteryPolicy;
-use rustynes_gamedb::shared_save::{self, Share};
+use rustynes_core::shared_save::image;
+use rustynes_gamedb::longer_save;
+use rustynes_gamedb::shared_save::{self, MainUnit};
 
 /// How often, in produced frames, the periodic flush compares the live save
 /// RAM with the last write. Re-exported from [`crate::battery_policy`], which
@@ -99,7 +101,7 @@ pub enum AttachError {
         expected: usize,
     },
     /// The `.sav` is one of an earlier version, longer than this one writes, and could not
-    /// be copied first ([`shared_save::keep_longer`]).
+    /// be copied first ([`longer_save::keep`]).
     NotCopied(PathBuf, io::Error),
 }
 
@@ -130,9 +132,9 @@ impl core::fmt::Display for AttachError {
 #[derive(Debug)]
 pub struct BatteryWrite {
     path: PathBuf,
-    bytes: Vec<u8>,
-    /// Its start goes to the shared file as well.
-    share: Option<Share>,
+    bytes: Option<Vec<u8>>,
+    /// v3.8.3: the Datach's memory, for its own file.
+    unit: Option<(MainUnit, Vec<u8>)>,
 }
 
 impl BatteryWrite {
@@ -142,15 +144,19 @@ impl BatteryWrite {
     ///
     /// The directory creation or the atomic write failed.
     pub fn write(&self) -> io::Result<()> {
-        if let Some(parent) = self.path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        let write = crate::atomic_write::write_atomic;
-        write(&self.path, &self.bytes)?;
-        if let Some(share) = self.share {
-            shared_save::give_out(&self.path, &self.bytes, share, write)?;
-        }
-        Ok(())
+        let write = |path: &Path, bytes: &[u8]| {
+            if let Some(parent) = path.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            crate::atomic_write::write_atomic(path, bytes)
+        };
+        let own = self.bytes.as_ref().map_or(Ok(()), |b| write(&self.path, b));
+        // Both are tried: one that fails does not keep the other from being written.
+        let unit = self
+            .unit
+            .as_ref()
+            .map_or(Ok(()), |(unit, main)| unit.store(main, write));
+        own.and(unit)
     }
 
     /// The file it writes.
@@ -174,13 +180,14 @@ fn read_at_most(path: &Path, limit: u64) -> io::Result<Vec<u8>> {
 #[derive(Debug)]
 pub struct BatterySave {
     path: PathBuf,
-    /// The part of the save an adapter shares among its games (the Datach). `None` for
-    /// every other game, and for a session that must leave the shared file alone.
-    share: Option<Share>,
-    /// Why this session does not share, to be told once.
+    /// v3.8.3: how a Datach game's own file begins, which stays as it is
+    /// ([`rustynes_core::shared_save`]). Empty for every other game.
+    head: Vec<u8>,
+    /// v3.8.3: the session with the Datach's memory. `None` for every other game, and
+    /// when the file of that memory cannot be used.
+    unit: Option<MainUnit>,
+    /// Why it cannot, until it is said.
     trouble: Option<String>,
-    /// The shared write policy: the baseline (the bytes last written to, or
-    /// read from, `path`), the period counter and the failure latch.
     policy: BatteryPolicy,
 }
 
@@ -215,23 +222,8 @@ impl BatterySave {
         if let Some(longer) = nes.longer_save_len() {
             longest = longer;
             let write = crate::atomic_write::write_atomic;
-            if let Err(e) = shared_save::keep_longer(&path, longer, write) {
+            if let Err(e) = longer_save::keep(&path, longer, write) {
                 return Err(AttachError::NotCopied(path, e));
-            }
-        }
-        // v3.8.3: a Datach game's file is first made what the adapter holds. If that
-        // cannot be done, the game runs and saves with its own copy, as before.
-        let (mut share, mut trouble) = (None, None);
-        if nes.shared_save_len() > 0 {
-            match shared_save::take_in(
-                &path,
-                nes.shared_save_len(),
-                expected,
-                |len| nes.accepts_save_len(len),
-                crate::atomic_write::write_atomic,
-            ) {
-                Ok(taken) => share = taken,
-                Err(e) => trouble = Some(shared_save::trouble(&e)),
             }
         }
         let accepted = |len: u64| usize::try_from(len).is_ok_and(|n| nes.accepts_save_len(n));
@@ -264,18 +256,29 @@ impl BatterySave {
             Err(e) if e.kind() == io::ErrorKind::NotFound => {}
             Err(e) => return Err(AttachError::Unreadable(path, e)),
         }
+        // v3.8.3: a Datach game finds the adapter's memory as the last game left it. Its own
+        // file still begins with that memory as it was before, and goes on doing so.
+        let len = nes.shared_save_len();
+        let head = nes.save_data()[..len].to_vec();
+        let own = image(&head, nes.save_data());
+        let opened = (len > 0).then(|| MainUnit::open(&path, &mut nes.save_data_mut()[..len]));
+        let (unit, trouble) = match opened {
+            Some(Err(e)) => (None, Some(shared_save::trouble(&e))),
+            opened => (opened.and_then(Result::ok), None),
+        };
         // The baseline is the live bytes, so they are clean (attaching a save
         // through `save_data_mut` marked a tracking board dirty).
         nes.clear_save_data_dirty();
         Ok(Some(Self {
             path,
-            share,
+            head,
+            unit,
             trouble,
-            policy: BatteryPolicy::new(nes.save_data().to_vec()),
+            policy: BatteryPolicy::new(own),
         }))
     }
 
-    /// Why this Datach game does not share the adapter's memory, if it does not.
+    /// Why what this game leaves in the Datach's memory is not saved, if it is not.
     pub const fn take_trouble(&mut self) -> Option<String> {
         self.trouble.take()
     }
@@ -304,11 +307,21 @@ impl BatterySave {
     /// thread for as long as the disk took (review on #551). Report the
     /// outcome with [`Self::written`].
     pub fn due_write(&mut self, nes: &mut Nes, force: bool) -> Option<BatteryWrite> {
-        let bytes = self.policy.due_and_mark_clean(nes, force)?;
-        Some(BatteryWrite {
+        let (bytes, unit) = if self.head.is_empty() {
+            (Some(self.policy.due_and_mark_clean(nes, force)?), None)
+        } else if self.policy.tick(force) {
+            let (ram, len) = (nes.save_data(), self.head.len());
+            let own = image(&self.head, ram);
+            let own = self.policy.differs(&own, None).then_some(own);
+            let unit = self.unit.as_ref().filter(|unit| unit.due(&ram[..len]));
+            (own, unit.map(|unit| (unit.clone(), ram[..len].to_vec())))
+        } else {
+            return None;
+        };
+        (bytes.is_some() || unit.is_some()).then(|| BatteryWrite {
             path: self.path.clone(),
             bytes,
-            share: self.share,
+            unit,
         })
     }
 
@@ -324,7 +337,14 @@ impl BatterySave {
         if write.path != self.path {
             return false;
         }
-        self.policy.written(write.bytes, result.is_ok())
+        // Of two files, a failure is the failure of both: neither is known to be stored.
+        let ok = result.is_ok();
+        let own = write.bytes.is_some_and(|own| self.policy.written(own, ok));
+        let unit = match (write.unit, &mut self.unit) {
+            (Some((_, main)), Some(unit)) => unit.stored(&main, ok),
+            _ => false,
+        };
+        own || unit
     }
 
     /// Write the live save RAM now if it differs from the last write:
@@ -628,7 +648,7 @@ mod tests {
         let mut save = BatterySave::attach(&mut nes, dir.path()).unwrap().unwrap();
         assert_eq!(nes.save_data(), [0x22; 0x2000]);
         assert_eq!(nes.sram()[..0x2000], [0; 0x2000], "chip 1 has no battery");
-        let kept = shared_save::longer_path(&path, 0);
+        let kept = longer_save::copy_path(&path, 0);
         assert_eq!(std::fs::read(&kept).unwrap(), v382);
         assert!(!save.flush(&mut nes, true).unwrap(), "nothing changed yet");
         nes.save_data_mut()[7] = 0x33;
@@ -646,14 +666,14 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(std::fs::read(&kept).unwrap(), v382, "the first copy stays");
-        let second = std::fs::read(shared_save::longer_path(&path, 1)).unwrap();
+        let second = std::fs::read(longer_save::copy_path(&path, 1)).unwrap();
         assert_eq!(
             second, [0x44; 0x4000],
             "and a file put there later has its own"
         );
         // With no name left the file is not touched, and the session does not save.
-        for n in 2..rustynes_core::shared_save::COPIES {
-            std::fs::write(shared_save::longer_path(&path, n), [0]).unwrap();
+        for n in 2..rustynes_core::save_copy::COPIES {
+            std::fs::write(longer_save::copy_path(&path, n), [0]).unwrap();
         }
         std::fs::write(&path, [0x55; 0x4000]).unwrap();
         let refused = BatterySave::attach(&mut again, dir.path());
@@ -682,191 +702,127 @@ mod tests {
         let _ = BatterySave::attach(&mut again, dir.path())
             .unwrap()
             .unwrap();
-        assert_eq!(
-            again.save_data(),
-            on_disk.as_slice(),
-            "both chips came back"
-        );
+        assert_eq!(again.save_data(), nes.save_data(), "both chips came back");
     }
 
-    /// v3.8.3: what one Datach game leaves in the adapter the next one finds, and a copy
-    /// a game had of its own is kept. The part that is the cartridge's stays its own.
-    #[test]
-    fn two_datach_games_share_the_adapter() {
-        let dir = tempfile::tempdir().unwrap();
-        let first = crate::web_battery::tests::datach_rom();
-        let mut second = first.clone();
-        *second.last_mut().unwrap() ^= 1; // another game
-        let game = |rom: &[u8]| Nes::from_rom(rom).unwrap();
-        // The second game was saved by v3.8.2, before there was anything to share.
-        let old = {
-            let mut old = vec![0x33u8; 256];
-            old.resize(384, 0x44);
-            let path = sav_path(dir.path(), game(&second).rom_sha256());
-            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-            std::fs::write(&path, &old).unwrap();
-            (path, old)
-        };
-        let mut nes = game(&first);
-        assert_eq!(nes.shared_save_len(), 256);
-        let mut save = BatterySave::attach(&mut nes, dir.path()).unwrap().unwrap();
-        nes.save_data_mut()[..256].fill(0x11);
-        nes.save_data_mut()[256..].fill(0x22);
-        assert!(save.flush(&mut nes, true).unwrap());
-
-        let mut nes = game(&second);
-        let mut save = BatterySave::attach(&mut nes, dir.path()).unwrap().unwrap();
-        assert!(nes.save_data()[..256].iter().all(|&b| b == 0x11), "shared");
-        assert!(nes.save_data()[256..].iter().all(|&b| b == 0x44), "its own");
-        assert_eq!(
-            std::fs::read(shared_save::set_aside_path(&old.0, 0)).unwrap(),
-            old.1,
-            "kept"
-        );
-        nes.save_data_mut()[0] = 0x99;
-        assert!(save.flush(&mut nes, true).unwrap());
-
-        let mut nes = game(&first);
-        BatterySave::attach(&mut nes, dir.path()).unwrap().unwrap();
-        assert_eq!(nes.save_data()[0], 0x99, "and back");
-        assert!(nes.save_data()[256..].iter().all(|&b| b == 0x22));
+    /// A Datach game, another one with each `n`.
+    fn datach(n: u8) -> Nes {
+        let mut rom = crate::web_battery::tests::datach_rom();
+        *rom.last_mut().unwrap() = n;
+        Nes::from_rom(&rom).unwrap()
     }
 
-    /// The table in `docs/mappers.md` ("What each state of the two files leads to"), on
-    /// the desktop's own path: a file that cannot be used is never written, and neither
-    /// is the other one because of it.
+    /// The table in `docs/mappers.md` ("Where the Datach's memory is saved"), on the
+    /// desktop's own path: opening writes nothing, and each byte goes to its one home.
     #[test]
     fn every_state_of_the_two_datach_files() {
-        // A length and the byte the adapter's part is full of (`$FF`: never used), or
-        // `None` for something that opens and cannot be read.
-        type File = Option<(usize, u8)>;
-        let image = |(n, byte): (usize, u8)| {
-            let mut image = vec![byte; n];
-            if let Some(own) = image.get_mut(256..) {
-                own.fill(0x11);
-            }
-            image
-        };
-        let put = |path: &Path, file: Option<File>| match file {
-            None => {}
-            Some(Some(file)) => std::fs::write(path, image(file)).unwrap(),
-            Some(None) => std::fs::create_dir_all(path).unwrap(),
-        };
-        let is = |path: &Path, file: Option<File>| match file {
-            None => !path.exists(),
-            Some(Some(file)) => std::fs::read(path).is_ok_and(|b| b == image(file)),
-            Some(None) => path.is_dir(),
-        };
-        let right = |byte| [Some(Some((384, byte))), Some(Some((256, byte)))];
-        let wrong = [100, 300, 385].map(|n| Some(Some((n, 0x11))));
-        let owns = [&[None, Some(None)], &right(0x11)[..], &right(0xFF), &wrong].concat();
-        let units = [(256, 0x22), (256, 0xFF), (100, 0x22), (300, 0x22)].map(|f| Some(Some(f)));
-        for own in owns {
-            for unit in [&[None, Some(None)], &units[..]].concat() {
-                let case = format!("own {own:?}, shared {unit:?}");
+        let own = |len: usize, main: u8| [vec![main; 256], vec![0x44; len - 256]].concat();
+        let owns = [(384, 0x33), (256, 0x33), (384, 0xFF), (256, 0xFF)];
+        let owns = owns.map(|(len, main)| Some(own(len, main)));
+        let units = [(256, 0x22), (256, 0xFF), (100, 0x22), (300, 0x22)];
+        let units = units.map(|(len, byte)| Some(vec![byte; len]));
+        for own in std::iter::once(None).chain(owns) {
+            for unit in std::iter::once(None).chain(units.clone()) {
+                let brief = |b: &Option<Vec<u8>>| b.as_ref().map(|b| (b.len(), b[0]));
+                let case = format!("own {:?}, shared {:?}", brief(&own), brief(&unit));
                 let dir = tempfile::tempdir().unwrap();
-                let mut nes = Nes::from_rom(&crate::web_battery::tests::datach_rom()).unwrap();
+                let mut nes = datach(1);
                 let path = sav_path(dir.path(), nes.rom_sha256());
                 let unit_path = shared_save::shared_path(&path);
-                let kept = shared_save::set_aside_path(&path, 0);
                 std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-                put(&path, own);
-                put(&unit_path, unit);
-                let own_ok = matches!(own, None | Some(Some((256 | 384, _))));
-                let unit_ok = matches!(unit, None | Some(Some((256, _))));
-                let attached = BatterySave::attach(&mut nes, dir.path());
-                assert_eq!(attached.is_ok(), own_ok, "{case}");
-                let Ok(save) = attached else {
-                    assert!(is(&path, own), "{case}: own");
-                    assert!(is(&unit_path, unit), "{case}: shared");
-                    assert!(!kept.exists(), "{case}");
-                    continue;
+                for (path, bytes) in [(&path, &own), (&unit_path, &unit)] {
+                    if let Some(bytes) = bytes {
+                        std::fs::write(path, bytes).unwrap();
+                    }
+                }
+                let are = |own: &Option<Vec<u8>>, unit: &Option<Vec<u8>>, when: &str| {
+                    let read = |path: &Path| std::fs::read(path).ok();
+                    assert!(read(&path) == *own, "{case}: own, {when}");
+                    assert!(read(&unit_path) == *unit, "{case}: shared, {when}");
                 };
-                let mut save = save.unwrap();
-                assert_eq!(save.take_trouble().is_none(), unit_ok, "{case}: told");
-                let byte = |file: Option<File>| file.flatten().map_or(0xFF, |f| f.1);
-                let unit_byte = if unit_ok { byte(unit) } else { 0xFF };
-                let (own_used, unit_used) = (byte(own) != 0xFF, unit_byte != 0xFF);
-                let gets = if unit_used { unit_byte } else { byte(own) };
-                assert!(nes.save_data()[..256].iter().all(|&b| b == gets), "{case}");
-                assert_eq!(kept.exists(), own_used && unit_used, "{case}: a copy");
-                if byte(own) != 0xFF || own.flatten().is_some_and(|f| f.0 == 384) {
-                    let whole = own.flatten().is_some_and(|f| f.0 == 384);
-                    let want = if whole { 0x11 } else { 0xFF };
-                    assert!(nes.save_data()[256..].iter().all(|&b| b == want), "{case}");
-                }
-                // Only what the cartridge has of its own: no reason to found anything.
-                nes.save_data_mut()[256] = 0x55;
+                let good = unit.as_ref().is_none_or(|b| b.len() == 256);
+                let mut save = BatterySave::attach(&mut nes, dir.path()).unwrap().unwrap();
+                assert_eq!(save.take_trouble().is_none(), good, "{case}: told");
+                let begins = own.as_ref().map_or(0xFF, |b| b[0]);
+                let finds = unit.as_ref().filter(|_| good).map_or(begins, |b| b[0]);
+                assert_eq!(nes.save_data()[..256], [finds; 256], "{case}: finds");
+                assert!(!save.flush(&mut nes, true).unwrap(), "{case}");
+                are(&own, &unit, "opened");
+
+                nes.save_data_mut()[..256].fill(0x55);
+                assert_eq!(save.flush(&mut nes, true).unwrap(), good, "{case}");
+                let now = if good { Some(vec![0x55; 256]) } else { unit };
+                are(&own, &now, "after the adapter's change");
+
+                nes.save_data_mut()[256..].fill(0x66);
                 assert!(save.flush(&mut nes, true).unwrap(), "{case}");
-                assert_eq!(std::fs::read(&path).unwrap()[256], 0x55, "{case}");
-                if unit_ok {
-                    let there = std::fs::read(&unit_path).ok();
-                    let want = (unit.is_some() || own_used).then(|| vec![gets; 256]);
-                    assert_eq!(there, want, "{case}: founded by a used one alone");
-                }
-                // And then the adapter's.
-                nes.save_data_mut()[0] = 0x77;
-                assert!(save.flush(&mut nes, true).unwrap(), "{case}");
-                assert_eq!(std::fs::read(&path).unwrap()[0], 0x77, "{case}");
-                if unit_ok {
-                    assert_eq!(std::fs::read(&unit_path).unwrap()[0], 0x77, "{case}");
-                } else {
-                    assert!(is(&unit_path, unit), "{case}: not ours to write");
-                }
+                let whole = [vec![begins; 256], vec![0x66; 128]].concat();
+                are(&Some(whole), &now, "after the cartridge's change");
+                assert!(!save.flush(&mut nes, true).unwrap(), "{case}: nothing left");
             }
         }
     }
 
-    /// The shared file cannot be written, and the game takes its change back: the file
-    /// that has it must not stay as it is.
+    /// A shared file that opens and cannot be read is said too, and left; and an own save
+    /// that cannot be used turns saving off, as for every game.
     #[test]
-    fn a_half_written_datach_save_is_written_again() {
+    fn a_datach_file_that_cannot_be_used_is_not_written() {
         let dir = tempfile::tempdir().unwrap();
-        let mut nes = Nes::from_rom(&crate::web_battery::tests::datach_rom()).unwrap();
+        let mut nes = datach(1);
+        let path = sav_path(dir.path(), nes.rom_sha256());
+        let unit = shared_save::shared_path(&path);
+        std::fs::create_dir_all(&unit).unwrap();
         let mut save = BatterySave::attach(&mut nes, dir.path()).unwrap().unwrap();
-        nes.save_data_mut()[0] = 1;
+        assert!(save.take_trouble().is_some());
+        nes.save_data_mut().fill(1);
         assert!(save.flush(&mut nes, true).unwrap());
-        let unit = shared_save::shared_path(save.path());
-        std::fs::remove_file(&unit).unwrap();
-        std::fs::create_dir(&unit).unwrap();
-        nes.save_data_mut()[0] = 2;
-        assert!(save.flush(&mut nes, true).is_err());
-        nes.save_data_mut()[0] = 1;
-        std::fs::remove_dir(&unit).unwrap();
-        assert!(save.flush(&mut nes, true).unwrap());
-        assert_eq!(std::fs::read(save.path()).unwrap()[0], 1);
-        assert_eq!(std::fs::read(&unit).unwrap()[0], 1);
+        assert!(unit.is_dir());
+
+        std::fs::write(&path, [7; 100]).unwrap();
+        assert!(BatterySave::attach(&mut datach(1), dir.path()).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), [7; 100]);
     }
 
-    /// A v3.3.0 `.sav` of the same game is the 24C02's 256 bytes. It loads
-    /// into the 24C02, the cartridge chip starts erased, and the first write
-    /// after a change rewrites the file at the new size.
+    /// v3.8.3: what one Datach game leaves in the adapter the next one finds, and back.
+    /// The cartridge's part is each game's own.
     #[test]
-    fn a_v3_3_0_datach_save_still_loads() {
+    fn two_datach_games_share_the_adapter() {
         let dir = tempfile::tempdir().unwrap();
-        let mut nes = Nes::from_rom(&crate::web_battery::tests::datach_rom()).unwrap();
-        let path = sav_path(dir.path(), nes.rom_sha256());
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        let mut v330 = vec![0xFFu8; 256];
-        v330[0x37] = 0xC4;
-        std::fs::write(&path, &v330).unwrap();
+        let play = |n: u8, main: u8, own: u8| {
+            let mut nes = datach(n);
+            let mut save = BatterySave::attach(&mut nes, dir.path()).unwrap().unwrap();
+            let found = (nes.save_data()[0], nes.save_data()[256]);
+            nes.save_data_mut()[..256].fill(main);
+            nes.save_data_mut()[256..].fill(own);
+            save.flush(&mut nes, true).unwrap();
+            found
+        };
+        assert_eq!(play(1, 0x11, 0x12), (0xFF, 0xFF));
+        assert_eq!(play(2, 0x21, 0x22), (0x11, 0xFF));
+        assert_eq!(play(1, 0x31, 0x32), (0x21, 0x12));
+        assert_eq!(play(2, 0, 0), (0x31, 0x22));
+    }
+
+    /// A write of the shared file that fails is reported once and tried again, and the
+    /// cartridge's part is stored all the same.
+    #[test]
+    fn a_failed_write_of_the_datach_memory_is_retried() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut nes = datach(1);
         let mut save = BatterySave::attach(&mut nes, dir.path()).unwrap().unwrap();
-        assert_eq!(&nes.save_data()[..256], v330.as_slice());
-        assert!(nes.save_data()[256..].iter().all(|&b| b == 0xFF));
-        assert!(!save.flush(&mut nes, true).unwrap(), "nothing changed yet");
-        nes.save_data_mut()[256] = 0x01;
+        let unit = shared_save::shared_path(save.path());
+        std::fs::create_dir_all(&unit).unwrap(); // in the way
+        nes.save_data_mut().fill(1);
+        for first in [true, false] {
+            let write = save.due_write(&mut nes, true).unwrap();
+            let result = write.write();
+            assert!(result.is_err());
+            assert_eq!(save.written(write, &result), first, "said once");
+        }
+        assert_eq!(std::fs::read(save.path()).unwrap()[256..], [1; 128]);
+        std::fs::remove_dir(&unit).unwrap();
         assert!(save.flush(&mut nes, true).unwrap());
-        assert_eq!(std::fs::read(&path).unwrap().len(), 384, "upgraded");
-        // Any other size is still refused, and the file kept.
-        std::fs::write(&path, [0u8; 300]).unwrap();
-        let mut other = Nes::from_rom(&crate::web_battery::tests::datach_rom()).unwrap();
-        assert!(matches!(
-            BatterySave::attach(&mut other, dir.path()),
-            Err(AttachError::WrongSize {
-                found: 300,
-                expected: 384,
-                ..
-            })
-        ));
+        assert_eq!(std::fs::read(&unit).unwrap(), [1; 256]);
+        assert!(!save.flush(&mut nes, true).unwrap());
     }
 }

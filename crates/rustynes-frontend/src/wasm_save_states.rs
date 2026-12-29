@@ -22,6 +22,7 @@
 use std::cell::RefCell;
 
 use crate::wasm_idb::SlotMeta;
+use crate::web_store::SlotScan;
 
 /// Slots the browser manager exposes (matches the native `MANAGED_SLOTS`).
 pub const MANAGED_SLOTS: u8 = 8;
@@ -40,6 +41,7 @@ pub enum SlotRequest {
 /// and the cached `egui` texture once uploaded.
 #[derive(Default)]
 struct SlotView {
+    unread: bool,
     occupied: bool,
     /// Raw 128x120 RGBA thumbnail, consumed once into `texture`.
     thumbnail: Option<Vec<u8>>,
@@ -54,6 +56,8 @@ struct State {
     save_mode: bool,
     /// `true` while an async slot scan is in flight (drives a spinner label).
     scanning: bool,
+    /// Whose slots these are, and the scan that counts.
+    scan: SlotScan,
     /// Per-slot views; rebuilt from an async scan on open.
     slots: Vec<SlotView>,
     /// Pending request the app drains after the egui pass.
@@ -67,28 +71,59 @@ thread_local! {
 /// Open the manager and kick off an async `IndexedDB` slot scan for the given
 /// ROM. Called from the `OpenSaveStates` menu action. No-op (logs) if no ROM.
 pub fn open(rom_sha256: Option<[u8; 32]>) {
-    STATE.with(|s| {
-        let mut s = s.borrow_mut();
-        s.open = true;
-        s.slots.clear();
-        s.scanning = rom_sha256.is_some();
+    STATE.with(|s| s.borrow_mut().open = true);
+    show_game(rom_sha256);
+}
+
+/// Forget what is shown and scan the slots of `game`.
+fn show_game(game: Option<[u8; 32]>) {
+    STATE.with(|s| s.borrow_mut().slots.clear());
+    start_scan(game);
+}
+
+/// A state of `game` has been stored: if the window is open for it, look again. The
+/// pictures that are there stay until the new ones come.
+///
+/// Called when the write is DONE (v3.8.3). The scan used to begin beside it, on a
+/// connection of its own, and could read the slot before the state was in it; and
+/// one saved with the hotkey did not show at all.
+pub fn state_was_stored(game: [u8; 32]) {
+    let shown = STATE.with(|s| {
+        let s = s.borrow();
+        s.open && s.scan.is_for(Some(game))
     });
-    let Some(sha) = rom_sha256 else {
+    if shown {
+        start_scan(Some(game));
+    }
+}
+
+fn start_scan(game: Option<[u8; 32]>) {
+    let turn = STATE.with(|s| {
+        let mut s = s.borrow_mut();
+        s.scanning = game.is_some();
+        s.scan.begin(game)
+    });
+    let Some(sha) = game else {
         return;
     };
     wasm_bindgen_futures::spawn_local(async move {
         let metas = crate::wasm_idb::scan_slots(sha, MANAGED_SLOTS).await;
-        set_scan_result(metas);
+        set_scan_result(turn, metas);
     });
 }
 
-/// Store the async scan result into the thread-local for the egui pass.
-fn set_scan_result(metas: Vec<SlotMeta>) {
+/// Store the async scan result into the thread-local for the egui pass, unless
+/// another scan has begun since.
+fn set_scan_result(turn: u64, metas: Vec<SlotMeta>) {
     STATE.with(|s| {
         let mut s = s.borrow_mut();
+        if !s.scan.takes(turn) {
+            return;
+        }
         s.slots = metas
             .into_iter()
             .map(|m| SlotView {
+                unread: m.unread,
                 occupied: m.occupied,
                 thumbnail: m.thumbnail,
                 texture: None,
@@ -105,12 +140,17 @@ pub fn take_request() -> Option<SlotRequest> {
 }
 
 /// Render the manager window (called from the wasm egui `extra` closure each
-/// frame). `active_slot` is highlighted; `rom_loaded` gates the buttons.
-pub fn show(ctx: &egui::Context, active_slot: u8, rom_loaded: bool) {
-    let is_open = STATE.with(|s| s.borrow().open);
+/// frame). `active_slot` is highlighted; `game` is the one that is loaded, whose
+/// slots are shown, and without one the buttons are off.
+pub fn show(ctx: &egui::Context, active_slot: u8, game: Option<[u8; 32]>) {
+    let (is_open, is_for) = STATE.with(|s| (s.borrow().open, s.borrow().scan.is_for(game)));
     if !is_open {
         return;
     }
+    if !is_for {
+        show_game(game);
+    }
+    let rom_loaded = game.is_some();
     let mut open = true;
     egui::Window::new("Save States")
         .open(&mut open)
@@ -178,6 +218,7 @@ fn tile_ui(
             // Lazily upload the thumbnail texture once (cached on the view).
             let view = state.slots.get_mut(slot as usize);
             let occupied = view.as_ref().is_some_and(|v| v.occupied);
+            let unread = view.as_ref().is_some_and(|v| v.unread);
             if let Some(view) = view
                 && view.texture.is_none()
                 && let Some(rgba) = view.thumbnail.take()
@@ -196,7 +237,15 @@ fn tile_ui(
                 let (rect, _) = ui.allocate_exact_size(desired, egui::Sense::hover());
                 ui.painter()
                     .rect_filled(rect, 4.0, egui::Color32::from_gray(28));
-                let label = if occupied { "(no thumbnail)" } else { "Empty" };
+                let label = if unread {
+                    "(could not be read)"
+                } else if occupied {
+                    "(no thumbnail)"
+                } else if state.scanning {
+                    "..."
+                } else {
+                    "Empty"
+                };
                 ui.painter().text(
                     rect.center(),
                     egui::Align2::CENTER_CENTER,

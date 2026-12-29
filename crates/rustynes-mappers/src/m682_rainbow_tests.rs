@@ -1429,12 +1429,22 @@ fn sprite_extended_mode_banks_each_sprite() {
     // Slot 1 is sprite 7: bank 262.
     assert_eq!(usize::from(m.ppu_read_sprite(0x1000)), (262 * 8) & 0xFF);
     let _ = m.ppu_read_sprite(0x1001);
+    // v3.8.3: asked after the fetch, the peek and the tile's place are that sprite's, for
+    // any row, and say so again.
+    for _ in 0..2 {
+        assert_eq!(usize::from(m.ppu_peek_sprite(0x1000)), (262 * 8) & 0xFF);
+        assert_eq!(usize::from(m.ppu_peek_sprite(0x1001)), (262 * 8) >> 8);
+        assert_eq!(m.chr_phys_sprite(0x1010), Some(262 * 0x1000 + 0x10));
+    }
     // Slot 2 has no sprite: the normal banking.
     assert_eq!(m.ppu_read_sprite(0x0200), 1);
+    assert_eq!(m.ppu_peek_sprite(0x0200), 1);
+    assert_eq!(m.chr_phys_sprite(0x0200), m.chr_phys(0x0200));
     // Sprite Extended Mode off (`$4120` bit 5): every slot banks normally.
     m.cpu_write(0x4120, 0x00);
     rendering(&mut m);
     assert_eq!(m.ppu_read_sprite(0x0000), 0, "page 0 of bank 0");
+    assert_eq!(m.chr_phys_sprite(0x0010), Some(0x10));
     m.cpu_write(0x4120, 0x20);
     // 8x16: 8K banks, upper bits 0-1.
     m.notify_ppu_register_write(0x2000, 0x20);

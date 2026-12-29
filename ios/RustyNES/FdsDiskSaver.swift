@@ -95,13 +95,6 @@ final class FdsDiskSaver: @unchecked Sendable {
         }
     }
 
-    /// Whether any disk still needs a write that failed.
-    var hasRetries: Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        return !retry.isEmpty
-    }
-
     private func needsRetry(_ sha: String) -> Bool {
         lock.lock()
         defer { lock.unlock() }

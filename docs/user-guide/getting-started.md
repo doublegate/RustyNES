@@ -85,7 +85,8 @@ before using its offline copy, so a visit after a release runs the new version
 (it falls back to the offline copy when the server takes more than three
 seconds or you are offline). The first visit after you upgrade from an older
 copy can still show the old one: load the page again, or force a reload
-(Ctrl+Shift+R, Cmd+Shift+R on a Mac). This was tried in Chromium only.
+(Ctrl+Shift+R, Cmd+Shift+R on a Mac). This is tested in
+Chromium and Firefox, not in Safari.
 On a brand-new install a one-time Welcome modal greets you with a
 quick-start shortcut list.
 

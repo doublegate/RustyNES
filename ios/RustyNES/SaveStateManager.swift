@@ -32,9 +32,9 @@ struct SaveSlot: Identifiable {
 /// Reads/writes per-ROM save-state slots in the sandbox.
 ///
 /// SAFETY (`@unchecked Sendable`): instances are effectively stateless -- the only
-/// stored property is `FileManager.default`, which Apple documents as safe to use
-/// concurrently from multiple threads for independent operations, and every write is
-/// atomic. This lets the CloudKit sync (v1.9.7) call it from a detached task to keep
+/// stored properties are `FileManager.default`, which Apple documents as safe to use
+/// concurrently from multiple threads for independent operations, and the lock that makes
+/// the changes of a slot one after another. This lets the CloudKit sync (v1.9.7) call it from a detached task to keep
 /// blob file I/O off the main thread.
 final class SaveStateManager: @unchecked Sendable {
     /// Number of slots offered per game (matches the Android UI).
@@ -44,6 +44,10 @@ final class SaveStateManager: @unchecked Sendable {
     static let quickSlot = 0
 
     private let fileManager = FileManager.default
+
+    /// One change of the slots at a time (v3.8.3). A slot is three files, and the player
+    /// saves on the main actor while the iCloud import writes from a task of its own.
+    private let changes = NSLock()
 
     /// Sidecar metadata persisted next to each `.rns` blob.
     private struct SlotMeta: Codable {
@@ -101,6 +105,8 @@ final class SaveStateManager: @unchecked Sendable {
 
     /// Write a `.rns` blob to a slot, plus its metadata and optional thumbnail PNG.
     func write(_ data: Data, sha: String, slot: Int, frame: UInt64 = 0, thumbnailPNG: Data? = nil) throws {
+        changes.lock()
+        defer { changes.unlock() }
         try fileManager.createDirectory(at: dir(for: sha), withIntermediateDirectories: true)
         try DurableWrite.write(data, to: slotURL(sha: sha, slot: slot))
 
@@ -135,10 +141,17 @@ final class SaveStateManager: @unchecked Sendable {
     /// Write a slot pulled from the cloud, PRESERVING the remote `savedAt` (unlike
     /// `write`, which stamps "now"). Keeping the original timestamp is what makes the
     /// last-writer-wins reconciliation stable across repeated launches.
+    ///
+    /// Writes nothing and returns false unless the slot is still as it was at `known`,
+    /// the `savedAt` (nil for an empty slot) by which the remote copy was found to be the
+    /// newer one (v3.8.3). The player can save, or delete, between that and this.
     func importRemote(
         stateData: Data, sha: String, slot: Int,
-        frame: UInt64, savedAt: Date, thumbnailPNG: Data?
-    ) throws {
+        frame: UInt64, savedAt: Date, thumbnailPNG: Data?, over known: Date?
+    ) throws -> Bool {
+        changes.lock()
+        defer { changes.unlock() }
+        guard self.slot(sha: sha, index: slot).savedAt == known else { return false }
         try fileManager.createDirectory(at: dir(for: sha), withIntermediateDirectories: true)
         try DurableWrite.write(stateData, to: slotURL(sha: sha, slot: slot))
 
@@ -152,10 +165,13 @@ final class SaveStateManager: @unchecked Sendable {
         } else {
             try? fileManager.removeItem(at: thumb)
         }
+        return true
     }
 
     /// Delete a slot's saved state and its sidecars.
     func clear(sha: String, slot: Int) {
+        changes.lock()
+        defer { changes.unlock() }
         try? fileManager.removeItem(at: slotURL(sha: sha, slot: slot))
         try? fileManager.removeItem(at: metaURL(sha: sha, slot: slot))
         try? fileManager.removeItem(at: thumbURL(sha: sha, slot: slot))

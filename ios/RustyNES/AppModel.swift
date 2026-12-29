@@ -127,6 +127,8 @@ final class AppModel: ObservableObject {
     /// Whether a TAS movie is being recorded / played (reactive mirror of the core's
     /// `movieIsRecording` / `movieIsPlaying`, updated by the movie control methods).
     @Published var movieRecording = false
+    /// v3.8.3: a recording whose file could not be written, and the game's name.
+    @Published private(set) var unsavedMovie: (Data, String)?
     @Published var moviePlaying = false
 
     // Per-filter shader parameters (the tunable knobs the renderer's filter pipelines
@@ -508,6 +510,8 @@ final class AppModel: ObservableObject {
         // v2.7.4 (MOB-05): the final battery write while the core is still alive.
         flushBatteryNow()
         battery = nil
+        batteryTimer?.invalidate()
+        batteryTimer = nil
         // Persist RA progress + end any netplay session while the core is still alive.
         ra.detachFromGame()
         netplay.detach()
@@ -806,24 +810,32 @@ final class AppModel: ObservableObject {
     func startMovieRecordFromPowerOn() {
         emulator?.movieRecordFromPowerOn()
         syncMovieState()
+        if movieRecording { unsavedMovie = nil }
     }
 
     func startMovieRecordFromHere() {
         emulator?.movieRecordFromHere()
         syncMovieState()
+        if movieRecording { unsavedMovie = nil }
     }
 
     /// Stop recording, save the `.rnm` to the sandbox under the game's name.
+    ///
+    /// The core gives a recording away once. One whose file could not be written waits in
+    /// `unsavedMovie` (v3.8.3) and is written by the next call. A later recording, or the
+    /// player stopping one without saving it, ends the wait.
     func stopAndSaveMovie() {
-        guard let emulator else { return }
-        let bytes = emulator.movieStopRecording()
-        syncMovieState()
-        guard !bytes.isEmpty else { return }
-        let name = currentEntry?.name ?? "movie"
+        if let emulator, emulator.movieIsRecording {
+            let bytes = emulator.movieStopRecording()
+            syncMovieState()
+            unsavedMovie = bytes.isEmpty ? nil : (bytes, currentEntry?.name ?? "movie")
+        }
+        guard let (bytes, name) = unsavedMovie else { return }
         do {
             try movies.save(bytes, gameName: name)
+            unsavedMovie = nil
         } catch {
-            errorMessage = "Could not save movie: \(error.localizedDescription)"
+            errorMessage = "Could not save movie: \(error.localizedDescription). It is kept: save it again."
         }
     }
 
@@ -855,6 +867,7 @@ final class AppModel: ObservableObject {
     }
 
     func stopMovie() {
+        if emulator?.movieIsRecording == true { unsavedMovie = nil }
         emulator?.movieStop()
         syncMovieState()
     }
@@ -952,7 +965,9 @@ final class AppModel: ObservableObject {
     func loadSlot(_ slot: Int) {
         // RetroAchievements hardcore mode forbids loading save-states (it would
         // invalidate a hardcore run). Refuse and explain, matching the desktop rule.
-        if ra.enabled, ra.hardcore, ra.isLoggedIn {
+        // v3.8.3: asked of the bridge, as the menus do. The switch may be on and hardcore
+        // not in force: a login that came during a movie waits for the next power-on.
+        if emulator?.raHardcore() == true {
             errorMessage = "Loading save-states is disabled in RetroAchievements hardcore mode."
             return
         }
@@ -1133,10 +1148,11 @@ final class AppModel: ObservableObject {
         batteryTimer = nil
         guard core.hasBattery else { return nil }
         let url = BatterySaver.url(forSha: sha)
-        // v3.8.3: a Datach game finds what the adapter holds, and leaves it there.
-        let shared = core.takeInSharedSave(url.path)
-        let saver = BatterySaver(url: url, shared: shared)
-        var notice = shared.trouble
+        let saver = BatterySaver(url: url, storeShared: core.storeMainUnit)
+        var notice: String?
+        var usable = true
+        // v3.8.3: a save that an earlier version made longer is copied first.
+        core.keepLongerSave(url.path)
         // v3.4.0: the bridge names the sizes the cartridge takes (a board
         // whose save grew still loads its earlier file).
         switch saver.read(expected: core.batteryRam().count, accepts: { core.acceptsBatteryRamLen($0) }) {
@@ -1145,13 +1161,18 @@ final class AppModel: ObservableObject {
                 try core.loadBatteryRam(data)
             } catch {
                 saver.disable()
+                usable = false
                 notice = "Battery save not loaded: \(error.localizedDescription)"
             }
         case .unusable(let reason):
+            usable = false
             notice = reason
         case .none:
             break
         }
+        // v3.8.3: a Datach game finds what the adapter holds; the game before has stored its
+        // own by now (`flushBatteryNow`).
+        if usable { notice = core.openMainUnit(url.path) }
         saver.baseline(core.batteryRam())
         battery = saver
         batteryTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
@@ -1177,12 +1198,24 @@ final class AppModel: ObservableObject {
     /// is a few KiB, so it runs synchronously within the task rather than handing
     /// a mutable task id across threads.
     private func flushBatteryInBackground() {
-        if emulator?.diskIsDirty == true || fdsSaver.hasRetries {
+        guard let core = emulator else { return }
+        do {
+            // Whatever the flags say (v3.8.3). The once-a-second write clears the dirty
+            // flag BEFORE it is done, so with one on its way the disk looks stored; the
+            // app was then suspended in the middle of it. `flush` waits for that one,
+            // and does nothing for a game without a disk.
             let task = BackgroundTask(name: "RustyNES FDS save")
             defer { task.end() }
-            flushFdsDiskIfDirty()
+            flushFdsDiskIfDirty(wait: true)
         }
-        guard let saver = battery, let core = emulator else { return }
+        do {
+            // An app in the background is often ended without another word, and what the
+            // achievements have counted was only written when the game was closed.
+            let task = BackgroundTask(name: "RustyNES achievement progress")
+            defer { task.end() }
+            ra.saveProgress()
+        }
+        guard let saver = battery else { return }
         let task = BackgroundTask(name: "RustyNES battery save")
         defer { task.end() }
         saver.flushNow(core.batteryRam())

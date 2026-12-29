@@ -166,6 +166,12 @@ only what needs cpal.
   indicator hidden while playing.
 - **Thermal state** (IOS-11): at `.serious` / `.critical` the video filter is
   suspended until the device cools.
+- **Going to the background (v3.8.3).** The app asks for time and waits for a disk write
+  that is under way or queued, whatever else there is to save; the achievements' progress
+  is kept too. What comes from iCloud replaces a slot only if the slot is still what the
+  comparison saw.
+- **Netplay's picture (v3.8.3)** is the core's own, by the way every picture goes, so
+  the palette, the emphasis bits and the composite filter are those of a game played alone.
 - **Netplay** (MOB-09): host-name resolution (join, room codes) runs off the
   main actor.
 
@@ -193,8 +199,10 @@ AVFoundation / UIKit, and includes the generated `Generated/RustyNESCore.swift`
   runs at ~60 Hz the loop runs exactly one console frame per vsync -- display
   sync, as on the desktop -- so no frame is doubled or dropped. The core then
   runs 0.16% below the console's 60.0988 Hz, which the sink's rate control
-  absorbs. On any other refresh a wall-clock accumulator at 60.0988 Hz remains
-  the fallback. The view is keyed to its core (`.id`), so a ROM opened from
+  absorbs. On any other refresh, and since v3.8.3 for a PAL or Dendy game at 60 Hz
+  too, a wall-clock accumulator at the game's own rate decides which refreshes bring a
+  frame (`FramePacer` in `rustynes-mobile`, tested there). Those games ran at 60 frames a
+  second until then. The view is keyed to its core (`.id`), so a ROM opened from
   another app while one runs gets a fresh view rather than a frozen one.
 - **Input:** the on-screen pad and a `GameControllerManager` (`GCController`
   discovery) both converge on the same `setButtons(port, mask)` late-latch as

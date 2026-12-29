@@ -146,7 +146,8 @@ runs:
       run: |
         sudo apt-get update
         sudo apt-get install -y --no-install-recommends \
-          libxkbcommon-dev libwayland-dev libxkbcommon-x11-dev libasound2-dev libudev-dev
+          libxkbcommon-dev libwayland-dev libxkbcommon-x11-dev libasound2-dev libudev-dev \
+          mesa-vulkan-drivers
 
     # THE CACHE WAS EMPTY UNTIL 2026-11 (see cargo-metadata-shim.cjs for the
     # whole account). rust-cache keeps what `cargo metadata --all-features`

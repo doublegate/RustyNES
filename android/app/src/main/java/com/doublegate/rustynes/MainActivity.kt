@@ -100,6 +100,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import uniffi.rustynes_mobile.HostWarning
 import uniffi.rustynes_mobile.InternalException
@@ -301,6 +302,10 @@ class MainActivity : AppCompatActivity() {
             emulator.paused = true
             pausedByStop = true
         }
+        // v3.8.3: again, now that the game stands still. It ran on after onPause (and for
+        // long in picture-in-picture, where the player may have paused it since), and its save
+        // was written since: the state kept then is older.
+        onPauseSaveState()
     }
 
     override fun onStart() {
@@ -466,29 +471,35 @@ class MainActivity : AppCompatActivity() {
     // consistent; it is a quick in-memory encode, fine to do on the main thread.
     private fun onPauseSaveState() {
         // v2.7.4 (AND-09): the in-game battery save, synchronously -- the process
-        // may be killed at any point once it is in the background.
-        emulator.flushBattery(this)
+        // may be killed at any point once it is in the background. v3.8.3: and the state
+        // of the same moment, unless a movie or a netplay session has the console.
+        val kept = emulator.keepState(this)
         val ctrl = emulator.controller
         val sha = emulator.romSha
         // RetroAchievements progress sidecar (v1.8.6). A no-op when no RA session /
         // game is loaded (empty blob).
         if (ctrl != null && sha != null) {
-            runCatching {
-                val blob = ctrl.raSerializeProgress()
-                if (blob.isNotEmpty()) RaProgressStore.save(this, sha, blob)
-            }
+            keepProgress(ctrl) { RaProgressStore.save(this, sha, it) }
         }
-        if (ctrl != null && sha != null) {
-            runCatching { SaveStateStore.save(this, sha, SaveStateStore.AUTO_SLOT, ctrl.saveState()) }
+        emulator.session?.takeIf { kept }?.let { session ->
             // v1.8.8 "Atlas" (Workstream D): mirror the auto-resume slot to the cloud as
             // its own Snapshot (one independently-updatable unit) so the next device
             // resumes where this one left off. No-op unless cloud saves are active
             // (PGS_ENABLED + signed-in + the toggle); local saves stay authoritative.
-            val cfg = AppSettings(this)
-            if (::cloudSave.isInitialized && cloudSave.isActive(cfg)) {
-                cloudSave.pushSlot(sha, SaveStateStore.AUTO_SLOT, cfg)
-            }
+            if (::cloudSave.isInitialized) sendToCloud(session, AppSettings(this))
         }
+    }
+
+    /** v3.8.3: send the kept state of [session]'s game, if [CloudSync] has one to send. */
+    private fun sendToCloud(session: GameSession, cfg: AppSettings) {
+        if (!cloudSave.isActive(cfg)) return
+        val push = session.cloud.startPush() ?: return
+        cloudSave.pushSlot(
+            session.sha, SaveStateStore.AUTO_SLOT, cfg, push,
+            // A copy that is not this device's is asked about when the game is opened the next
+            // time: nobody is looking now.
+            onDone = { if (session.cloud.sent(it)) sendToCloud(session, cfg) },
+        )
     }
 
     // Hardware gamepad / keyboard: Android dispatches KeyEvents to the Activity.
@@ -570,19 +581,26 @@ class EmulatorHandle {
     var battery: BatterySaver? = null
 
     /**
-     * Write the battery save now if it changed, synchronously. For the paths
-     * that end a session -- ROM switch, close, background -- where the write must
-     * land before the controller goes away. A failure is logged and retried by
-     * the next flush; the file keeps its previous contents.
+     * Write the battery save and the disk now if they changed, synchronously, and
+     * (v3.8.3) keep the state of the same moment for the next time this game is opened
+     * ([keepAutoState]). For every way a session ends -- ROM switch, close,
+     * background --, where the write must land before the controller goes away, and so
+     * that the state is never from before the save. A failure is logged and retried by
+     * the next flush; the file keeps its previous contents. Returns whether a state was
+     * kept.
      */
-    fun flushBattery(context: Context) {
-        val ctrl = controller ?: return
-        battery?.let { saver ->
-            runCatching { saver.flushIfChanged { ctrl.batteryRam() } }
-                .onFailure { android.util.Log.w("RustyNES", "battery save failed", it) }
+    fun keepState(context: Context): Boolean = session?.keep(context)?.state != null
+
+    /** v3.8.3: the open game's files and its cloud copy; null with no game. */
+    @Volatile
+    internal var session: GameSession? = null
+        set(value) {
+            if (value !== field) field?.cloud?.end()
+            field = value
         }
-        romSha?.let { sha -> FdsSaves.flushIfDirty(context, ctrl, sha) }
-    }
+
+    /** v3.8.3: held while one game takes another's place, or ends. */
+    internal val gate = GameGate()
 
     /**
      * The session is ending (close, teardown): write the disk one last time and
@@ -786,6 +804,56 @@ private class PreparedRom(
     val resume: AutoResume = AutoResume.NONE,
 )
 
+/** What [GameSession.keep] kept: the state, if there was one to keep, and whether the save,
+ *  the disk and the state are all in their files. */
+internal class Kept(val state: ByteArray?, val complete: Boolean, val failed: Boolean)
+
+/**
+ * v3.8.3: one opening of a game: the controller with the files that are its own. What comes
+ * back late, a last write or an answer from the cloud, has the session it belongs to with it
+ * and cannot reach another game's files, nor those of the same game opened again.
+ */
+internal class GameSession(context: Context, private val ctrl: NesController, val sha: String, private val battery: BatterySaver?) {
+    private val turn = AutoSlot.turns.next()
+    val cloud = CloudSync(ctrl, Files(context.applicationContext))
+
+    /**
+     * Write save, disk and state of one moment ([keepAutoState]). One call at a time: of two,
+     * the one with the older moment could write last.
+     */
+    @Synchronized
+    fun keep(context: Context): Kept {
+        var state: ByteArray? = null
+        var failed = false
+        keepAutoState(
+            ctrl,
+            battery,
+            onFailure = {
+                failed = true
+                android.util.Log.w("RustyNES", "keeping the save or the state failed", it)
+            },
+            flushDisk = { FdsSaves.flushIfDirty(context, ctrl, sha) },
+        ) { if (AutoSlot.keep(context, sha, turn, it.state)) state = it.state }
+        return Kept(
+            state,
+            complete = !failed && state != null && FdsSaves.isStored(ctrl, sha),
+            // Not where nothing may be written: that session was told so.
+            failed = failed || FdsSaves.needsFlush(ctrl, sha),
+        )
+    }
+
+    private inner class Files(private val context: Context) : CloudFiles {
+        override val ours get() = CloudBook.ours(context, sha)
+
+        override fun addOurs(hash: String) = CloudBook.add(context, sha, hash)
+
+        override fun slot() =
+            SaveStateStore.load(context, sha, SaveStateStore.AUTO_SLOT)?.takeIf { it.isNotEmpty() }
+
+        override fun store() = keep(context).complete
+    }
+}
+
 
 /**
  * v3.2.0 -- an FDS disk's saved image: `filesDir/fds-saves/<identity>.fds.sav`,
@@ -804,12 +872,13 @@ internal object FdsSaves {
     private fun file(context: Context, sha: String) =
         java.io.File(java.io.File(context.filesDir, "fds-saves"), "$sha.fds.sav")
 
-    /** Boot the saved copy if there is one; on any failure keep the pristine disk and say so. */
-    fun bootIfSaved(context: Context, ctrl: NesController, sha: String): String? {
+    /** Boot the saved copy if there is one; on any failure keep the pristine disk and say so.
+     *  Returns that notice, and whether the disk in the drive is a saved one. */
+    fun bootIfSaved(context: Context, ctrl: NesController, sha: String): Pair<String?, Boolean> {
         val restored = restoreSavedDisk(file(context, sha), MAX_BYTES) { ctrl.bootSavedDisk(it) }
         if (restored.mayWrite) keepOut.remove(sha) else keepOut.add(sha)
         restored.notice?.let { android.util.Log.w("RustyNES", it, restored.why) }
-        return restored.notice
+        return restored.notice to (restored.notice == null && file(context, sha).exists())
     }
 
     /**
@@ -836,6 +905,9 @@ internal object FdsSaves {
      */
     fun needsFlush(ctrl: NesController, sha: String): Boolean =
         sha !in keepOut && (ctrl.diskIsDirty() || sha in retry)
+
+    /** Whether everything the game wrote to its disk is in the file (v3.8.3). */
+    fun isStored(ctrl: NesController, sha: String): Boolean = !ctrl.diskIsDirty() && sha !in retry
 
     /**
      * A ROM switch, or the first load: the incoming controller owns its key
@@ -923,6 +995,20 @@ internal object FdsSaves {
     }
 }
 
+/** v3.8.3: the automatic slot, which each session of a game writes in its [Turns] turn. */
+private object AutoSlot {
+    val turns = Turns()
+
+    /** Write [state] to the slot of [sha], unless a later session of it has; whether it did. */
+    fun keep(context: Context, sha: String, turn: Long, state: ByteArray): Boolean =
+        turns.write(sha, turn) {
+            SaveStateStore.save(context, sha, SaveStateStore.AUTO_SLOT, state)
+        }
+}
+
+/** A RetroAchievements login from an earlier run, for [prepareRom]. */
+private class SavedLogin(val username: String, val token: String)
+
 /**
  * The I/O half of loading a ROM (v2.7.4, frontend audit AND-04): build the
  * controller, key it by SHA-256, load its battery save and the auto-resume
@@ -938,7 +1024,7 @@ private fun prepareRom(
     bytes: ByteArray,
     uri: Uri?,
     name: String?,
-    raEnabled: Boolean = false,
+    login: SavedLogin? = null,
     raHardcore: Boolean = false,
 ): PreparedRom {
     // v2.9.7 "Tandem": the stored FDS BIOS (if the user chose one) rides along, so an
@@ -954,13 +1040,13 @@ private fun prepareRom(
     // v3.2.0: an FDS disk boots the copy it saved last session, under the pristine
     // disk's identity (so `sha` above keys everything, the save file included).
     // Before the battery and the auto-resume state below, which are newer.
-    val diskNotice = FdsSaves.bootIfSaved(context, ctrl, sha)
+    val (diskNotice, diskOnFile) = FdsSaves.bootIfSaved(context, ctrl, sha)
     // v3.8.2: the player's four screens for this game, before its first frame and
     // before a state is loaded. The bridge ignores it on a board that takes none.
     if (GameConfig.fourScreens(context, sha)) runCatching { ctrl.setFourScreens(true) }
     // Load the cartridge's `.sav` before its first frame, and before the auto-resume
-    // state below (a save state is newer and restores cartridge RAM too).
-    val (battery, batteryNotice) = attachBattery(context, ctrl, sha)
+    // state below, which restores cartridge RAM too.
+    val attached = attachBattery(context, ctrl, sha)
     // Auto-resume the on-background save-state for this ROM if one is present.
     // v3.7.0 (`T-RA-HARDCORE-RESUME`, maintainer 2026-11-08: keep the refusal):
     // RetroAchievements hardcore forbids loading a state. The RA session is created
@@ -969,11 +1055,11 @@ private fun prepareRom(
     // with nothing saying why. Decide first, and put the reason on the status line.
     // The state itself is kept: it resumes once hardcore is off.
     val slot = SaveStateStore.load(context, sha, SaveStateStore.AUTO_SLOT)
-    var resume = AutoResume.decide(slot != null, raEnabled, raHardcore)
+    // v3.8.3: nor does one that holds another save than the file replace it. A save that
+    // is not on file, or that this session does not write, has nothing to lose.
+    var resume = AutoResume.decide(slot != null, login != null, raHardcore)
     if (resume == AutoResume.LOAD && slot != null) {
-        runCatching { ctrl.loadState(slot) }.onFailure {
-            resume = AutoResume.afterRefusal(it is MobileException.HardcoreBlocked)
-        }
+        resume = resumeAutoState(ctrl, slot, attached.onFile || diskOnFile)
     }
     if (uri != null) {
         runCatching {
@@ -1002,20 +1088,25 @@ private fun prepareRom(
         ),
     )
     // v3.7.0 — the player's Game Genie picks for this game come back with it.
-    // The RetroAchievements session is not attached yet, so the bridge accepts
-    // them here; once hardcore takes effect, its per-frame enforcement
-    // (`enforce_hardcore` / `drop_hardcore_codes` in `tick_frame`) removes every
-    // code on that first frame, the same frame its power cycle happens.
+    // Before the login below: once hardcore is in force the bridge refuses a code, and
+    // one that is in place it takes off and keeps for when hardcore ends.
     for (code in CheatStore.picks(context, sha)) runCatching { ctrl.cheatAddGenie(code) }
-    return PreparedRom(ctrl, sha, bytes, name, GameConfig.filter(context, sha), battery, batteryNotice ?: diskNotice, resume)
+    login?.let { saved ->
+        startSavedLogin(ctrl, saved.username, saved.token, raHardcore) {
+            android.util.Log.w("RustyNES", "the saved login was not tried", it)
+        }
+    }
+    val notice = attached.notice ?: diskNotice
+    val filter = GameConfig.filter(context, sha)
+    return PreparedRom(ctrl, sha, bytes, name, filter, attached.saver, notice, resume)
 }
 
 /**
  * The main-thread half: swap the prepared ROM into [emulator] and apply its
- * per-game settings. Returns the status line. The outgoing cartridge's final
- * battery write runs on `Dispatchers.IO` AFTER the swap: once the loop no longer
- * runs that controller, its save RAM is final, so writing it late loses nothing
- * and never blocks the UI thread.
+ * per-game settings. Returns the status line. Called while [EmulatorHandle.gate] is
+ * held, since before the outgoing game was written and the incoming one's files read, so
+ * the outgoing cartridge's final write, which runs on `Dispatchers.IO` AFTER the swap,
+ * has something to do only when that earlier write failed.
  */
 private fun publishRom(
     context: Context,
@@ -1025,28 +1116,35 @@ private fun publishRom(
     settings: AppSettings,
 ): String {
     val outgoingCtrl = emulator.controller
-    val outgoingBattery = emulator.battery
+    val outgoing = emulator.session
     val outgoingSha = emulator.romSha
     // The FDS save keys change hands HERE, on the main thread, before the
     // running controller is swapped, and with no I/O (review on #604): a claim
     // made later on an I/O thread left a window in which a close or a pause
     // was refused, and two quick switches could finish out of order.
     FdsSaves.transfer(outgoingSha, outgoingCtrl, prepared.sha, prepared.ctrl)
-    // Two Datach games: the running one may have written the adapter's memory since the
-    // new one read it. A resumed state brings the memory of its own moment instead.
-    if (outgoingCtrl != null && prepared.resume != AutoResume.LOAD) {
-        prepared.ctrl.followInSharedSave(outgoingCtrl)
+    // What the achievements of that game had counted, which until v3.8.3 only closing it
+    // kept. Here and not below, for the game may be the same one: its new session reads the
+    // file as soon as it has logged in, and writes it later.
+    if (outgoingCtrl != null && outgoingSha != null) {
+        keepProgress(outgoingCtrl) { RaProgressStore.save(context, outgoingSha, it) }
     }
+    // v3.8.3: a Datach game finds what the adapter holds now: after the running game has
+    // stored its last change, and also over a resumed state, which knows only its own time.
+    outgoingCtrl?.storeMainUnit()?.let(::sharedNotSaved)
+    val unitNotice = prepared.battery?.openShared(prepared.ctrl::openMainUnit)
+    // The status line is not on the screen while a game runs.
+    unitNotice?.let { android.widget.Toast.makeText(context, it, android.widget.Toast.LENGTH_LONG).show() }
     emulator.controller = prepared.ctrl
     emulator.romSha = prepared.sha
     emulator.romBytes = prepared.bytes
     emulator.battery = prepared.battery
+    emulator.session = GameSession(context, prepared.ctrl, prepared.sha, prepared.battery)
     if (outgoingCtrl != null) {
         scope.launch(Dispatchers.IO) {
-            if (outgoingBattery != null) {
-                runCatching { outgoingBattery.flushIfChanged { outgoingCtrl.batteryRam() } }
-                    .onFailure { android.util.Log.w("RustyNES", "battery save failed", it) }
-            }
+            // v3.8.3: with the state of the same moment. Neither replaces what a later
+            // session of the same game has written ([Turns]).
+            outgoing?.keep(context)
             // The outgoing disk's last write, through its retiring right: a
             // no-op if the incoming controller has already written the same
             // key (the same disk, reopened), whose image is then the newer one.
@@ -1060,8 +1158,25 @@ private fun publishRom(
     // v3.7.0 — the player's EQ and correction setting reach the new controller.
     applyAudioVideoPrefs(prepared.ctrl, settings)
     return "Running" + (prepared.name?.let { " · $it" } ?: "") +
-        (prepared.batteryNotice?.let { " — $it" } ?: "") +
-        (if (prepared.resume.showsNotice) " — " + context.getString(R.string.notice_hardcore_resume) else "")
+        ((prepared.batteryNotice ?: unitNotice)?.let { " — $it" } ?: "") +
+        (prepared.resume.notice?.let { " — " + context.getString(it) } ?: "")
+}
+
+/**
+ * Put the cloud's [copy], which the player has chosen, into [session]'s game and its files, as
+ * one step of that game: while no frame runs, and not once another opening has begun, whose
+ * files may be the same. Null when that is so; the question then comes again.
+ */
+private suspend fun takeCloudCopy(
+    emulator: EmulatorHandle,
+    session: GameSession,
+    copy: ByteArray,
+): AutoResume? = withContext(Dispatchers.IO) {
+    var answer: AutoResume? = null
+    emulator.gate.step {
+        if (emulator.session === session) answer = session.cloud.take(copy)
+    }
+    answer
 }
 
 /**
@@ -1081,28 +1196,28 @@ internal fun applyChipRevisions(ctrl: NesController, settings: AppSettings) {
     runCatching { ctrl.setMmc5a(settings.mmc5a) }
 }
 
+/** A cartridge's `.sav`: its [saver] (null without a battery), a [notice] when the file
+ *  could not be used, and whether the RAM now holds what is [onFile]. */
+private class AttachedBattery(val saver: BatterySaver?, val notice: String?, val onFile: Boolean)
+
 /**
- * Bind [ctrl]'s battery RAM to its `.sav` and load it (v2.7.4, AND-09). Returns
- * the saver (null without a battery) and a message for the status line when an
- * existing save could not be used; that session is then not persisted, so the
+ * Bind [ctrl]'s battery RAM to its `.sav` and load it (v2.7.4, AND-09). When an
+ * existing save could not be used, that session is not persisted, so the
  * file is never overwritten.
  */
 private fun attachBattery(
     context: Context,
     ctrl: NesController,
     sha: String,
-): Pair<BatterySaver?, String?> {
-    if (!ctrl.hasBattery()) return null to null
+): AttachedBattery {
+    if (!ctrl.hasBattery()) return AttachedBattery(null, null, onFile = false)
     val file = BatteryStore.file(context, sha)
-    // v3.8.3: a Datach game finds what the adapter holds, and leaves it there.
-    val shared = ctrl.takeInSharedSave(file.path)
-    val saver = BatterySaver(file) { ram ->
-        val why = uniffi.rustynes_mobile.giveOutSharedSave(file.path, ram, shared)
-        if (why != null) android.util.Log.w("RustyNES", "the Datach's shared memory was not saved: $why")
-        why == null
-    }
+    val saver = BatterySaver(file) { ctrl.storeMainUnit()?.let(::sharedNotSaved) }
     // v3.4.0: the bridge names the sizes the cartridge takes (a board whose
     // save grew still loads its earlier file).
+    var onFile = false
+    // v3.8.3: a save that an earlier version made longer is copied first.
+    ctrl.keepLongerSave(file.path)
     val notice = when (
         val saved = saver.read(ctrl.batteryRam().size) { ctrl.acceptsBatteryRamLen(it.toULong()) }
     ) {
@@ -1110,12 +1225,17 @@ private fun attachBattery(
             runCatching { ctrl.loadBatteryRam(saved.bytes) }.exceptionOrNull()?.let {
                 saver.disable()
                 "Battery save not loaded: ${it.message}"
-            }
+            }.also { onFile = it == null }
         is SavedBattery.Unusable -> saved.reason
         SavedBattery.None -> null
     }
     saver.baseline(ctrl.batteryRam())
-    return saver to (notice ?: shared.trouble)
+    return AttachedBattery(saver, notice, onFile)
+}
+
+/** v3.8.3: the Datach's memory could not be stored; the next flush tries again. */
+private fun sharedNotSaved(why: String) {
+    android.util.Log.w("RustyNES", why)
 }
 
 /** Resolve a SAF document's human-readable display name for the recents list. */
@@ -1153,9 +1273,10 @@ private fun hostWarningText(context: Context, warning: HostWarning): String = wh
 private const val NES_WIDTH = 256
 private const val NES_HEIGHT = 240
 
-// NTSC frame period in nanoseconds (the wall-clock pacing floor for ROMs that
+// NTSC frame period in nanoseconds, until a game says its own
+// (`NesController.framePeriodNanos`): the wall-clock pacing floor for ROMs that
 // emit little/no audio; sound-producing ROMs are paced by the audio clock,
-// AudioPacer). PAL/Dendy refinement is a later increment.
+// AudioPacer.
 private const val FRAME_NANOS = 16_639_267L
 
 /**
@@ -1268,6 +1389,11 @@ private class AudioPlayer(sampleRate: Int, private val audioManager: AudioManage
             .also { focusRequest = it }
         focusMuted = am.requestAudioFocus(req) != AudioManager.AUDIOFOCUS_REQUEST_GRANTED
         if (focusMuted) queueStale = true else track.setVolume(1f)
+    }
+
+    /** One frame of the game that runs, for [AudioPacer.frameNanos]. */
+    fun setFramePeriod(nanos: Long) {
+        pacer.frameNanos = nanos
     }
 
     /** Stop output while emulation is paused (backgrounded or user-paused), and
@@ -1423,6 +1549,7 @@ private fun EmulatorScreen(
     var npActive by remember { mutableStateOf(false) }
     // Tracks the previous login status to detect the LOGGED_OUT -> LOGGED_IN edge.
     var raWasLoggedIn by remember { mutableStateOf(false) }
+    var raWaits by remember { mutableStateOf<Boolean?>(null) }
     // Off-main-thread scope for the one-shot SAF loads (HD-pack parse, config I/O).
     val scope = rememberCoroutineScope()
     var status by remember { mutableStateOf(context.getString(R.string.status_open_rom)) }
@@ -1470,7 +1597,12 @@ private fun EmulatorScreen(
     // v1.8.8 "Atlas" (Workstream D): a surfaced cloud-save conflict awaiting the user's
     // keep-local / keep-cloud choice (null = none). Set by a Snapshots open/push that
     // diverged; cleared once resolved or dismissed.
-    var cloudConflict by remember { mutableStateOf<SaveConflict?>(null) }
+    // (v3.8.3) with the session whose automatic state it is about, if it is.
+    var cloudConflict by remember { mutableStateOf<Pair<GameSession?, SaveConflict>?>(null) }
+    // v3.8.3: a cloud state whose save and this device's have both gone on, for the game
+    // that runs in the controller beside it. The player says which one stays.
+    var cloudChoice by remember { mutableStateOf<Pair<GameSession, ByteArray>?>(null) }
+    var openedGames by remember { mutableStateOf(0) }
     var showAbout by remember { mutableStateOf(false) }
     var showControllers by remember { mutableStateOf(false) }
     // First-run onboarding shows until the user ticks "Do not show again".
@@ -1620,6 +1752,16 @@ private fun EmulatorScreen(
             null
         }
     }
+    // v3.8.3: a device whose driver cannot build the renderer shows the Bitmap picture.
+    // It was black: the view was there, so nothing else drew.
+    var gpuFailed by remember { mutableStateOf(false) }
+    DisposableEffect(gpuSurface) {
+        gpuSurface?.onUnusable = {
+            gpuFailed = true
+            status = "The GPU renderer does not work on this device; the standard one is used"
+        }
+        onDispose { gpuSurface?.onUnusable = null }
+    }
     // Drive the GPU renderer's filter + its tuning params from the settings; the
     // VideoFilter ordinals line up with the native filter codes. Re-applies live
     // whenever the selected filter OR any of its sliders change. No-op without it.
@@ -1653,33 +1795,61 @@ private fun EmulatorScreen(
     // stream read (a cloud-backed SAF document can stall), the hash, the battery
     // and save-state loads, the recents / library writes -- on Dispatchers.IO, then
     // swap it in on the main thread. Before, all of it ran on the main thread.
+    // One at a time and in the order asked for (v3.8.3): of two opened quickly, the first could
+    // be ready last and take the place of the second.
+    val opening = remember { kotlinx.coroutines.sync.Mutex() }
     fun openRom(uri: Uri?, name: () -> String?, read: () -> ByteArray, errPrefix: String) {
         scope.launch {
-            runCatching {
-                val prepared = withContext(Dispatchers.IO) {
-                    // Write the running game's battery save first, so reopening
-                    // the same game reads it back with at most the frames run
-                    // during this preparation missing, not up to a second's worth.
-                    emulator.flushBattery(context)
-                    // And let a setting still in the queue arrive in the file.
-                    withContext(GameConfig.storing) {}
-                    // v3.8.2 — hardcore needs a login, so without a saved one the
-                    // game resumes where it was left.
-                    val savedLogin =
-                        AutoResume.savedLogin(settings.raEnabled, settings.raToken, settings.raUsername)
-                    prepareRom(context, read(), uri, name(), savedLogin, settings.raHardcore)
-                }
-                status = publishRom(context, scope, emulator, prepared, settings)
-                emulator.showSubScreen = false
-                mediaTick++
-                recents = withContext(Dispatchers.IO) { RomLibrary.recents(context) }
-                libraryVersion++
-            }.onFailure {
-                status = "$errPrefix: ${it.message}"
-                // v2.9.7: an FDS disk with no BIOS stored -- ask for disksys.rom once,
-                // then load the same disk again (fdsBiosPicker below).
-                if (it is MobileException.MissingFdsBios) {
-                    pendingFdsRetry = { openRom(uri, name, read, errPrefix) }
+            opening.withLock {
+                runCatching {
+                    // The slow part first: the running game goes on during it.
+                    val (bytes, title) = withContext(Dispatchers.IO) { read() to name() }
+                    status = emulator.gate.holding {
+                        val prepared = withContext(Dispatchers.IO) {
+                            // Write the running game's battery save and state first, so
+                            // reopening the same game reads them back. v3.8.3: it stands still
+                            // until the other is in its place, so nothing is missing.
+                            val failed = emulator.session?.keep(context)?.failed == true
+                            // And let a setting still in the queue arrive in the file.
+                            withContext(GameConfig.storing) {}
+                            // v3.8.2 — hardcore needs a login, so without a saved one the
+                            // game resumes where it was left.
+                            val savedLogin =
+                                AutoResume.savedLogin(settings.raEnabled, settings.raToken, settings.raUsername)
+                            val login = SavedLogin(settings.raUsername, settings.raToken).takeIf { savedLogin }
+                            prepareRom(context, bytes, uri, title, login, settings.raHardcore).also {
+                                // The same game would begin from the older file, and its next
+                                // save would replace what the running one has.
+                                check(!failed || it.sha != emulator.romSha) {
+                                    context.getString(R.string.notice_save_not_written)
+                                }
+                            }
+                        }
+                        publishRom(context, scope, emulator, prepared, settings)
+                    }
+                    // v3.8.3: the new controller's login has not been answered yet, whatever
+                    // the last one's was. Its answer is what identifies the game.
+                    raGameLoaded = false
+                    raWasLoggedIn = false
+                    raWaits = null
+                    openedGames++
+                    // What was asked about the game before; it is asked again with that game.
+                    cloudChoice = null
+                    cloudConflict?.takeIf { it.first != null }?.let {
+                        host?.cloudSave?.leaveConflict(it.second)
+                        cloudConflict = null
+                    }
+                    emulator.showSubScreen = false
+                    mediaTick++
+                    recents = withContext(Dispatchers.IO) { RomLibrary.recents(context) }
+                    libraryVersion++
+                }.onFailure {
+                    status = "$errPrefix: ${it.message}"
+                    // v2.9.7: an FDS disk with no BIOS stored -- ask for disksys.rom once,
+                    // then load the same disk again (fdsBiosPicker below).
+                    if (it is MobileException.MissingFdsBios) {
+                        pendingFdsRetry = { openRom(uri, name, read, errPrefix) }
+                    }
                 }
             }
         }
@@ -1777,15 +1947,21 @@ private fun EmulatorScreen(
     }
 
     // SAF document creator to save the just-recorded .rnm movie (finalizes + writes).
+    val movieExport = remember { MovieExport() }
     val movieSaver = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/octet-stream"),
     ) { uri ->
         if (uri != null) {
             runCatching {
-                val bytes = emulator.controller?.movieStopRecording() ?: ByteArray(0)
-                context.contentResolver.openOutputStream(uri)!!.use { it.write(bytes) }
-                status = "Saved movie (${bytes.size} bytes)"
-            }.onFailure { status = "Failed to save movie: ${it.message}" }
+                val size = movieExport.write(
+                    recording = emulator.controller?.movieIsRecording() == true,
+                    stop = { emulator.controller?.movieStopRecording() ?: ByteArray(0) },
+                ) { bytes ->
+                    (context.contentResolver.openOutputStream(uri)
+                        ?: throw java.io.IOException("can't open the file")).use { it.write(bytes) }
+                }
+                status = if (size == null) "No movie to save" else "Saved movie ($size bytes)"
+            }.onFailure { status = "Movie not saved (${it.message}). It is kept: choose Stop & Save again" }
         }
     }
 
@@ -1948,10 +2124,7 @@ private fun EmulatorScreen(
         val ctrl = emulator.controller ?: return
         val sha = emulator.romSha ?: return
         if (!settings.raEnabled) return
-        runCatching {
-            val blob = ctrl.raSerializeProgress()
-            if (blob.isNotEmpty()) RaProgressStore.save(context, sha, blob)
-        }
+        keepProgress(ctrl) { RaProgressStore.save(context, sha, it) }
     }
 
     // v3.6.0 (`T-ANDROID-API37`): LAN / direct-IP netplay needs
@@ -2228,7 +2401,7 @@ private fun EmulatorScreen(
 
     // v1.8.8 "Atlas" (Workstream H): keep the host's PiP gate in sync with whether a
     // ROM is actually running, so onUserLeaveHint only auto-enters PiP during play.
-    LaunchedEffect(romLoaded) {
+    LaunchedEffect(romLoaded, openedGames) {
         host?.romRunningForPip = romLoaded
         // v1.8.8 "Atlas" (Workstream E): "first ROM loaded" PGS achievement. No-op
         // behind the default-off PGS_ENABLED flag / when not signed in; unlock is
@@ -2238,42 +2411,39 @@ private fun EmulatorScreen(
         // its auto save-slot down so a save made on another device resumes here. No-op
         // unless cloud saves are active (flag + signed-in + toggle); local saves stay
         // authoritative otherwise. Runs off the main thread (Snapshot I/O is blocking).
-        val sha = emulator.romSha
-        if (romLoaded && sha != null && host?.cloudSave?.isActive(settings) == true) {
-            // The Snapshots Tasks dispatch their own callbacks; just kick it off. The
-            // pull writes into the local `.rns` (so a subsequent open auto-resumes it).
+        val session = emulator.session
+        if (romLoaded && session != null && host?.cloudSave?.isActive(settings) == true && session.cloud.ask()) {
+            // The Snapshots Tasks dispatch their own callbacks; just kick it off.
             //
-            // RACE FIX (#166): loadRom already auto-loaded the OLD local auto-slot into
-            // the running emulator before this async pull completes. If the pull
-            // supersedes local with a newer cloud snapshot, we must reload the
-            // just-pulled state into the LIVE controller — otherwise the user silently
-            // keeps playing the stale (pre-pull) state. So on a successful pull, re-read
-            // the (now-updated) local auto-slot and apply it, but only if the SAME ROM is
-            // still loaded.
-            host.cloudSave.pullSlot(
-                sha,
-                SaveStateStore.AUTO_SLOT,
-                settings,
-                onConflict = { c -> cloudConflict = c },
-                onDone = { pulled ->
-                    if (pulled) {
-                        host.playGames.unlock(PgsIds.ACH_FIRST_CLOUD_SYNC)
-                        if (emulator.romSha == sha) {
-                            scope.launch {
-                                val blob = withContext(Dispatchers.IO) {
-                                    SaveStateStore.load(context, sha, SaveStateStore.AUTO_SLOT)
-                                }
-                                // Guard again post-await: the ROM could have changed.
-                                if (blob != null && emulator.romSha == sha) {
-                                    withContext(Dispatchers.IO) {
-                                        runCatching { emulator.controller?.loadState(blob) }
-                                    }
-                                }
+            // The game was opened with this device's own state (#166), so a cloud copy goes
+            // into the running controller, and into the local slot only then. Until v3.8.3
+            // it replaced the slot first, whatever became of it. What may happen when is
+            // CloudSync's; a call for a game that is no longer open changes nothing.
+            scope.launch {
+                val past = withContext(Dispatchers.IO) { session.cloud.past() }
+                host.cloudSave.pullSlot(session.sha, SaveStateStore.AUTO_SLOT, settings, past) { pulled ->
+                    when (pulled) {
+                        is Pulled.Conflict ->
+                            if (session.cloud.conflict() && emulator.session === session) {
+                                cloudConflict = session to pulled.conflict
+                            } else {
+                                host.cloudSave.leaveConflict(pulled.conflict)
                             }
+                        // Neither replaced nor asked about: nobody knows what it is.
+                        Pulled.Unsettled -> if (session.cloud.conflict() && emulator.session === session) {
+                            status = context.getString(R.string.notice_cloud_unsettled)
+                        }
+                        Pulled.Nothing, is Pulled.Copy -> scope.launch {
+                            val copy = (pulled as? Pulled.Copy)?.bytes
+                            if (copy != null) host.playGames.unlock(PgsIds.ACH_FIRST_CLOUD_SYNC)
+                            // By now the game runs, so another device's copy is the player's to
+                            // take or to leave.
+                            val another = withContext(Dispatchers.IO) { session.cloud.arrived(copy) }
+                            if (copy != null && another && emulator.session === session) cloudChoice = session to copy
                         }
                     }
-                },
-            )
+                }
+            }
         }
     }
 
@@ -2290,40 +2460,6 @@ private fun EmulatorScreen(
             DeepLink.ACTION_LIBRARY -> { /* idle screen already shows the library */ }
         }
         host.deepLinkState.value = null
-    }
-
-    // RetroAchievements auto-login (v1.8.6): on first composition, if RA is enabled
-    // and a token was saved from a prior password login, init the session and
-    // token-login silently (fire-and-forget; status/toasts are polled in the loop).
-    LaunchedEffect(Unit) {
-        if (settings.raEnabled && settings.raToken.isNotEmpty() && settings.raUsername.isNotEmpty()) {
-            val requested = settings.raHardcore
-            val user = settings.raUsername
-            val token = settings.raToken
-            val live = withContext(Dispatchers.IO) {
-                // The session is created lazily on the first ra_* call; init it
-                // and token-login — but only when a controller already exists
-                // (the RA session is controller-scoped). If no ROM is open yet,
-                // there is no controller, so login happens when one is loaded.
-                val ctrl = emulator.controller ?: return@withContext null
-                // v3.4.0 — `raInit` returns the mode the session runs in:
-                // hardcore is refused while a movie or netplay owns the
-                // timeline, and the toggle must show that, not the request.
-                // A bridge failure is reconciled by reading the live mode back,
-                // as the hardcore toggle does.
-                val mode = runCatching { ctrl.raInit(requested) }
-                    .recoverCatching { ctrl.raHardcore() }
-                    .getOrNull() ?: return@withContext null
-                // The login has its own catch: a login exception must not
-                // discard the mode `raInit` already set (v3.4.0 review), or the
-                // toggle would keep claiming hardcore over a casual session.
-                runCatching { ctrl.raLoginToken(user, token) }
-                mode
-            }
-            // Settings and Compose state are written here, on the main context,
-            // never from the IO block (v3.4.0 review).
-            if (live != null && live != settings.raHardcore) settings.raHardcore = live
-        }
     }
 
     // (Re-)identify the loaded game to RA whenever the ROM changes (keyed by SHA).
@@ -2443,7 +2579,7 @@ private fun EmulatorScreen(
             // During netplay the frame is presented via the Bitmap path (the loop reads
             // the non-advancing index framebuffer into ARGB), so the GPU SurfaceView is
             // bypassed too — same as the HD-pack path.
-            if (gpuSurface != null && !hdActive && !npActive && romLoaded) {
+            if (gpuSurface != null && !gpuFailed && !hdActive && !npActive && romLoaded) {
                 androidx.compose.ui.viewinterop.AndroidView(
                     factory = { gpuSurface },
                     modifier = Modifier.fillMaxSize(),
@@ -2456,7 +2592,7 @@ private fun EmulatorScreen(
             // lambda re-runs now.
             FrameScope {
                 val current = frame
-                if ((gpuSurface == null || hdActive || npActive) && current != null) {
+                if ((gpuSurface == null || gpuFailed || hdActive || npActive) && current != null) {
                     // Crisp 8:7 PAR on the Bitmap path: the source bitmap is 256x240
                     // (1:1), so constrain the Image to the NES 8:7 display aspect and
                     // centre it — height-bounded + letterboxed on a wide (unfolded) inner
@@ -2529,9 +2665,8 @@ private fun EmulatorScreen(
             // line while a LAN session is active. Reuses the RA/Lua overlay pattern.
             npStatus?.takeIf { npActive && it.phase != uniffi.rustynes_mobile.NpPhase.IDLE }?.let { s ->
                 val line = when (s.phase) {
-                    uniffi.rustynes_mobile.NpPhase.NEGOTIATING ->
+                    uniffi.rustynes_mobile.NpPhase.NEGOTIATING, uniffi.rustynes_mobile.NpPhase.CONNECTING ->
                         "Netplay: ${s.detail.ifEmpty { "connecting" }}…"
-                    uniffi.rustynes_mobile.NpPhase.CONNECTING -> "Netplay: connecting…"
                     uniffi.rustynes_mobile.NpPhase.IN_GAME ->
                         "Netplay: synced f=${s.currentFrame}" +
                             (s.pingMs?.let { " ping=${it}ms" } ?: "") +
@@ -2621,13 +2756,24 @@ private fun EmulatorScreen(
         // screen (Open button + recent-ROMs list). Mirrors the desktop close_rom.
         fun closeRom() {
             raSaveProgress()
-            // v2.7.4 (AND-09): the final battery write before the controller goes.
-            emulator.flushBattery(context)
-            emulator.releaseSaves(context)
-            emulator.battery = null
-            val ctrl = emulator.controller
-            if (settings.raEnabled) runCatching { ctrl?.raUnloadGame() }
-            emulator.controller = null
+            // v2.7.4 (AND-09): the final battery write before the controller goes. v3.8.3:
+            // and its state, so that the game goes on from here and not from an earlier
+            // time the app was in the background.
+            emulator.gate.holding {
+                emulator.keepState(context)
+                emulator.releaseSaves(context)
+                emulator.session = null
+                emulator.battery = null
+                // Nor does the loop run another frame of it.
+                val ctrl = emulator.controller
+                emulator.controller = null
+                if (settings.raEnabled) runCatching { ctrl?.raUnloadGame() }
+            }
+            cloudChoice = null
+            cloudConflict?.takeIf { it.first != null }?.let {
+                host?.cloudSave?.leaveConflict(it.second)
+                cloudConflict = null
+            }
             emulator.romSha = null
             emulator.romBytes = null
             raGameLoaded = false
@@ -2881,13 +3027,29 @@ private fun EmulatorScreen(
                 status = "Palette reset to default"
             },
             onMovieRecord = {
-                emulator.controller?.movieRecordFromPowerOn()
-                status = "Recording movie from power-on"
+                val ctrl = emulator.controller
+                ctrl?.movieRecordFromPowerOn()
+                if (ctrl?.movieIsRecording() == true) movieExport.forget()
+                // v3.8.3: the bridge does not record a cabinet or a netplay session.
+                status = when {
+                    ctrl == null -> "Open a ROM first, then record"
+                    ctrl.movieIsRecording() -> "Recording movie from power-on"
+                    else -> "This game cannot be recorded now"
+                }
             },
             onMoviePlay = { moviePicker.launch(arrayOf("*/*")) },
-            onMovieSave = { movieSaver.launch("movie.rnm") },
+            onMovieSave = {
+                if (movieExport.hasMovie(emulator.controller?.movieIsRecording() == true)) {
+                    movieSaver.launch("movie.rnm")
+                } else {
+                    status = "No movie to save"
+                }
+            },
             onMovieStop = {
-                emulator.controller?.movieStop()
+                val ctrl = emulator.controller
+                // A recording thrown away, and not a playback that ends (as on iOS).
+                if (ctrl?.movieIsRecording() == true) movieExport.forget()
+                ctrl?.movieStop()
                 status = "Movie stopped"
             },
             onLoadHdpack = { hdpackPicker.launch(arrayOf("*/*")) },
@@ -3081,8 +3243,8 @@ private fun EmulatorScreen(
                 if (sha != null && host?.cloudSave?.isActive(settings) == true) {
                     host.cloudSave.pushSlot(
                         sha, slot, settings,
-                        onConflict = { c -> cloudConflict = c },
-                        onDone = { if (it) host.playGames.unlock(PgsIds.ACH_FIRST_CLOUD_SYNC) },
+                        onConflict = { c -> cloudConflict = null to c },
+                        onDone = { if (it == Sent.YES) host.playGames.unlock(PgsIds.ACH_FIRST_CLOUD_SYNC) },
                     )
                 }
             },
@@ -3114,21 +3276,79 @@ private fun EmulatorScreen(
     // Snapshot open/push diverged between this device and the cloud; the user picks
     // which copy to keep (last-write-wins is the auto path; this is the manual
     // fallback). A 3-way merge does not apply to a binary save state (MOB-08).
-    cloudConflict?.let { conflict ->
+    // The player has chosen the cloud's [copy]. If another game is just being opened, the
+    // choice cannot be carried out; should that game not open, the question is there again.
+    fun takeChosen(session: GameSession, copy: ByteArray) {
+        scope.launch {
+            val answer = takeCloudCopy(emulator, session, copy)
+            answer?.notice?.let { status = context.getString(it) }
+            val open = emulator.session === session && session.cloud.state == CloudState.HELD
+            if (answer == null && open) cloudChoice = session to copy
+        }
+    }
+    cloudConflict?.let { (session, conflict) ->
+        // Two copies again, one of which nobody has seen: a new question.
+        val another: (SaveConflict) -> Unit = { next ->
+            if (session == null || emulator.session === session) {
+                cloudConflict = session to next
+            } else {
+                host?.cloudSave?.leaveConflict(next)
+            }
+        }
         androidx.compose.material3.AlertDialog(
-            onDismissRequest = { cloudConflict = null },
+            onDismissRequest = {
+                host?.cloudSave?.leaveConflict(conflict)
+                cloudConflict = null
+            },
             title = { Text(stringResource(R.string.cloud_conflict_title)) },
             text = { Text(stringResource(R.string.cloud_conflict_body)) },
             confirmButton = {
                 androidx.compose.material3.TextButton(onClick = {
-                    host?.cloudSave?.resolveConflict(conflict, keepLocal = true)
                     cloudConflict = null
+                    host?.cloudSave?.resolveConflict(conflict, keepLocal = true, another) { done ->
+                        if (done) {
+                            session?.cloud?.keepMine(conflict.localBytes)
+                        } else if (cloudConflict == null) {
+                            status = context.getString(R.string.notice_choice_not_settled)
+                        }
+                    }
                 }) { Text(stringResource(R.string.cloud_conflict_keep_local)) }
             },
             dismissButton = {
                 androidx.compose.material3.TextButton(onClick = {
-                    host?.cloudSave?.resolveConflict(conflict, keepLocal = false)
                     cloudConflict = null
+                    host?.cloudSave?.resolveConflict(conflict, keepLocal = false, another) { done ->
+                        // v3.8.3: the running game goes on from it as well. It played on from
+                        // its own, and its next state replaced the one just chosen.
+                        if (!done) {
+                            // Unless it has become a new question.
+                            if (cloudConflict == null) status = context.getString(R.string.notice_choice_not_settled)
+                        } else if (session != null) {
+                            takeChosen(session, conflict.cloudBytes)
+                        }
+                    }
+                }) { Text(stringResource(R.string.cloud_conflict_keep_cloud)) }
+            },
+        )
+    }
+    cloudChoice?.let { (session, copy) ->
+        androidx.compose.material3.AlertDialog(
+            // Not chosen: both stay as they are, and the question comes again when the game
+            // is opened the next time.
+            onDismissRequest = { cloudChoice = null },
+            title = { Text(stringResource(R.string.cloud_conflict_title)) },
+            text = { Text(stringResource(R.string.cloud_conflict_body)) },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = {
+                    cloudChoice = null
+                    // From here on this device's state is sent again.
+                    session.cloud.keepMine(copy)
+                }) { Text(stringResource(R.string.cloud_conflict_keep_local)) }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(onClick = {
+                    cloudChoice = null
+                    takeChosen(session, copy)
                 }) { Text(stringResource(R.string.cloud_conflict_keep_cloud)) }
             },
         )
@@ -3244,6 +3464,9 @@ private fun EmulatorScreen(
         // never touches the screen, so it would otherwise dim and sleep), and let
         // it sleep again when paused or closed. Only a change calls through.
         var keepScreenOn: Boolean? = null
+        // v3.8.3: the controller whose pace and pads are applied. Asked of the controller
+        // and not of `romLoaded`, which stays true when one game replaces another.
+        var paced: NesController? = null
         try {
             while (isActive) {
                 try {
@@ -3255,6 +3478,12 @@ private fun EmulatorScreen(
                     }
                     if (ctrl != null && !romLoaded) {
                         romLoaded = true
+                    }
+                    if (ctrl != null && ctrl !== paced) {
+                        paced = ctrl
+                        val period = ctrl.framePeriodNanos().toLong()
+                        audio.setFramePeriod(period)
+                        gpuSurface?.setFramePeriod(period)
                         // A fresh controller just appeared: (re-)apply Four Score for the
                         // current pad count and re-push every port's held mask onto it.
                         gamepad.onControllerReady()
@@ -3340,28 +3569,34 @@ private fun EmulatorScreen(
                     // Capture the HD bitmap once per iteration so an Unload on the UI
                     // thread can't null it mid-frame (the local keeps the object alive).
                     val hdBmp = if (np) null else if (hdActive) hd.bitmap else null
-                    withContext(Dispatchers.Default) {
+                    val gpu = gpuSurface.takeIf { !gpuFailed }
+                    val ran = withContext(Dispatchers.Default) { emulator.gate.step {
+                        // The game may have been replaced since the top of the loop.
+                        if (emulator.controller !== ctrl) {
+                            producedFrame = false
+                            return@step
+                        }
                         if (np) {
                             // Netplay tick: REPLACES runFrame. `npAdvanceFrame` advanced the
-                            // same `Nes`, so read the framebuffer via the non-advancing
-                            // index path (running runFrame again would desync rollback).
+                            // same `Nes`, so read the picture without advancing it again
+                            // (running runFrame again would desync rollback).
                             val tick = ctrl.npAdvanceFrame(emulator.p1Mask().toUByte())
                             if (!tick.producedFrame) {
                                 producedFrame = false
                                 // Still drain the audio ring so it doesn't back up while
                                 // connecting / stalling (discarded — no present this tick).
                                 ctrl.drainAudioBytes()
-                                return@withContext
+                                return@step
                             }
-                            // Index framebuffer -> ARGB via the shared composite LUT (the
-                            // GPU SurfaceView is bypassed during netplay — the picture goes
-                            // through the Bitmap path, like the HD-pack path).
-                            val idx = ctrl.indexFramebufferBytes()
-                            cpuFrame.overwrite { packIndexToArgb(idx, it) }
+                            // The GPU SurfaceView is bypassed during netplay — the picture
+                            // goes through the Bitmap path, like the HD-pack path. v3.8.3:
+                            // the core's own picture, so in the player's palette.
+                            val rgba = ctrl.framebufferBytes()
+                            cpuFrame.overwrite { packRgbaToArgb(rgba, it) }
                             val audioBytes = ctrl.drainAudioBytes()
                             if (!emulator.muted) audio.writeBytes(audioBytes)
                             if (scriptLoaded) logLines = ctrl.drainScriptLog()
-                            return@withContext
+                            return@step
                         }
                         // v2.9.7: a Vs. DualSystem cabinet ran both consoles; show the
                         // right-hand one when the user flipped to it (empty = no cabinet).
@@ -3386,12 +3621,12 @@ private fun EmulatorScreen(
                             // Bisqwit needs the palette-index frame + NTSC phase; submit it
                             // BEFORE the frame so the render thread pairs them (it consumes
                             // the frame first). Only fetched while that filter is active.
-                            if (gpuSurface != null && settings.filter == VideoFilter.Bisqwit) {
-                                gpuSurface.submitIndexFrame(ctrl.indexFramebufferBytes(), ctrl.ntscPhase().toInt())
+                            if (gpu != null && settings.filter == VideoFilter.Bisqwit) {
+                                gpu.submitIndexFrame(ctrl.indexFramebufferBytes(), ctrl.ntscPhase().toInt())
                             }
                             // Hand the raw RGBA frame to the GPU SurfaceView (opt-in path);
                             // no-op when the GPU renderer is off.
-                            gpuSurface?.submitFrame(fb)
+                            gpu?.submitFrame(fb)
                             // v3.7.0 (`T-ANDROID-GPU-FRAMESKIP`): packed now on the
                             // Bitmap path and while a clip records or the external
                             // display mirrors the game (each reads every frame); on the
@@ -3401,7 +3636,7 @@ private fun EmulatorScreen(
                             cpuFrame.publish(
                                 fb,
                                 eager = CpuFrame.eagerEveryFrame(
-                                    gpuPath = gpuSurface != null,
+                                    gpuPath = gpu != null,
                                     clipRecording = capture.clip != null,
                                     externalDisplay = castManager.casting,
                                 ),
@@ -3415,6 +3650,11 @@ private fun EmulatorScreen(
                         if (!turbo && !emulator.muted) audio.writeBytes(audioBytes)
                         // Lua: drain the script's print/log output (cheap when empty).
                         if (scriptLoaded) logLines = ctrl.drainScriptLog()
+                    } }
+                    if (ran == null) {
+                        // Another game is taking its place.
+                        delay(5)
+                        continue
                     }
                     if (producedFrame) {
                         val presented: Bitmap
@@ -3487,7 +3727,6 @@ private fun EmulatorScreen(
                                 // user, and identify the loaded game if not yet done.
                                 rctrl.raToken()?.let { settings.raToken = it }
                                 raUserName = rctrl.raUser()?.displayName ?: settings.raUsername
-                                raStatus = "Signed in"
                                 if (!raGameLoaded) raIdentifyGame()
                             } else if (!loggedIn && raWasLoggedIn) {
                                 raUserName = null
@@ -3496,6 +3735,19 @@ private fun EmulatorScreen(
                                 raStatus = "Login failed"
                             }
                             raWasLoggedIn = loggedIn
+                            // v3.8.3: ticked is not in force. A login that came during a
+                            // movie or a netplay session waits for the next power-on. Said
+                            // when it changes, so that another message stays to be read.
+                            val waits = if (loggedIn) settings.raHardcore && !rctrl.raHardcore() else null
+                            val news = waits != raWaits
+                            raWaits = waits
+                            if (news && waits != null) {
+                                raStatus = if (waits) {
+                                    "Signed in. Hardcore starts at the next Power Cycle or game"
+                                } else {
+                                    "Signed in"
+                                }
+                            }
                         }
                     }
                     // v2.7.4: surface the host warnings the bridge queues -- among them
@@ -3536,10 +3788,13 @@ private fun EmulatorScreen(
         onDispose {
             // Persist RA progress before tearing down the controller (ROM unload).
             raSaveProgress()
-            emulator.flushBattery(context)
-            emulator.releaseSaves(context)
-            emulator.battery = null
-            emulator.controller = null
+            emulator.gate.holding {
+                emulator.keepState(context)
+                emulator.releaseSaves(context)
+                emulator.session = null
+                emulator.battery = null
+                emulator.controller = null
+            }
         }
     }
 }

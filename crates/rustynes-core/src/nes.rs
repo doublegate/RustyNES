@@ -326,6 +326,10 @@ pub struct Nes {
     /// `snapshot_schema_audit` test cannot see it, so nothing mechanical will
     /// notice if this reasoning is ever invalidated.
     timeline_generation: u64,
+    /// v3.8.3 — the disk is not the one the host stored last, for a reason that the drive's
+    /// own flag does not know: see [`Nes::disk_is_dirty`]. The host's bookkeeping, so in no
+    /// snapshot.
+    disk_unstored: bool,
     /// v3.5.0 (`T-MOVIE-INPUT-STREAM`) — the Datach barcode swiped since the
     /// last [`Nes::run_frame`] began, if any.
     ///
@@ -554,6 +558,7 @@ impl Nes {
             #[cfg(feature = "debug-hooks")]
             logs_mid_frame: false,
             timeline_generation: 0,
+            disk_unstored: false,
             barcode_this_frame: None,
             tape_rewound_this_frame: false,
         })
@@ -600,6 +605,7 @@ impl Nes {
             #[cfg(feature = "debug-hooks")]
             logs_mid_frame: false,
             timeline_generation: 0,
+            disk_unstored: false,
             barcode_this_frame: None,
             tape_rewound_this_frame: false,
         })
@@ -677,6 +683,7 @@ impl Nes {
             #[cfg(feature = "debug-hooks")]
             logs_mid_frame: false,
             timeline_generation: 0,
+            disk_unstored: false,
             barcode_this_frame: None,
             tape_rewound_this_frame: false,
         })
@@ -748,6 +755,7 @@ impl Nes {
             #[cfg(feature = "debug-hooks")]
             logs_mid_frame: false,
             timeline_generation: 0,
+            disk_unstored: false,
             barcode_this_frame: None,
             tape_rewound_this_frame: false,
         })
@@ -2281,9 +2289,24 @@ impl Nes {
     /// Whether the FDS disk image has unsaved writes since the last
     /// [`Self::clear_disk_dirty`]. A frontend checks this on quit / periodically
     /// to decide whether to persist the disk.
+    ///
+    /// v3.8.3: a loaded state does not take a "yes" back. The drive's flag is part of a
+    /// snapshot, and there it says what was so when the snapshot was made; what the host
+    /// has stored since is no matter of the state's. So [`Self::restore`], with which a
+    /// player loads a state and steps back in the rewind buffer, answers it anew: yes if a
+    /// write still waited, and yes if the state brought another disk than there was, for
+    /// the file then holds neither this disk nor what follows from it.
+    /// [`Self::restore_quiet`] does not: its caller goes back to where the game stands, and
+    /// the flag of that moment is right.
     #[must_use]
     pub fn disk_is_dirty(&self) -> bool {
-        self.bus.disk_is_dirty()
+        self.disk_unstored || self.bus.disk_is_dirty()
+    }
+
+    /// v3.8.3 — say that the disk has to be stored, for a host that puts another in the
+    /// drive's place and knows that its file does not have it.
+    pub const fn mark_disk_dirty(&mut self) {
+        self.disk_unstored = true;
     }
 
     /// Why [`Self::disk_image_bytes`] does not hold the last thing the game wrote
@@ -2316,6 +2339,7 @@ impl Nes {
 
     /// Clear the FDS disk dirty flag after persisting the image.
     pub fn clear_disk_dirty(&mut self) {
+        self.disk_unstored = false;
         self.bus.clear_disk_dirty();
     }
 
@@ -3233,7 +3257,12 @@ impl Nes {
     /// Returns [`SnapshotError`] for malformed inputs; the machine is then
     /// unchanged.
     pub fn restore(&mut self, data: &[u8]) -> Result<(), SnapshotError> {
-        self.restore_inner(data, true)
+        // The host's question about the disk (`Self::disk_is_dirty`), answered anew.
+        let disk = (self.disk_side_count() != 0).then(|| self.disk_image_bytes());
+        let waited = self.disk_is_dirty();
+        self.restore_inner(data, true)?;
+        self.disk_unstored = waited || disk.is_some_and(|d| d != self.disk_image_bytes());
+        Ok(())
     }
 
     /// Shared restore body; `clear_rewind` distinguishes user-driven loads

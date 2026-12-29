@@ -26,6 +26,7 @@ struct NetplayView: View {
         var label: String { self == .lan ? "Same Wi-Fi" : "Room code" }
     }
     @State private var mode: Mode = .lan
+    @State private var players: UInt8 = 2
     @State private var joinAddress = ""
     @State private var joinRoomCode = ""
 
@@ -83,8 +84,12 @@ struct NetplayView: View {
 
     private var hostSection: some View {
         Section {
+            Picker("Players", selection: $players) {
+                ForEach([UInt8(2), 3, 4], id: \.self) { Text("\($0)").tag($0) }
+            }
+            .pickerStyle(.segmented)
             Button {
-                netplay.host()
+                netplay.host(players: players)
             } label: {
                 Label("Host a session", systemImage: "wifi")
             }
@@ -92,14 +97,14 @@ struct NetplayView: View {
                 LabeledContent("Your address",
                                value: "\(netplay.localIPv4 ?? "<this device's IP>"):\(port)")
                     .textSelection(.enabled)
-                Text("Share this address with the other player, then have them Join.")
+                Text("Share this address with the other players, then have them Join.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
         } header: {
             Text("Host")
         } footer: {
-            Text("You play as Player 1. The session starts once the other player joins.")
+            Text("You play as Player 1. The session starts once everyone has joined.")
         }
     }
 
@@ -120,7 +125,7 @@ struct NetplayView: View {
         } header: {
             Text("Join")
         } footer: {
-            Text("Enter the host's address. You play as Player 2.")
+            Text("Enter the host's address. You play as Player 2, 3 or 4, in the order of joining.")
         }
     }
 
@@ -194,11 +199,12 @@ struct NetplayView: View {
             if let status = netplay.status {
                 LabeledContent("State", value: phaseLabel(status.phase))
                 // The Negotiating sub-step (registering / discovering / punching /
-                // relaying) while NAT traversal runs on the room-code path.
-                if status.phase == .negotiating, !status.detail.isEmpty {
+                // relaying) while NAT traversal runs on the room-code path, or (v3.8.3)
+                // how many players of a LAN game of three or four are there.
+                if status.phase == .negotiating || status.phase == .connecting, !status.detail.isEmpty {
                     LabeledContent("Step", value: status.detail)
                 }
-                LabeledContent("Role", value: status.isHost ? "Host (P1)" : "Joiner (P2)")
+                LabeledContent("Role", value: status.isHost ? "Host (P1)" : "Joiner")
                 if status.relayed {
                     Label("Connected via relay (TURN)", systemImage: "arrow.triangle.branch")
                         .font(.caption)

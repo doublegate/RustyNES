@@ -170,9 +170,9 @@ committed config file):
 | `.env` var | Role |
 |---|---|
 | `RA_USER_AGENT` | The exact identity header injected on every forwarded request. Keep the leading `RustyNES/` token — RA allowlists by it. Coordinate the exact string + casual-only intent with the RA team before going live. |
-| `RA_ALLOWED_ORIGINS` | CORS allowlist: the page origin(s) that host the wasm build (comma-separated), e.g. `https://doublegate.github.io`. |
+| `RA_ALLOWED_ORIGINS` | The page origin(s) that host the wasm build (comma-separated), e.g. `https://doublegate.github.io`. Only these are served (v3.8.3): a request from another origin or with none is refused. The compose file puts that address in when this is unset or empty; the script run by itself refuses every request until one is given. |
 | `RA_UPSTREAM` | Upstream RA origin (default `https://retroachievements.org`). |
-| `RA_ENFORCE_CASUAL` | `1`/`true` (default) → the proxy refuses to forward a hardcore award. Leave it on: browser hardcore is untrustworthy (DevTools can patch the wasm). |
+| `RA_ENFORCE_CASUAL` | `1`/`true` (default) → the proxy refuses to forward any hardcore request. Leave it on: browser hardcore is untrustworthy (DevTools can patch the wasm). |
 
 Caddy exposes the proxy at `https://<DOMAIN>/ra/*` (the `handle_path /ra/*` block
 strips the `/ra` prefix; the proxy serves `/dorequest.php`, the one path rcheevos asks for). Point

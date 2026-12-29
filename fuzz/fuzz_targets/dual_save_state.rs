@@ -67,6 +67,8 @@ fuzz_target!(|data: &[u8]| {
         state[at] = p[3];
     }
     if let Ok(mut dual) = VsDualSystem::from_rom(&rom()) {
+        // The input as it is, for the lengths and the header around the two consoles.
+        let _ = dual.restore(data);
         let _ = dual.restore(&state);
         dual.run_frame();
     }

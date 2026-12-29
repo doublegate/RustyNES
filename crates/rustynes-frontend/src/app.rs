@@ -150,8 +150,8 @@ pub enum AppEvent {
     /// The async `Gfx::new` future resolved (wasm32). Boxed because
     /// `Gfx` is large and clippy flags a big enum variant otherwise.
     GfxReady(Box<Gfx>),
-    /// The browser file picker delivered ROM bytes (wasm32).
-    RomLoaded(Vec<u8>),
+    /// The browser file picker delivered ROM bytes (wasm32), and the file's name.
+    RomLoaded(Vec<u8>, String),
     /// v1.6.0 Sprint 4 — the browser file picker delivered `.rnm` movie
     /// bytes (wasm32). Deserialized + played back via the `App`'s movie
     /// state machine (the gesture-driven `<input>` lives in `wasm_winit`).
@@ -807,7 +807,6 @@ fn console_to_start(
 /// chunk bytes as text. Returns empty strings when the file fails to parse or a
 /// field is absent/truncated (`parse_nsf` already trims each field at its first
 /// NUL and defaults missing `auth` strings to empty).
-#[cfg(not(target_arch = "wasm32"))]
 fn nsf_header_strings(bytes: &[u8]) -> (String, String, String) {
     match rustynes_core::rustynes_mappers::parse_nsf(bytes) {
         Ok(nsf) => (
@@ -1483,6 +1482,9 @@ pub struct App {
     /// the FDS disk-load path. `None` until uploaded. wasm-only.
     #[cfg(target_arch = "wasm32")]
     fds_bios_bytes: Option<Vec<u8>>,
+    /// v3.8.3 — a disk chosen in the browser before its BIOS, and its name.
+    #[cfg(target_arch = "wasm32")]
+    disk_without_bios: Option<(Vec<u8>, String)>,
     /// v3.7.5 — the EPSM rhythm ROM uploaded in the browser (wasm32), which has
     /// no file path to keep in the configuration.
     #[cfg(target_arch = "wasm32")]
@@ -1968,6 +1970,7 @@ impl App {
             netplay_save_wait: crate::web_battery::SaveWait::default(),
             wasm_lobby: crate::wasm_lobby::WasmLobbyState::default(),
             fds_bios_bytes: None,
+            disk_without_bios: None,
             #[cfg(target_arch = "wasm32")]
             rhythm_rom_upload: None,
             // v1.5.0 Workstream G — start with the casual-only browser RA session
@@ -2268,6 +2271,8 @@ impl App {
         {
             self.leave_browser_netplay();
             self.netplay_holds_save = false;
+            // Nor does a disk that waits for its BIOS start after this.
+            self.disk_without_bios = None;
         }
         {
             let mut guard = self.emu.lock();
@@ -2286,7 +2291,7 @@ impl App {
             // v2.9.7 — and the browser's, handed to IndexedDB (the bytes are
             // copied now, so clearing the ROM cannot change them).
             #[cfg(target_arch = "wasm32")]
-            if let Some(write) = emu.detach_web_battery() {
+            for write in emu.detach_web_battery() {
                 crate::wasm_idb::spawn_battery_write(write);
             }
             emu.clear_rom();
@@ -2854,16 +2859,7 @@ impl App {
         // progress sidecar. No-op when no RA session is active.
         #[cfg(feature = "retroachievements")]
         self.load_ra_game();
-        // v1.1.0 beta.2 — for an NSF music file, feed the header metadata to the
-        // NSF player panel and pop it open (the framebuffer is blank, so the
-        // panel is the primary UI).
-        if is_nsf_image(&self.rom_bytes) {
-            let (title, artist, copyright) = nsf_header_strings(&self.rom_bytes);
-            if let Some(d) = self.debugger.as_mut() {
-                d.set_nsf_metadata(title, artist, copyright);
-                d.open_chip_panel(crate::debugger::ChipPanel::Nsf);
-            }
-        }
+        self.show_music_player();
         if let Some(gfx) = self.gfx.as_ref() {
             gfx.window.set_title(&window_title(&self.rom_label));
         }
@@ -5300,6 +5296,8 @@ impl App {
             let cursor = ed.cursor();
             ed.seek(nes, cursor);
         }
+        // A seek among them left other tiles in the console than those captured.
+        emu.seeked();
     }
 
     /// v1.6.0 "Studio" A2 — write the active `TAStudio` project to a chosen
@@ -5478,6 +5476,7 @@ impl App {
                 };
                 if seeked {
                     emu.leave_split_frame();
+                    emu.seeked();
                     // The seek re-derived emulator state; restart the frame
                     // clock so the next replayed frame is due now.
                     emu.next_frame_time = Some(Instant::now());
@@ -5512,7 +5511,10 @@ impl App {
         // "State saved".
         wasm_bindgen_futures::spawn_local(async move {
             let (ok, text) = match crate::wasm_idb::put_state(sha, slot, blob).await {
-                Ok(()) => (true, format!("Saved to slot {}", slot + 1)),
+                Ok(()) => {
+                    crate::wasm_save_states::state_was_stored(sha);
+                    (true, format!("Saved to slot {}", slot + 1))
+                }
                 Err(e) => (false, format!("Save state failed: {e}")),
             };
             crate::wasm_idb::push_state_notice(ok, text);
@@ -5522,11 +5524,9 @@ impl App {
     /// v1.6.0 Sprint 4 / v1.4.0 E2 — F4 load state from `IndexedDB` (wasm32).
     ///
     /// The browser counterpart of [`Self::handle_load_state`]: read the
-    /// per-ROM active-slot blob back from `IndexedDB` (or migrate it in from
-    /// `localStorage`) and restore the `Nes`. The async read runs on a
-    /// `spawn_local` task that re-locks the emu (a `Clone` `EmuHandle`) AFTER
-    /// the `.await` resolves — never holding the lock across the await — and
-    /// guards against the user swapping ROMs mid-read by re-checking the SHA.
+    /// per-ROM active-slot blob back from `IndexedDB` (or from an old build's
+    /// `localStorage`). The read takes as long as the browser likes, so the state
+    /// is restored by [`Self::restore_read_states`] on the tick it is there.
     #[cfg(target_arch = "wasm32")]
     fn handle_load_state_wasm(&self, slot: u8) {
         let Some(sha) = self.emu.lock().loaded_rom_sha256() else {
@@ -5534,48 +5534,45 @@ impl App {
             crate::wasm_idb::push_state_notice(false, "No game loaded".into());
             return;
         };
-        let emu = self.emu.clone();
-        // v2.9.9 (NF-19) — every outcome is queued for the status line (the
-        // caller showed only "Loading state..."); an empty slot, a refused
-        // state or a ROM change used to show "State loaded".
-        wasm_bindgen_futures::spawn_local(async move {
-            let Some(blob) = crate::wasm_idb::get_state(sha, slot).await else {
-                crate::wasm_io::log(&format!("load state: no saved state in slot {}", slot + 1));
-                crate::wasm_idb::push_state_notice(
-                    false,
-                    format!("No saved state in slot {}", slot + 1),
-                );
-                return;
-            };
-            let mut guard = emu.lock();
-            // The ROM may have been swapped while the async read was in
-            // flight; only restore if it is still the same game. v2.9.7: the
-            // key and the restore cover a Vs. DualSystem cabinet too.
-            if guard.loaded_rom_sha256() != Some(sha) {
-                drop(guard);
-                crate::wasm_io::log("load state: ROM changed during load — skipped");
-                crate::wasm_idb::push_state_notice(
+        crate::wasm_idb::spawn_state_read(sha, slot);
+    }
+
+    /// Restore the states that the browser has read since the last tick
+    /// ([`Self::handle_load_state_wasm`]).
+    ///
+    /// Whether a state may be loaded is asked AGAIN here (v3.8.3): a recording, a
+    /// playback or a netplay session can have begun while the browser read, and the
+    /// state would have been put into its timeline. So can another game.
+    ///
+    /// v2.9.9 (NF-19) — every outcome is queued for the status line; an empty slot, a
+    /// refused state or a ROM change used to show "State loaded".
+    #[cfg(target_arch = "wasm32")]
+    fn restore_read_states(&mut self) {
+        for read in crate::wasm_idb::take_loaded_states() {
+            let slot = read.slot + 1;
+            // v2.9.7: the key and the restore cover a Vs. DualSystem cabinet too.
+            let same_game = self.emu.lock().loaded_rom_sha256() == Some(read.sha);
+            let (ok, text) = match read.found {
+                _ if !same_game => (
                     false,
                     "State not loaded: the game changed during the read".into(),
-                );
-                return;
-            }
-            let restored = guard.restore_state_blob(&blob);
-            drop(guard);
-            match restored {
-                Ok(()) => {
-                    crate::wasm_io::log("state loaded");
-                    crate::wasm_idb::push_state_notice(
-                        true,
-                        format!("Loaded from slot {}", slot + 1),
-                    );
+                ),
+                Err(why) => (false, format!("Slot {slot} could not be read: {why}")),
+                Ok(None) => (false, format!("No saved state in slot {slot}")),
+                Ok(Some(blob)) => {
+                    if self.refuse_timeline_action(TimelineAction::LoadState) {
+                        continue;
+                    }
+                    let restored = self.emu.lock().restore_state_blob(&blob);
+                    match restored {
+                        Ok(()) => (true, format!("Loaded from slot {slot}")),
+                        Err(e) => (false, format!("State refused: {e}")),
+                    }
                 }
-                Err(e) => {
-                    crate::wasm_io::log(&format!("load state: restore failed: {e:?}"));
-                    crate::wasm_idb::push_state_notice(false, format!("State refused: {e}"));
-                }
-            }
-        });
+            };
+            crate::wasm_io::log(&format!("load state: {text}"));
+            crate::wasm_idb::push_state_notice(ok, text);
+        }
     }
 
     /// v1.6.0 Sprint 4 — F6 toggle TAS movie recording (wasm32).
@@ -5587,6 +5584,11 @@ impl App {
     /// web equivalent). No-op if no ROM is loaded.
     #[cfg(target_arch = "wasm32")]
     fn handle_movie_record_toggle_wasm(&self) {
+        let recording = self.emu.lock().movie.is_recording();
+        if !recording && let Some(movie) = crate::wasm_io::take_unsaved_movie() {
+            save_movie_bytes_wasm(movie, StatusMessage::success(crate::t!(MovieWrittenNow)));
+            return;
+        }
         let mut guard = self.emu.lock();
         let emu = &mut *guard;
         if emu.movie.is_recording() {
@@ -5767,16 +5769,10 @@ impl App {
         }
         crate::wasm_io::log("FDS BIOS accepted (8192 bytes)");
         self.fds_bios_bytes = Some(bytes);
-        // If a `.fds` disk is already loaded in `rom_bytes` but no Nes was
-        // built (BIOS was missing), build it now.
-        if self.emu.lock().nes.is_none()
-            && !self.rom_bytes.is_empty()
-            && is_fds_image(&self.rom_bytes)
-        {
-            self.start_nes(
-                crate::wasm_audio::sample_rate().unwrap_or(44_100),
-                event_loop,
-            );
+        // A disk that was chosen before its BIOS starts now, also when another game
+        // runs meanwhile.
+        if let Some((disk, name)) = self.disk_without_bios.take() {
+            self.user_event(event_loop, AppEvent::RomLoaded(disk, name));
         }
     }
 
@@ -9531,6 +9527,9 @@ impl App {
         // Resolved before the lock: it may read a `.pal` file.
         let palette = palette_for_config(&self.config);
         let netplay = self.netplay_is_active();
+        // v3.8.3 — a list that was edited while it had to wait (TAStudio, a session)
+        // goes on waiting. The core keeps the codes it has over a power cycle.
+        let codes_wait = self.genie_codes_must_wait();
         // v3.8.2 — once a movie or another session has ended, this gives the
         // game its own save back (`EmuCore::power_cycle_console`).
         let save_back;
@@ -9553,7 +9552,9 @@ impl App {
                 // Cycle even with the Cheats panel closed. A no-op when no codes
                 // are enabled (the no-cheat path stays byte-identical).
                 if let Some(debugger) = self.debugger.as_mut() {
-                    debugger.reapply_genie_codes(nes);
+                    if !codes_wait {
+                        debugger.reapply_genie_codes(nes);
+                    }
                     // v1.7.0 "Forge" Workstream C (C1/C2) — drop the stale call
                     // stack + access counters across a cold boot.
                     debugger.reset_debug_telemetry();
@@ -9890,7 +9891,8 @@ impl App {
                     // from the browser, and nothing of the session left in the
                     // work RAM, the save RAM or the rewind buffer.
                     let sent = self.proxy.as_ref().is_some_and(|proxy| {
-                        let game = AppEvent::RomLoaded(self.rom_bytes.clone());
+                        let game =
+                            AppEvent::RomLoaded(self.rom_bytes.clone(), self.rom_label.clone());
                         proxy.send_event(game).is_ok()
                     });
                     if !sent {
@@ -11969,7 +11971,7 @@ impl App {
             // or invalid file must still reach `start_nes` and fail there with
             // its reason, as in v3.7.1, not fall into the no-ROM shell.
             if self.has_startup_rom() {
-                self.start_nes(sample_rate, event_loop);
+                let _ = self.start_nes(sample_rate, event_loop);
             } else {
                 // The index half can only be decided now that `Gfx` exists.
                 self.stage_no_rom_present();
@@ -11994,7 +11996,7 @@ impl App {
                     g.window.request_redraw();
                 }
             } else {
-                self.start_nes(44_100, event_loop);
+                let _ = self.start_nes(44_100, event_loop);
             }
         }
     }
@@ -12002,7 +12004,7 @@ impl App {
     /// Create the `Nes` from `self.rom_bytes` at `sample_rate`, wire
     /// rewind + frame timing, and schedule the first frame. Shared by
     /// the native `on_gfx_ready` and the wasm `RomLoaded` path.
-    fn start_nes(&mut self, sample_rate: u32, event_loop: &ActiveEventLoop) {
+    fn start_nes(&mut self, sample_rate: u32, event_loop: &ActiveEventLoop) -> bool {
         // v2.2.0 — FDS path: build from the disk image + the disksys.rom BIOS.
         // The standard cartridge path is unchanged. wasm32 resolves the BIOS
         // from the in-memory `fds_bios_bytes` upload (no filesystem prompt).
@@ -12021,21 +12023,22 @@ impl App {
                 if let Some(notice) = boot.notice {
                     self.ui.add_status(StatusMessage::error(notice));
                 }
-                return;
+                return true;
             }
             // BIOS cancelled / wrong size: a startup FDS load can't proceed.
             // Native: fatal (no running session yet).
             event_loop.exit();
-            return;
+            return false;
         }
         #[cfg(target_arch = "wasm32")]
         if is_fds_image(&self.rom_bytes) {
             // wasm: if the BIOS isn't uploaded yet, keep waiting (the user can
             // upload it, which then retries the build via `set_fds_bios_wasm`).
             if let Some(nes) = self.build_fds_nes_wasm(sample_rate) {
-                return self.finish_start_nes(nes, sample_rate, event_loop);
+                self.finish_start_nes(nes, sample_rate, event_loop);
+                return true;
             }
-            return;
+            return false;
         }
 
         let nes = match console_to_start(&self.rom_bytes, sample_rate) {
@@ -12046,13 +12049,14 @@ impl App {
                 // just keep waiting for another file-picker selection.
                 #[cfg(not(target_arch = "wasm32"))]
                 event_loop.exit();
-                return;
+                return false;
             }
         };
         // v2.2.0 — clear any prior FDS save key (standard cartridge path).
         #[cfg(not(target_arch = "wasm32"))]
         self.emu.lock().bind_fds_save(None, None);
         self.finish_start_nes(nes, sample_rate, event_loop);
+        true
     }
 
     /// v2.9.7 "Tandem" — install a freshly built console in the browser: the
@@ -12097,7 +12101,7 @@ impl App {
         let restore = {
             let mut guard = self.emu.lock();
             let emu = &mut *guard;
-            if let Some(write) = emu.detach_web_battery() {
+            for write in emu.detach_web_battery() {
                 crate::wasm_idb::spawn_battery_write(write);
             }
             if let Some(vs) = cabinet {
@@ -12133,25 +12137,43 @@ impl App {
     /// bound.
     #[cfg(target_arch = "wasm32")]
     fn spawn_web_battery_restore(&self, sha: [u8; 32], said: Option<&'static str>) {
+        use crate::web_battery::{Home, Records};
         let emu = self.emu.clone();
-        let sharing = emu.lock().nes.as_ref().map(crate::web_battery::Sharing::of);
+        let (shares, longer) = emu.lock().nes.as_ref().map_or((false, None), |nes| {
+            (nes.shared_save_len() > 0, nes.longer_save_len())
+        });
         wasm_bindgen_futures::spawn_local(async move {
-            let read = crate::wasm_idb::get_battery(sha, sharing.unwrap_or_default()).await;
-            let (stored, trouble) = match read {
-                Ok((stored, trouble)) => (Ok(stored), trouble),
-                Err(why) => (Err(why), None),
+            let read = async |home: Home, longer: Option<usize>| {
+                let goes_on = emu.lock().web_battery.goes_on(home);
+                match crate::wasm_idb::get_battery(home, goes_on, longer).await {
+                    Ok((bytes, session)) => (Ok(bytes), Some(session)),
+                    Err(why) => (Err(why), None),
+                }
             };
-            let notice = {
-                let mut emu = emu.lock();
-                // Nothing to say if another game is there by now.
-                let trouble = trouble.filter(|_| emu.web_battery.do_not_share(sha));
-                emu.restore_web_battery(sha, stored).or(trouble)
+            let (own, own_session) = read(Home::Game(sha), longer).await;
+            let (unit, unit_session) = if shares {
+                read(Home::MainUnit, None).await
+            } else {
+                (Ok(None), None)
             };
+            let (accepted, notice) = emu.lock().restore_web_battery(sha, Records { own, unit });
+            let sessions = [
+                (Home::Game(sha), own_session),
+                (Home::MainUnit, unit_session),
+            ];
+            for (home, session) in sessions {
+                if accepted
+                    && emu.lock().web_battery.is_armed_for(home)
+                    && let Some(session) = session
+                {
+                    crate::wasm_idb::begin_session(home, session);
+                }
+            }
             if let Some(notice) = notice {
                 crate::wasm_io::log(&notice);
                 crate::wasm_idb::push_battery_notice(notice);
             } else if let Some(text) = said
-                && emu.lock().web_battery.is_armed()
+                && emu.lock().web_battery.is_armed_for(Home::Game(sha))
             {
                 crate::wasm_idb::push_state_notice(true, text.into());
             }
@@ -12167,6 +12189,7 @@ impl App {
     /// keeps the period in emulated frames, as on the desktop.
     #[cfg(target_arch = "wasm32")]
     fn web_battery_tick(&mut self, produced: bool) {
+        self.restore_read_states();
         let mut notices = crate::wasm_idb::take_battery_notices();
         let write = {
             let mut guard = self.emu.lock();
@@ -12175,10 +12198,14 @@ impl App {
                     notices.push(n);
                 }
             }
+            if guard.web_battery.take_dropped() > 0 {
+                notices
+                    .push("An earlier game's battery save could not be stored and is lost".into());
+            }
             let due = if produced {
                 guard.web_battery_due(false)
             } else {
-                None
+                Vec::new()
             };
             [due, guard.web_battery_retry(false)]
         };
@@ -12231,9 +12258,11 @@ impl App {
                     }
                     let writes = {
                         let mut emu = emu.lock();
-                        [emu.web_battery_due(true), emu.web_battery_retry(true)]
+                        let mut writes = emu.web_battery_retry_all();
+                        writes.extend(emu.web_battery_due(true));
+                        writes
                     };
-                    for write in writes.into_iter().flatten() {
+                    for write in writes {
                         crate::wasm_idb::spawn_battery_write(write);
                     }
                 },
@@ -12249,6 +12278,19 @@ impl App {
                     .add_event_listener_with_callback(event, handler.as_ref().unchecked_ref());
             }
             handler.forget();
+        }
+    }
+
+    /// v1.1.0 beta.2 — for an NSF music file, feed the header metadata to the NSF player
+    /// panel and pop it open (the framebuffer is blank, so the panel is the primary UI).
+    fn show_music_player(&mut self) {
+        if !is_nsf_image(&self.rom_bytes) {
+            return;
+        }
+        let (title, artist, copyright) = nsf_header_strings(&self.rom_bytes);
+        if let Some(d) = self.debugger.as_mut() {
+            d.set_nsf_metadata(title, artist, copyright);
+            d.open_chip_panel(crate::debugger::ChipPanel::Nsf);
         }
     }
 
@@ -12406,6 +12448,7 @@ impl App {
         // sidecar. No-op when no RA session is active.
         #[cfg(feature = "retroachievements")]
         self.load_ra_game();
+        self.show_music_player();
         // First frame kick. On native this redraw just presents; the
         // wall-clock pacer in `about_to_wait` drives production. On wasm32
         // this is the FIRST `requestAnimationFrame` of the rAF-driven
@@ -12771,9 +12814,12 @@ impl ApplicationHandler<AppEvent> for App {
                     Ok(gfx) => {
                         let _ = proxy.send_event(AppEvent::GfxReady(Box::new(gfx)));
                     }
-                    Err(e) => web_sys::console::error_1(
-                        &format!("rustynes: wgpu init failed: {e}").into(),
-                    ),
+                    Err(e) => {
+                        web_sys::console::error_1(
+                            &format!("rustynes: wgpu init failed: {e}").into(),
+                        );
+                        crate::wasm_io::no_graphics();
+                    }
                 }
             });
         }
@@ -12789,7 +12835,7 @@ impl ApplicationHandler<AppEvent> for App {
                 #[cfg(target_arch = "wasm32")]
                 self.install_battery_page_hide_flush();
             }
-            AppEvent::RomLoaded(bytes) => {
+            AppEvent::RomLoaded(bytes, mut file) => {
                 // v3.6.0 — a picked or dropped `.zip` is unpacked first, as the
                 // desktop's File -> Open has done since v1.2.0. The browser
                 // hands over bytes with no name, so the archive is recognised by
@@ -12808,6 +12854,7 @@ impl ApplicationHandler<AppEvent> for App {
                                 egui::Color32::from_rgb(120, 200, 120),
                                 std::time::Duration::from_secs(3),
                             ));
+                            file = name;
                         }
                         rom
                     }
@@ -12822,7 +12869,14 @@ impl ApplicationHandler<AppEvent> for App {
                         return;
                     }
                 };
-                self.rom_bytes = bytes;
+                // v3.8.3 — the game there is goes on if this one does not start, so its
+                // image and name are kept until then. They were replaced at once: what
+                // reads them later (the disassembler, a ROM edit, the reload after
+                // netplay) then worked on a file that was never the game.
+                let before = (
+                    std::mem::replace(&mut self.rom_bytes, bytes),
+                    std::mem::replace(&mut self.rom_label, file),
+                );
                 // v2.3.7 — apply the per-game database's header corrections
                 // BEFORE `start_nes` hands the bytes to `Nes::from_rom`, which
                 // is the only moment the header still matters.
@@ -12875,7 +12929,34 @@ impl ApplicationHandler<AppEvent> for App {
                 };
                 #[cfg(not(target_arch = "wasm32"))]
                 let sr = 44_100;
-                self.start_nes(sr, event_loop);
+                let started = self.start_nes(sr, event_loop);
+                #[cfg(target_arch = "wasm32")]
+                let bios = self.fds_bios_bytes.is_some();
+                #[cfg(not(target_arch = "wasm32"))]
+                let bios = true;
+                let waiting = if started {
+                    None
+                } else {
+                    let refused = (
+                        std::mem::replace(&mut self.rom_bytes, before.0),
+                        std::mem::replace(&mut self.rom_label, before.1),
+                    );
+                    let waits = is_fds_image(&refused.0) && !bios;
+                    let said = if waits {
+                        "This disk needs the FDS BIOS: choose disksys.rom above, and it starts"
+                            .to_string()
+                    } else {
+                        format!("{} could not be loaded", refused.1)
+                    };
+                    self.ui.set_status(StatusMessage::error(said));
+                    waits.then_some(refused)
+                };
+                #[cfg(target_arch = "wasm32")]
+                {
+                    self.disk_without_bios = waiting;
+                }
+                #[cfg(not(target_arch = "wasm32"))]
+                drop(waiting);
                 // The browser netplay lobby is NOT opened here. It used to be:
                 // loading a ROM force-opened it on every wasm session, so the
                 // pane appeared unbidden the moment a game started. The stated
@@ -13528,7 +13609,7 @@ impl ApplicationHandler<AppEvent> for App {
                 #[cfg(target_arch = "wasm32")]
                 let ss_slot_wasm = self.active_save_slot;
                 #[cfg(target_arch = "wasm32")]
-                let ss_rom_loaded_wasm = self.emu.lock().is_loaded();
+                let ss_game_wasm = self.emu.lock().loaded_rom_sha256();
                 // v1.0.0 — render-branch selection: take the LOCKED branch (which
                 // passes a live `&mut Nes` to the egui pass) when EITHER the deep
                 // overlay is visible OR a tool panel that reads `nes` (Cheats) is
@@ -13787,7 +13868,7 @@ impl ApplicationHandler<AppEvent> for App {
                             #[cfg(feature = "browser-cheevos")]
                             Self::paint_browser_ra_caveat(ctx, browser_ra_caveat);
                             // v1.4.0 E2 — the browser Save-States thumbnail grid.
-                            crate::wasm_save_states::show(ctx, ss_slot_wasm, ss_rom_loaded_wasm);
+                            crate::wasm_save_states::show(ctx, ss_slot_wasm, ss_game_wasm);
                             #[cfg(feature = "script-wasm")]
                             Self::paint_script_overlay_wasm(
                                 ctx,
@@ -14172,7 +14253,7 @@ impl ApplicationHandler<AppEvent> for App {
                             #[cfg(feature = "browser-cheevos")]
                             Self::paint_browser_ra_caveat(ctx, browser_ra_caveat);
                             // v1.4.0 E2 — the browser Save-States thumbnail grid.
-                            crate::wasm_save_states::show(ctx, ss_slot_wasm, ss_rom_loaded_wasm);
+                            crate::wasm_save_states::show(ctx, ss_slot_wasm, ss_game_wasm);
                             #[cfg(feature = "script-wasm")]
                             Self::paint_script_overlay_wasm(
                                 ctx,
@@ -14680,16 +14761,15 @@ impl ApplicationHandler<AppEvent> for App {
                 }
                 // v1.4.0 E2 — act on a browser Save-States grid click this frame,
                 // routing through the same async IndexedDB save/load path the
-                // F1/F4 hotkeys use. A Save re-scans the grid so the new thumbnail
-                // shows; a Load is replay-locked like every other load path.
+                // F1/F4 hotkeys use. A Save that is stored re-scans the grid, so the
+                // new thumbnail shows (`wasm_save_states::state_was_stored`); a Load is
+                // replay-locked like every other load path.
                 #[cfg(target_arch = "wasm32")]
                 if let Some(req) = crate::wasm_save_states::take_request() {
                     use crate::wasm_save_states::SlotRequest;
                     match req {
                         SlotRequest::Save(slot) => {
                             self.handle_save_state_wasm(slot);
-                            let sha = self.emu.lock().loaded_rom_sha256();
-                            crate::wasm_save_states::open(sha);
                             self.ui.set_status(StatusMessage::info("Saving state..."));
                         }
                         SlotRequest::Load(slot) => {
@@ -15012,29 +15092,26 @@ fn movie_saved_status(movie: &rustynes_core::Movie) -> StatusMessage {
 /// then cancelled).
 #[cfg(target_arch = "wasm32")]
 fn save_movie_wasm(movie: &rustynes_core::Movie) {
-    use crate::wasm_io::SaveOutcome;
     let bytes = movie.serialize();
     crate::wasm_io::log(&format!(
         "movie finished ({} frames, {} bytes) — save triggered",
         movie.len(),
         bytes.len(),
     ));
-    // Not kept while the dialog is open: the movie holds a state and all its input.
-    let saved = movie_saved_status(movie);
-    crate::wasm_io::save_file_with_fallback(
-        "rustynes-movie.rnm",
-        "RustyNES TAS movie",
-        ".rnm",
-        "application/octet-stream",
-        bytes,
-        |outcome| {
-            crate::wasm_idb::push_status(match outcome {
-                SaveOutcome::Saved => saved,
-                SaveOutcome::Cancelled => StatusMessage::info(crate::t!(MovieNotSaved)),
-                SaveOutcome::Failed => StatusMessage::error(crate::t!(MovieNotWritten)),
-            });
-        },
-    );
+    save_movie_bytes_wasm(bytes, movie_saved_status(movie));
+}
+
+/// The dialog or download of [`save_movie_wasm`], which says `saved` when it is.
+#[cfg(target_arch = "wasm32")]
+fn save_movie_bytes_wasm(bytes: Vec<u8>, saved: StatusMessage) {
+    use crate::wasm_io::SaveOutcome;
+    crate::wasm_io::save_movie(bytes, |outcome| {
+        crate::wasm_idb::push_status(match outcome {
+            SaveOutcome::Saved => saved,
+            SaveOutcome::Cancelled => StatusMessage::info(crate::t!(MovieNotSaved)),
+            SaveOutcome::Failed => StatusMessage::error(crate::t!(MovieNotWritten)),
+        });
+    });
 }
 
 /// v3.8.0 — say on screen why a movie does not play during browser netplay,
@@ -15456,6 +15533,15 @@ mod tests {
             .and_then(|s| s.split("\n    }\n").next())
             .expect("there");
         assert!(ready.contains(".set_status(self.unread_config_notice().unwrap_or(hint));"));
+        // A music file has a blank picture, so its player opens, whichever way it came.
+        for way in ["\n    fn load_rom_at(", "\n    fn finish_start_nes("] {
+            let body = include_str!("app.rs")
+                .split(way)
+                .nth(1)
+                .and_then(|s| s.split("\n    }\n").next())
+                .expect("there");
+            assert!(body.contains("self.show_music_player();"), "{way}");
+        }
         // Nor what a game given on the command line says as it starts.
         for start in ["\n    fn start_nes(", "\n    fn finish_start_nes("] {
             let body = include_str!("app.rs")
@@ -15988,8 +16074,14 @@ mod tests {
         assert_eq!(shown[0], app.present_staging[0]);
         // Without a frame's own capture the tiles are read here: the first redraw may
         // find another picture's, the next ones find the same.
-        app.emu.lock().hd_seen.captured = false;
+        app.emu.lock().seeked();
+        assert!(!app.emu.lock().hd_seen.captured);
         hd_redraw(&mut app);
+        {
+            let core = app.emu.lock();
+            let now = core.nes.as_ref().expect("a game").hd_tile_contents();
+            assert_eq!(app.present_chr_snapshot.bytes, now.as_flattened());
+        }
         let drawn = app.hd_shown.pictures;
         for _ in 0..3 {
             hd_redraw(&mut app);
@@ -17312,8 +17404,10 @@ mod tests {
         ordered(
             "spawn_web_battery_restore",
             &[
-                "restore_web_battery(sha, stored)",
-                "web_battery.is_armed()",
+                "restore_web_battery(sha, Records",
+                "if accepted",
+                "begin_session(home, session)",
+                "web_battery.is_armed_for(Home::Game(sha))",
                 "push_state_notice(",
             ],
         );
@@ -18130,7 +18224,7 @@ mod tests {
         );
         for handler in [
             "fn handle_save_state_wasm(&self, slot: u8) {",
-            "fn handle_load_state_wasm(&self, slot: u8) {",
+            "fn restore_read_states(&mut self) {",
         ] {
             let (_, rest) = prod
                 .split_once(handler)
@@ -18145,6 +18239,18 @@ mod tests {
             prod.contains("crate::wasm_idb::take_state_notices()"),
             "nothing shows the queued outcomes"
         );
+        // v3.8.3 — a state that was read is loaded where nothing has taken the
+        // timeline in the meantime, and nowhere else.
+        let body = |of: &str| {
+            let (_, rest) = prod.split_once(of).unwrap_or_else(|| panic!("`{of}`"));
+            rest.split_once(" fn ").map_or(rest, |(b, _)| b).to_owned()
+        };
+        let landing = body("fn restore_read_states(&mut self) {");
+        let asked = landing.find("self.refuse_timeline_action(TimelineAction::LoadState)");
+        let restored = landing.find("restore_state_blob(");
+        assert!(asked.expect("asked") < restored.expect("restored"));
+        assert!(!body("fn handle_load_state_wasm(").contains("restore_state_blob("));
+        assert!(body("fn web_battery_tick(").contains("self.restore_read_states()"));
         // Nor only while frames run: a paused game has outcomes to show too.
         let pump = prod
             .split("fn pace_and_produce_wasm(")

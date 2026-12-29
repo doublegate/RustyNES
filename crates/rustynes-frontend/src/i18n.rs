@@ -851,7 +851,8 @@ catalog! {
     RunAheadNotInBrowser => "Run-ahead is not available in the browser: it runs each frame twice or more, which a page has no time for. The desktop app has it.", Some("Run-ahead no está disponible en el navegador: ejecuta cada fotograma dos veces o más, y una página no tiene tiempo para ello. La aplicación de escritorio lo tiene.");
     MovieSaved => "Movie saved ({0} frames)", Some("Película guardada ({0} fotogramas)");
     MovieNotSaved => "Movie not saved; recording discarded", Some("Película no guardada; grabación descartada");
-    MovieNotWritten => "The movie could not be written; recording discarded", Some("No se pudo escribir la película; grabación descartada");
+    MovieNotWritten => "The movie could not be written. It is kept: press F6 to try again", Some("No se pudo escribir la película. Se conserva: pulsa F6 para volver a intentarlo");
+    MovieWrittenNow => "The movie that was kept is saved", Some("La película que se conservaba está guardada");
     MovieNotOpened => "Movie not opened: {0}", Some("No se pudo abrir la película: {0}");
     MovieRefusedNetplay => "Leave netplay before using movies", Some("Sal del juego en red antes de usar películas");
     MovieRefusedNoGame => "Load a game before using movies", Some("Carga un juego antes de usar películas");
