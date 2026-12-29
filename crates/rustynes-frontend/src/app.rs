@@ -780,9 +780,21 @@ const MAX_TAPE_WAV_BYTES: u64 = 768 << 20;
 
 /// `true` when `bytes` is an NSF music file — classic `NESM\x1A` or the
 /// extended chunked `NSFE` container (both play through `Nes::from_nsf`).
-#[cfg(not(target_arch = "wasm32"))]
 fn is_nsf_image(bytes: &[u8]) -> bool {
     bytes.starts_with(b"NESM\x1A") || bytes.starts_with(b"NSFE")
+}
+
+/// The console of the image a session starts with: a cartridge, or a music file, which
+/// until v3.8.3 only the menu's loader took. (A disk needs its BIOS first.)
+fn console_to_start(
+    bytes: &[u8],
+    sample_rate: u32,
+) -> Result<Nes, rustynes_core::rustynes_mappers::RomError> {
+    if is_nsf_image(bytes) {
+        Nes::from_nsf_with_sample_rate(bytes, sample_rate)
+    } else {
+        Nes::from_rom_with_sample_rate(bytes, sample_rate)
+    }
 }
 
 /// Parse the (title, artist, copyright) strings from an NSF file for display in
@@ -11678,7 +11690,7 @@ impl App {
             return;
         }
 
-        let nes = match Nes::from_rom_with_sample_rate(&self.rom_bytes, sample_rate) {
+        let nes = match console_to_start(&self.rom_bytes, sample_rate) {
             Ok(n) => n,
             Err(e) => {
                 eprintln!("rustynes: failed to load ROM: {e}");
@@ -15487,7 +15499,7 @@ mod tests {
         if let Some(builder) = app.hd_pack_builder.as_mut() {
             let chr = &app.present_chr_snapshot;
             builder.observe(&app.present_staging, &app.present_hd_tiles, |addr| {
-                chr[addr as usize]
+                chr.get(addr as usize).copied().unwrap_or(0)
             });
         }
         super::App::composite_hd_frame(
@@ -17168,6 +17180,21 @@ mod tests {
         f[0x4E..0x4E + copyright.len()].copy_from_slice(copyright);
         f.extend_from_slice(&[0x60, 0xEA, 0xEA, 0x60]); // trivial program image
         f
+    }
+
+    /// v3.8.3 (review on #859): a session can start with a music file, from the command
+    /// line or out of an archive. Only the menu's loader knew one.
+    #[test]
+    fn a_session_starts_with_a_music_file() {
+        for file in [
+            synth_nesm(b"Tune", b"Someone", b"2026"),
+            synth_nsfe("Tune", "Someone", "2026"),
+        ] {
+            assert!(super::console_to_start(&file, 44_100).is_ok());
+        }
+        let rom = crate::web_battery::tests::rom(false);
+        assert!(super::console_to_start(&rom, 44_100).is_ok());
+        assert!(super::console_to_start(b"no console's", 44_100).is_err());
     }
 
     /// Build a minimal extended `NSFE` file whose title/artist/copyright live in

@@ -514,7 +514,9 @@ fn serialize_row(e: &GameDbEntry) -> String {
 
 /// Make an iNES 1.0 header NES 2.0, for a mapper number iNES 1.0 has no room for
 /// (v3.8.3). Its RAM bytes are what iNES 1.0 implies, 8 KiB, kept if there is a battery: a
-/// header that states none would take the board's save away. `false` if it was NES 2.0.
+/// header that states none would take the board's save away. Nothing is carried over from
+/// bytes 8 and 9: the parser goes by neither in an iNES 1.0 header, so a RAM count or a PAL
+/// bit there would come into force only through this. `false` if it was NES 2.0.
 fn make_nes2(bytes: &mut [u8]) -> bool {
     if (bytes[7] & 0x0C) == 0x08 {
         return false;

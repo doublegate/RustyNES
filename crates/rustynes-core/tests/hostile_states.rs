@@ -117,3 +117,27 @@ fn a_step_back_is_one_jump() {
     assert_eq!(nes.timeline_generation(), before + 1);
     assert_eq!((looked, at), (1, nes.frame() + 1), "at the picture's end");
 }
+
+/// v3.8.3 (review on #859): a breakpoint on the instruction a step back lands on does not
+/// cut off the picture that is drawn for it, and stays set.
+#[cfg(feature = "debug-hooks")]
+#[test]
+fn a_step_back_draws_its_picture_past_a_breakpoint() {
+    let mut nes = console();
+    nes.enable_rewind();
+    for _ in 0..5 {
+        nes.run_frame();
+    }
+    let mut twin = console();
+    twin.enable_rewind();
+    for _ in 0..5 {
+        twin.run_frame();
+    }
+    assert!(twin.rewind_step_back());
+    nes.add_breakpoint(twin.cpu().pc);
+    let mut at = 0;
+    assert!(nes.rewind_step_back_with(|nes| at = nes.frame()));
+    assert_eq!((at, nes.frame()), (twin.frame() + 1, twin.frame()));
+    nes.run_frame();
+    assert_eq!(nes.take_break_hit(), Some(twin.cpu().pc), "still set");
+}

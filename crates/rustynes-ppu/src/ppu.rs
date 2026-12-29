@@ -1643,6 +1643,31 @@ pub struct ProvBgAddrs {
     pub pattern: u16,
 }
 
+/// A tile that is not known.
+#[cfg(feature = "debug-hooks")]
+const NO_BG_ADDRS: ProvBgAddrs = ProvBgAddrs {
+    nt: 0,
+    at: 0,
+    pattern: crate::provenance::PATTERN_ADDR_NONE,
+};
+
+/// What the debugger knows of the tiles and sprites that are being drawn, beside the
+/// stores of [`Ppu::take_provenance`] (v3.8.3). A restore forgets it, so a transaction that
+/// is undone needs it back.
+#[cfg(feature = "debug-hooks")]
+#[derive(Clone, Debug)]
+pub struct DrawingMarks {
+    bg: [ProvBgAddrs; 3],
+    spr: [u16; 8],
+    extra: [u16; MAX_EXTRA_SPRITES],
+    eval_src: u16,
+    copying: u8,
+    secondary: [u8; 8],
+    slot: [u8; 8],
+    owner_extra: [u8; MAX_EXTRA_SPRITES],
+    cut: bool,
+}
+
 /// v2.0 Phase 6 (`mc-ppu-subpos`): the analog `$2001` PPUMASK write delay.
 ///
 /// In PPU dots. `TriCNES` applies a `$2001` write 2-3 dots after the CPU write
@@ -2003,7 +2028,7 @@ impl Ppu {
             #[cfg(feature = "hd-pack")]
             hd_spr_con: [0; 8],
             #[cfg(feature = "hd-pack")]
-            hd_contents: Box::new(crate::hd_contents::HdContents::new()),
+            hd_contents: Box::new(crate::hd_contents::HdContents::ready()),
             #[cfg(feature = "hd-pack")]
             hd_spr_idx: [HD_CHR_RAM; 8],
             #[cfg(feature = "hd-pack")]
@@ -2537,11 +2562,13 @@ impl Ppu {
     /// After a load: the palette indices of the picture that came with it, found from its
     /// colours (v3.8.3). They are in no state, and the NTSC filter and the phones showed
     /// the picture from before the load until the next frame. Two indices of one colour
-    /// are one to whoever draws them; a colour this palette does not have, from a state
+    /// are one to whoever draws them, except that `$0D` is below black for the composite
+    /// filters, so a black that could be both is `$0F`; a colour this palette does not have, from a state
     /// saved under another, becomes black.
     pub fn index_the_picture(&mut self) {
         let known: alloc::collections::BTreeMap<[u8; 4], u16> = (0..512)
             .rev()
+            .chain([0x0F])
             .map(|i| (self.rgba_lut[usize::from(i)], i))
             .collect();
         let mut last = ([0; 4], 0x0F);
@@ -2938,9 +2965,11 @@ impl Ppu {
         self.hd_armed = enabled;
         if !enabled {
             self.hd_tile_source = Box::default();
+            *self.hd_contents = crate::hd_contents::HdContents::new();
             return;
         }
         self.hd_tile_source = Self::blank_hd_frame();
+        *self.hd_contents = crate::hd_contents::HdContents::ready();
         self.forget_hd_tiles();
     }
 
@@ -2968,6 +2997,13 @@ impl Ppu {
             .place(addr & 0x1FF0, index, || bus.peek_chr_tile(addr & 0x1FF0))
     }
 
+    /// [`Self::hd_place`] for a sprite's tile, which an MMC5 has in banks of its own.
+    #[cfg(feature = "hd-pack")]
+    fn hd_place_sprite<B: PpuBus>(&mut self, bus: &mut B, addr: u16, index: u32) -> u16 {
+        self.hd_contents
+            .place(addr & 0x1FF0, index, || bus.peek_sprite_tile(addr & 0x1FF0))
+    }
+
     /// v3.8.3 (`T-HDPACK-CONTENT-AT-FETCH`) — the 16 bytes of each tile the records of
     /// [`Self::hd_tile_source`] name by [`HdTileSource::content`], as they were when the
     /// PPU fetched it. Goes with the records: a load leaves both, for the picture it leaves.
@@ -2983,18 +3019,18 @@ impl Ppu {
         if !self.hd_contents.is_full() {
             return;
         }
-        self.hd_contents.compact(
-            self.hd_tile_source
-                .iter_mut()
-                .map(|rec| &mut rec.content)
-                .chain([
-                    &mut self.hd_bg_con_latch,
-                    &mut self.hd_bg_con_cur,
-                    &mut self.hd_bg_con_next,
-                ])
-                .chain(&mut self.hd_spr_con)
-                .chain(self.hd_extra.iter_mut().map(|(_, _, content)| content)),
-        );
+        self.hd_contents.compact(|see| {
+            for rec in &mut self.hd_tile_source {
+                see(&mut rec.content);
+            }
+            see(&mut self.hd_bg_con_latch);
+            see(&mut self.hd_bg_con_cur);
+            see(&mut self.hd_bg_con_next);
+            self.hd_spr_con.iter_mut().for_each(&mut *see);
+            for (_, _, content) in &mut self.hd_extra {
+                see(content);
+            }
+        });
     }
 
     /// v3.8.3 (`T-HDPACK-RESTORE-PREFETCH`) — after a load: name the background tiles that
@@ -3053,12 +3089,43 @@ impl Ppu {
         }))
     }
 
+    /// See [`Self::fetched_tiles`]: whether the shifters and the latch hold the pattern
+    /// `rows` (both planes) of the tiles that are there now. A game can have switched the
+    /// bank or the table, or written the tile, since the PPU fetched it, and then nothing
+    /// says any more which tile it was (review on #859). A change that left the row as it
+    /// was goes unseen.
+    #[cfg(any(feature = "hd-pack", feature = "debug-hooks"))]
+    #[must_use]
+    pub fn waiting_tiles_are(&self, rows: [[u8; 2]; 3]) -> [bool; 3] {
+        let dot = if self.scanline == 0 { self.dot } else { 0 };
+        // Shifted once at each dot, the one of the reload included.
+        let shifts = if dot == 0 { 0 } else { (dot - 1) % 8 + 1 };
+        let mut are = [true, true, self.bg_lo_latch == rows[2][0]];
+        for (plane, held) in [self.bg_shift_lo, self.bg_shift_hi].into_iter().enumerate() {
+            // What is left of the first tile, and all of the second.
+            let held = held >> shifts;
+            let now = u16::from_be_bytes([rows[0][plane], rows[1][plane]]);
+            let left = (now << shifts) >> shifts;
+            are[0] &= held >> 8 == left >> 8;
+            are[1] &= held as u8 == left as u8;
+        }
+        if dot == 0 {
+            // The second tile is not in the shifters before the reload at dot 1; its name
+            // is the first one's until then.
+            are[1] = are[0];
+        }
+        are
+    }
+
     /// See [`Self::fetched_tiles`]: each tile's nametable address and its pattern address
     /// with the row, for the debugger's record of each pixel, whose tiles were those of
-    /// the moment before the load.
+    /// the moment before the load. `None` for one that is not known.
     #[cfg(feature = "debug-hooks")]
-    pub const fn set_fetched_addresses(&mut self, tiles: [(u16, u16); 3]) {
-        const fn addrs((nt, pattern): (u16, u16)) -> ProvBgAddrs {
+    pub const fn set_fetched_addresses(&mut self, tiles: [Option<(u16, u16)>; 3]) {
+        const fn addrs(tile: Option<(u16, u16)>) -> ProvBgAddrs {
+            let Some((nt, pattern)) = tile else {
+                return NO_BG_ADDRS;
+            };
             ProvBgAddrs {
                 nt,
                 at: 0x23C0 | (nt & 0x0C00) | ((nt >> 4) & 0x38) | ((nt >> 2) & 7),
@@ -3071,10 +3138,13 @@ impl Ppu {
     }
 
     /// See [`Self::fetched_tiles`]: each tile's pattern address with the row, its number
-    /// in CHR-ROM or [`HD_CHR_RAM`], and its bytes.
+    /// in CHR-ROM or [`HD_CHR_RAM`], and its bytes; `None` for one that is not known.
     #[cfg(feature = "hd-pack")]
-    pub fn set_fetched_tiles(&mut self, tiles: [(u16, u32, crate::HdTileBytes); 3]) {
-        let [cur, next, latch] = tiles.map(|(addr, index, bytes)| {
+    pub fn set_fetched_tiles(&mut self, tiles: [Option<(u16, u32, crate::HdTileBytes)>; 3]) {
+        let [cur, next, latch] = tiles.map(|tile| {
+            let Some((addr, index, bytes)) = tile else {
+                return (HD_TILE_NONE, HD_CHR_RAM, 0);
+            };
             let place = self.hd_contents.place(addr & 0x1FF0, index, || bytes);
             (addr, index, place)
         });
@@ -3340,13 +3410,9 @@ impl Ppu {
         self.owner_extra = [SPRITE_OWNER_UNKNOWN; MAX_EXTRA_SPRITES];
         self.prov_extra_addr = [PATTERN_ADDR_NONE; MAX_EXTRA_SPRITES];
         // The tiles and sprites being drawn too (v3.8.3).
-        let unknown = ProvBgAddrs {
-            pattern: PATTERN_ADDR_NONE,
-            ..ProvBgAddrs::default()
-        };
-        self.prov_bg_latch = unknown;
-        self.prov_bg_cur = unknown;
-        self.prov_bg_next = unknown;
+        self.prov_bg_latch = NO_BG_ADDRS;
+        self.prov_bg_cur = NO_BG_ADDRS;
+        self.prov_bg_next = NO_BG_ADDRS;
         self.prov_spr_addr = [PATTERN_ADDR_NONE; 8];
         self.owner_cut = false;
         let nothing_missed = self.no_sprite_pixel_drawn_yet();
@@ -3464,18 +3530,61 @@ impl Ppu {
     /// to keep.
     #[cfg(feature = "debug-hooks")]
     pub fn put_provenance(&mut self, stash: crate::provenance::ProvenanceStash) {
-        self.write_attrib = stash.write_attrib;
-        self.prov_frame = stash.prov_frame;
-        self.prov_armed = stash.prov_armed;
+        self.put_stores(stash);
         // The finished frame is the one to keep. The one in progress belongs to
         // the position the console left, so it begins again at this one.
-        self.owner_armed = stash.owners.is_some();
-        self.owner_capture = stash.owners;
         self.owner_cut = false;
         let nothing_missed = self.no_sprite_pixel_drawn_yet();
         if let Some(capture) = self.owner_capture.as_mut() {
             capture.restart(nothing_missed);
         }
+    }
+
+    #[cfg(feature = "debug-hooks")]
+    fn put_stores(&mut self, stash: crate::provenance::ProvenanceStash) {
+        self.write_attrib = stash.write_attrib;
+        self.prov_frame = stash.prov_frame;
+        self.prov_armed = stash.prov_armed;
+        self.owner_armed = stash.owners.is_some();
+        self.owner_capture = stash.owners;
+    }
+
+    /// Take beside [`Self::take_provenance`], for [`Self::put_provenance_back`].
+    #[cfg(feature = "debug-hooks")]
+    #[must_use]
+    pub const fn drawing_marks(&self) -> DrawingMarks {
+        DrawingMarks {
+            bg: [self.prov_bg_latch, self.prov_bg_cur, self.prov_bg_next],
+            spr: self.prov_spr_addr,
+            extra: self.prov_extra_addr,
+            eval_src: self.owner_eval_src,
+            copying: self.owner_copying,
+            secondary: self.owner_secondary,
+            slot: self.owner_slot,
+            owner_extra: self.owner_extra,
+            cut: self.owner_cut,
+        }
+    }
+
+    /// [`Self::put_provenance`] for a console that stands exactly where it did when the
+    /// stores were taken, a load having been undone: the picture in progress goes on
+    /// (review on #859).
+    #[cfg(feature = "debug-hooks")]
+    pub fn put_provenance_back(
+        &mut self,
+        stash: crate::provenance::ProvenanceStash,
+        marks: &DrawingMarks,
+    ) {
+        self.put_stores(stash);
+        [self.prov_bg_latch, self.prov_bg_cur, self.prov_bg_next] = marks.bg;
+        self.prov_spr_addr = marks.spr;
+        self.prov_extra_addr = marks.extra;
+        self.owner_eval_src = marks.eval_src;
+        self.owner_copying = marks.copying;
+        self.owner_secondary = marks.secondary;
+        self.owner_slot = marks.slot;
+        self.owner_extra = marks.owner_extra;
+        self.owner_cut = marks.cut;
     }
 
     /// Freeze the current instruction context as the cause of an OAM DMA burst.
@@ -6503,7 +6612,11 @@ impl Ppu {
                 sprite_zero: spr_zero_pixel,
                 fine_x: fx,
                 // The row that was fetched, as in the HD records (v3.8.3).
-                fine_y: (shown.pattern & 7) as u8,
+                fine_y: if shown.pattern == PATTERN_ADDR_NONE {
+                    0
+                } else {
+                    (shown.pattern & 7) as u8
+                },
             };
             let owner = if shows_sprite {
                 self.sprite_owner(spr_slot)
@@ -6672,7 +6785,11 @@ impl Ppu {
                 offset_x: u8::try_from(pos & 7).unwrap_or(0),
                 // The row that was fetched (v3.8.3). `v` has the next line's by the last
                 // pixel, and an MMC5 split takes its row from elsewhere.
-                offset_y: (chr & 7) as u8,
+                offset_y: if chr == HD_TILE_NONE {
+                    0
+                } else {
+                    (chr & 7) as u8
+                },
                 chr_tile_index,
                 content,
                 color_mask: self.mask.bits() & 0xE1,
@@ -7681,7 +7798,7 @@ impl Ppu {
                 // CHR-ROM absolute tile index for the sprite, or the CHR-RAM
                 // sentinel (the common mappers share BG/sprite CHR banking).
                 self.hd_spr_idx[slot] = bus.chr_phys(addr_lo).map_or(HD_CHR_RAM, |o| o / 16);
-                self.hd_spr_con[slot] = self.hd_place(bus, addr_lo, self.hd_spr_idx[slot]);
+                self.hd_spr_con[slot] = self.hd_place_sprite(bus, addr_lo, self.hd_spr_idx[slot]);
             }
             // v2.3.2 "Lucid": the sprite's pattern ROW address (in-tile row
             // KEPT, unlike the `hd-pack` tile base above). Captured separately
@@ -7794,7 +7911,7 @@ impl Ppu {
             #[cfg(feature = "hd-pack")]
             if self.hd_armed {
                 let tile = bus.chr_phys(addr).map_or(HD_CHR_RAM, |o| o / 16);
-                let content = self.hd_place(bus, addr, tile);
+                let content = self.hd_place_sprite(bus, addr, tile);
                 self.hd_extra.push((addr, tile, content));
             }
             #[cfg(feature = "debug-hooks")]
@@ -10178,6 +10295,12 @@ mod tests {
         b.framebuffer[..4].copy_from_slice(&[1, 2, 3, 4]);
         b.index_the_picture();
         assert_eq!(b.index_framebuffer[0], 0x0F, "a colour of no palette");
+        // Black is black and not `$0D`, which the composite filters put below it.
+        let black = b.rgba_lut[0x0F];
+        assert_eq!(b.rgba_lut[0x0D], black, "fixture");
+        b.framebuffer[..4].copy_from_slice(&black);
+        b.index_the_picture();
+        assert_eq!(b.index_framebuffer[0], 0x0F);
     }
 
     /// v3.8.3: a long list of tiles is gone through, and what is shown keeps its bytes.

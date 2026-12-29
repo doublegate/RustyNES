@@ -44,18 +44,15 @@ fn base() -> &'static (Vec<u8>, Vec<usize>) {
             dual.run_frame();
         }
         let state = dual.snapshot();
-        let picture = dual.main_framebuffer().len();
         let mut offsets: Vec<usize> = (0..state.len()).collect();
-        let sections: Vec<usize> = state
-            .windows(4)
-            .enumerate()
-            .filter_map(|(at, w)| (w == b"APU ").then_some(at))
-            .collect();
-        // The picture ends the PPU section's fixed part: whatever its place, it is the
-        // `picture` bytes within the 256 KiB before the next section.
-        for end in sections {
-            let from = end.saturating_sub(picture);
-            offsets.retain(|at| !(from..end - 512).contains(at));
+        // Each picture is in it once, as the console has it.
+        for picture in [dual.main_framebuffer(), dual.sub_framebuffer()] {
+            let from = offsets
+                .iter()
+                .copied()
+                .find(|&at| state[at..].starts_with(picture))
+                .expect("the state holds the picture");
+            offsets.retain(|at| !(from..from + picture.len()).contains(at));
         }
         (state, offsets)
     })

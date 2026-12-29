@@ -71,16 +71,18 @@ Each release section opens with a theme in its heading, and the longest ones wit
 
 ### Security
 
-- A save state made to hang or crash the emulator is refused: two consoles of a Vs. cabinet far
-  apart, a sample rate, a frame-counter position or clocks no console could have, a tape that
-  fills for hours. A movie file cannot ask for more than 1 GiB when it is opened.
+- A save state made to hang or crash the emulator is refused: a sample rate, a frame-counter
+  position or clocks no console could have, a tape that fills for hours. The two consoles of a Vs.
+  cabinet can no longer hang it by standing far apart. A movie file cannot ask for more than 1 GiB
+  when it is opened.
 - HD packs: an archive entry past its limit is refused and not cut short, and an image takes the
   memory that was reckoned for it, whatever its colour type.
 
 ### Added
 
 - The Datach games share the main unit's memory, as on the console. The first game loaded gives it
-  its own; what another game had is kept beside its save as `.before-shared`.
+  its own; what another game had is kept beside its save as `.before-shared`. A save or a shared
+  file that cannot be read, or has a wrong length, is left as it is, and a message says so.
 
 ### Fixed
 
@@ -95,7 +97,8 @@ Each release section opens with a theme in its heading, and the longest ones wit
   NSF.
 - The debugger names the tile a pixel is of at every scroll position, and the waiting ones after a
   load.
-- UPS patches that change the last byte work, and a zipped `.nsfe` opens.
+- UPS patches that change the last byte work, a zipped `.nsfe` opens, and a session can be started
+  with an `.nsf` or `.nsfe` from the command line.
 - NES 2.0 images of 4 MiB and more, or of odd sizes, are found in the game database and the cheat
   list. The header editor cannot write numbers the format has no room for.
 - Android: a cheat that is refused no longer deletes the ones saved.

@@ -14,7 +14,7 @@ the epoch branch, which lands with emulation epoch 16; the others are on the mai
 
 | Finding | Severity | Verdict | What became of it | Moves output |
 | --- | --- | --- | --- | --- |
-| `CX-CO-01`, `AG-CO-02`: a cabinet's state whose consoles stand far apart hangs the frame loop | high | real | Refused before either console changes, and the catch-up loop has a limit of its own | no |
+| `CX-CO-01`, `AG-CO-02`: a cabinet's state whose consoles stand far apart hangs the frame loop | high | real | It loads, and each call of `run_frame` lets the console behind catch up by five frames' worth of cycles at the most. (First it was refused unless a console had jammed, which also refused the state of a cabinet reset after a jam; review on #859.) | no |
 | `CX-CO-02`, `AG-CO-01`: Reset keeps the interrupt latches `step` goes by | high | real | Dropped; the NMI pin's last level is kept, so a line that was asserted before is no new edge | yes |
 | `CX-CO-03`, `AG-CO-06`: a second sample rate in the state is not checked, and the next power cycle uses it | high | real | It has to be the resampler's, and no more than the region's clock | no |
 | `CX-CO-04`, `AG+core MIS-03`: two headers that build different machines share an identity (EPSM, NES 2.0, PRG-NVRAM) | medium | real | The board description carries the header's format, and names the difference. A movie of before reads and says nothing about it | movie and netplay identity |
@@ -22,7 +22,7 @@ the epoch branch, which lands with emulation epoch 16; the others are on the mai
 | `CX-CO-06`: a Dendy's sound is made at the NTSC clock | medium | real | Its own clock, also for older states | yes, Dendy |
 | `CX-CO-07`, `CX+core 1`: the extra-scanline overclock gives one line fewer | medium | real | As many as asked for | with the option |
 | `CX-CO-08`: a step back shows the picture after the state it lands on | low | known | By design, and said in `Nes::rewind_step_back`: a ring entry holds no picture, and the one shown is the frame that starts there. What an HD pack reads beside it now belongs to that picture | no |
-| `CX-CO-09`: a short movie file asks for a very large table | medium | real | A limit on what a movie decodes to, checked before anything is reserved | no |
+| `CX-CO-09`: a short movie file asks for a very large table | medium | real | A limit on what a movie decodes to, its events included, checked before anything is reserved | no |
 | `CX-CO-10`, `AG+core MIS-05`: a load that fails loses the sound not yet played and the disk's refusal | medium | real | Both are kept through every rollback, that after a movie included | no |
 | `CX-CO-11`, `CX+core 2`: an overclocked cabinet's frame is cut off, and a part of one is kept to go back to | low | real | The limit follows the overclock; only whole frames are kept | with the option |
 | `CX-CO-12`: a console built with a power-on fill starts with it on the bus, one power cycled with it does not | low | real (an audit of v2.9.9 had dismissed it) | Neither does | a reset vector where nothing answers |
@@ -86,9 +86,9 @@ the epoch branch, which lands with emulation epoch 16; the others are on the mai
 
 | Ticket | Verdict | What became of it | Moves output |
 | --- | --- | --- | --- |
-| `T-DATACH-SHARED-MAIN-UNIT` | built | One file for the main unit's memory, whichever game wrote last; the older ones are kept beside it | no |
+| `T-DATACH-SHARED-MAIN-UNIT` | built | One file for the main unit's memory, whichever game wrote last. A game's own older save is kept beside it when it is replaced, unless its chip was never used (all zeros or all ones) or it is an old version of the shared one. A file that cannot be read or has a wrong length is not written over, and the player is told | no |
 | `T-HDPACK-CONTENT-AT-FETCH` | built | A tile's bytes are those of its fetch | no |
-| `T-HDPACK-RESTORE-PREFETCH` | built | The waiting tiles are named again after a load | no |
+| `T-HDPACK-RESTORE-PREFETCH` | built | The waiting tiles are named again after a load, where the pattern in the shifters is still that of the tile there now | no |
 | `T-DUALSYSTEM-REFUSED-LOAD-HISTORY` | built | A refused load keeps both consoles' histories | no |
 | `T-EPOCH15-FOLLOWUPS` | built, but for one item | An ADC on a kept place can still come out a page off: the byte does not say which way, and the nearer is taken (`stack_follow.rs`) | no |
 | `T-FDS-WRITE-CORNERS` | open | Carried. Each corner is a choice about a damaged disk that no document makes and the BIOS never reaches; the image of before stays whole. The mark that the disk has changed is set early on purpose, so that a host tries again when a game is closed inside a write | would |

@@ -206,7 +206,7 @@ commit is the missing piece that would automate them.
 
 ## Layer 5 — fuzz testing
 
-Eleven `cargo-fuzz` harnesses under `fuzz/fuzz_targets/` (this said ten until v3.8.0; `epsm_registers` was the eleventh) (a standalone crate,
+Twelve `cargo-fuzz` harnesses under `fuzz/fuzz_targets/` (a standalone crate,
 nightly-only because libFuzzer needs it):
 
 - **`cartridge_parser`**: arbitrary `&[u8]` → `parse()`. Must not panic; errors typed.
@@ -221,7 +221,8 @@ nightly-only because libFuzzer needs it):
   ask for a reset or a power cycle after the load, and its program strobes `$4016`: four
   kinds of state that hung or panicked did so only there.
 - **`dual_save_state`** (v3.8.3): the state of a Vs. `DualSystem` cabinet, patched over a
-  real one, then a frame of both consoles.
+  real one, then a frame of both consoles. The bytes of the two pictures are left out,
+  each found where it is.
 - **`movie_import`** (v3.2.0): the five foreign-movie importers (`.fm2`, `.bk2`,
   `.fcm`, `.fmv`, `.vmv`), selected by the first input byte. Promoted from a
   v2.9.9 probe that pushed 200,000 mutated inputs through them; clean over 2,000,000
@@ -239,8 +240,9 @@ nightly-only because libFuzzer needs it):
   byte, and a refused one changes nothing. The rhythm ROM is synthetic. Clean
   over 175,776 inputs in a 10-minute seed-1 run when added.
 
-**In CI since v2.9.4** (the `fuzz` job in `ci.yml`): all eleven are built and each
-runs 20,000 inputs from seed 1, so a failure is reproducible, and a crash input is
+**In CI since v2.9.4** (the `fuzz` job in `ci.yml`): all twelve are built and each
+runs 20,000 inputs from seed 1 (`dual_save_state` 400, since each is a frame of two
+consoles), so a failure is reproducible, and a crash input is
 uploaded as an artifact. Before v2.9.4 no workflow built them. Locally:
 `cd fuzz && cargo +nightly fuzz run <target> -O -- -runs=20000 -seed=1`. Under a
 debugger or a sandbox that blocks ptrace, LeakSanitizer cannot start and reports

@@ -195,12 +195,13 @@ impl HdPackBuilder {
         self.frames = self.frames.wrapping_add(1);
 
         // Neighbouring pixels mostly show the same tile.
-        let mut last: Option<((u16, u32), usize)> = None;
+        let mut last: Option<((u16, u32, u16), usize)> = None;
         for (rec, pixel) in tiles[..want].iter().zip(framebuffer.as_chunks::<4>().0) {
             if rec.chr_addr == HD_TILE_NONE {
                 continue;
             }
-            let source = (rec.chr_addr, rec.chr_tile_index);
+            // The content too: a game can write a tile between two pixels of it.
+            let source = (rec.chr_addr, rec.chr_tile_index, rec.content);
             let at = match last {
                 Some((s, at)) if s == source => at,
                 _ => {
@@ -568,5 +569,20 @@ mod tests {
         b.observe(&[0u8; 16], &[HdTileSource::default(); 4], |_| 0);
         assert_eq!(b.tile_count(), 0);
         assert_eq!(b.frame_count(), 0);
+    }
+
+    /// A tile is written over between two pixels of it: one address, two tiles.
+    #[test]
+    fn two_contents_at_one_address_are_two_tiles() {
+        let (fb, mut ts) =
+            synth_frame(&[(0, 0, 0x10, [1, 2, 3, 255]), (1, 0, 0x10, [4, 5, 6, 255])]);
+        for rec in ts.iter_mut().filter(|r| r.content == 1) {
+            if rec.offset_x >= 4 {
+                rec.content = 2;
+            }
+        }
+        let mut b = HdPackBuilder::new([0; 32]);
+        b.observe(&fb, &ts, |addr| u8::try_from(addr / 16).unwrap());
+        assert_eq!(b.tiles.len(), 2);
     }
 }

@@ -3838,20 +3838,29 @@ impl SystemBus {
             let number = u16::from(self.debug_peek_ppu(nt));
             (nt, table_and_row | (number << 4))
         });
+        // Only the ones that still are what waits.
+        let rows = tiles.map(|(_, addr)| [addr, addr | 8].map(|a| self.mapper.ppu_peek(a)));
+        let [cur, next, latch] = self.ppu.waiting_tiles_are(rows);
+        let tiles = [
+            cur.then_some(tiles[0]),
+            next.then_some(tiles[1]),
+            latch.then_some(tiles[2]),
+        ];
         #[cfg(feature = "debug-hooks")]
         self.ppu.set_fetched_addresses(tiles);
         #[cfg(feature = "hd-pack")]
-        self.ppu.set_fetched_tiles(tiles.map(|(_, addr)| {
+        self.ppu.set_fetched_tiles(tiles.map(|tile| {
+            let (_, addr) = tile?;
             let index = self.mapper.chr_phys(addr);
             let bytes = core::array::from_fn(|i| {
                 self.mapper
                     .ppu_peek((addr & 0x1FF0) | u16::try_from(i).unwrap_or(0))
             });
-            (
+            Some((
                 addr,
                 index.map_or(rustynes_ppu::HD_CHR_RAM, |o| o / 16),
                 bytes,
-            )
+            ))
         }));
     }
 
@@ -4970,6 +4979,12 @@ impl PpuBus for PpuBusAdapter<'_> {
         core::array::from_fn(|i| {
             self.mapper
                 .ppu_peek((base & 0x1FF0) | u16::try_from(i).unwrap_or(0))
+        })
+    }
+    fn peek_sprite_tile(&mut self, base: u16) -> [u8; 16] {
+        core::array::from_fn(|i| {
+            self.mapper
+                .ppu_peek_sprite((base & 0x1FF0) | u16::try_from(i).unwrap_or(0))
         })
     }
     fn ppu_write(&mut self, addr: u16, value: u8) {

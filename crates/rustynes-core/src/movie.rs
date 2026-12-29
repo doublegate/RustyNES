@@ -540,29 +540,36 @@ fn write_frames(w: &mut BinWriter, frames: &[FrameInput]) {
 /// billion). Pre-sizing `Vec::with_capacity(frame_count)` from it lets a
 /// 53-byte header claim a multi-gigabyte allocation -- an OOM `DoS` (found by
 /// the `movie` fuzz target). A real stream carries exactly
-/// `frame_count * width` more bytes, so the reservation is capped at what the
-/// remaining input could actually hold: for a valid file this equals
-/// `frame_count` (identical allocation, byte-for-byte the same result), and
-/// for a truncated / hostile one the `r.take(width)` below still fails
-/// cleanly with an EOF error once the real bytes run out.
+/// `frame_count * width` more bytes, so a count that asks for more than remain is
+/// refused before anything is reserved.
 fn read_frames(
     r: &mut BinReader<'_>,
     frame_count: usize,
     width: usize,
     max_decoded: u64,
 ) -> Result<Vec<FrameInput>, MovieError> {
-    // v3.8.3: what they take decoded is bounded too, before the first is. A count the
-    // input does not hold is not weighed: it is a cut file, refused below.
-    let bytes = (frame_count.min(r.remaining() / width) as u64)
-        .saturating_mul(core::mem::size_of::<FrameInput>() as u64);
+    // A count the input does not hold is a cut file.
+    let Some(records) = frame_count
+        .checked_mul(width)
+        .filter(|&n| n <= r.remaining())
+    else {
+        return Err(MovieError::Eof(r.pos() + r.remaining() / width * width));
+    };
+    // v3.8.3: what the frames and their events take decoded is bounded too, before
+    // anything is reserved for either.
+    let mut ahead = r.clone();
+    ahead.take(records).map_err(map_eof)?;
+    let block = ahead.lp_bytes().map_err(map_eof)?;
+    let bytes = (frame_count as u64)
+        .saturating_mul(core::mem::size_of::<FrameInput>() as u64)
+        .saturating_add(movie_extra::decoded_events_bytes(block));
     if bytes > max_decoded {
         return Err(MovieError::TooLarge {
             bytes,
             max: max_decoded,
         });
     }
-    let max_plausible_frames = r.remaining() / width;
-    let mut frames = Vec::with_capacity(frame_count.min(max_plausible_frames));
+    let mut frames = Vec::with_capacity(frame_count);
     for _ in 0..frame_count {
         let rec = r.take(width).map_err(map_eof)?;
         // Format 3: rec = [p1, p2, p3, p4, expansion]. A narrower record
@@ -2856,6 +2863,35 @@ mod tests {
         assert!(matches!(
             Movie::deserialize(&lying),
             Err(MovieError::Eof { .. })
+        ));
+        // The events are beside the frames while they are read, so they count too
+        // (review on #859).
+        let spoken: Vec<_> = (0..100)
+            .map(|i| {
+                let mut frame = FrameInput::new(Buttons::A, Buttons::B);
+                frame.extra = Some(ExtraInput {
+                    microphone: i % 2 == 0,
+                    ..ExtraInput::default()
+                });
+                frame
+            })
+            .collect();
+        let events = movie_extra::encode_events(spoken.iter().map(|f| f.extra.as_ref()));
+        let need = 100 * frame + movie_extra::decoded_events_bytes(&events);
+        assert!(need > 100 * frame, "fixture");
+        let bytes = Movie::new(
+            Region::Ntsc,
+            [7; 32],
+            crate::HardwareOptions::default(),
+            None,
+            StartPoint::PowerOn,
+            spoken,
+        )
+        .serialize();
+        assert!(Movie::deserialize_within(&bytes, need).is_ok());
+        assert!(matches!(
+            Movie::deserialize_within(&bytes, need - 1),
+            Err(MovieError::TooLarge { bytes, .. }) if bytes == need
         ));
         // A day of play is far inside what every caller gets.
         assert!(24 * 60 * 60 * 61 * frame < MAX_DECODED_MOVIE_BYTES);

@@ -931,7 +931,7 @@ fn read_zip_entry<R: std::io::Read + std::io::Seek>(
 fn read_entry(r: impl std::io::Read, claimed: u64, max: u64) -> Option<Vec<u8>> {
     let reserve = usize::try_from(claimed.min(max).min(4 << 20)).unwrap_or(0);
     let mut buf = Vec::with_capacity(reserve);
-    r.take(max + 1).read_to_end(&mut buf).ok()?;
+    r.take(max.saturating_add(1)).read_to_end(&mut buf).ok()?;
     (buf.len() as u64 <= max).then_some(buf)
 }
 

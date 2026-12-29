@@ -66,7 +66,7 @@ use alloc::vec::Vec;
 use crate::bus::VsOut1;
 use crate::nes::Nes;
 use crate::rewind::{REWIND_DEFAULT_KEYFRAME_PERIOD, REWIND_DEFAULT_MAX_BYTES, RewindRing};
-use crate::save_state::{self, SnapshotError};
+use crate::save_state::SnapshotError;
 use rustynes_mappers::RomError;
 
 /// Container magic for the dual-system save-state (see
@@ -276,6 +276,11 @@ impl VsDualSystem {
     pub fn run_frame(&mut self) {
         let start_frame = self.main.frame();
         let start_cycle = self.main.cycle();
+        // A sub console far behind catches up over several calls (v3.8.3): one that had
+        // jammed for a minute and was reset would otherwise run that minute in this one,
+        // and a damaged state could ask for any time at all. In step, it runs a fifth of
+        // this in a frame.
+        let sub_start = self.sub.cycle();
         while self.main.frame() == start_frame {
             if self.main.is_jammed() {
                 break;
@@ -290,11 +295,8 @@ impl VsDualSystem {
             // 2..=8 cycles, so the sub routinely lands AHEAD of the main by
             // a few cycles — a naive `wrapping_sub(..) > 5` then wraps to a
             // huge unsigned value and runs the sub away forever.
-            // The guard bounds it as it bounds main (v3.8.3): a sub console that cannot
-            // catch up must not keep the call from returning.
-            let behind = self.sub.cycle();
             while !self.sub.is_jammed()
-                && self.sub.cycle().wrapping_sub(behind) <= MAX_CYCLES_PER_FRAME
+                && self.sub.cycle().wrapping_sub(sub_start) <= MAX_CYCLES_PER_FRAME
                 && (self.main.cycle() > self.sub.cycle().saturating_add(5)
                     || self.main.frame() > self.sub.frame())
             {
@@ -564,33 +566,6 @@ impl VsDualSystem {
         self.restore_inner(data, true)
     }
 
-    /// Whether two consoles' states stand further apart than the lockstep lets a
-    /// cabinet get: [`Self::run_frame`] ends within an instruction and a DMA of each
-    /// other, and a frame's budget is far more than either. Past that, the console
-    /// behind would run alone until it had caught up, for as long as the numbers say.
-    fn far_apart(main: &[u8], sub: &[u8]) -> bool {
-        let clocks = |state: &[u8]| -> Option<(u64, u64)> {
-            let (_, body) = save_state::parse_header(state).ok()?;
-            let mut at = (None, None);
-            for s in save_state::SectionIter::new(&state[body..]) {
-                let s = s.ok()?;
-                match s.tag {
-                    save_state::tag::BUS => {
-                        at.0 = s.body.first_chunk().map(|b| u64::from_le_bytes(*b));
-                    }
-                    save_state::tag::PPU => at.1 = rustynes_ppu::Ppu::frame_in_snapshot(s.body),
-                    _ => {}
-                }
-            }
-            Some((at.0?, at.1?))
-        };
-        // A state without them is refused by the console it is for.
-        let (Some(main), Some(sub)) = (clocks(main), clocks(sub)) else {
-            return false;
-        };
-        main.0.abs_diff(sub.0) > MAX_CYCLES_PER_FRAME || main.1.abs_diff(sub.1) > 1
-    }
-
     fn restore_inner(&mut self, data: &[u8], quiet: bool) -> Result<(), SnapshotError> {
         // A malformed dual container reports as an unsupported format with
         // the container version we could read (0 when even the header is
@@ -646,14 +621,6 @@ impl VsDualSystem {
         // restores are.
         let mut main_backup = Vec::new();
         self.main.snapshot_core_into(&mut main_backup);
-        // v3.8.3: two consoles too far apart (see `far_apart`). Whether one of them has
-        // jammed, which excuses it, is known only once both are restored, so then the
-        // sub console needs a way back as well.
-        let far = Self::far_apart(main_block, sub_block);
-        let mut sub_backup = Vec::new();
-        if far {
-            self.sub.snapshot_core_into(&mut sub_backup);
-        }
         // Nor are the sound that the host has not taken yet and the debugger's records
         // in a snapshot. Both consoles are restored quietly, and what a loud load does
         // on top follows once nothing can fail (`T-DUALSYSTEM-REFUSED-LOAD-HISTORY`).
@@ -670,26 +637,14 @@ impl VsDualSystem {
                     reason: "it lists a write that has not happened yet".into(),
                 });
             }
-            self.sub.restore_quiet(sub_block)?;
-            if far && !self.main.is_jammed() && !self.sub.is_jammed() {
-                return Err(SnapshotError::SectionInvalid {
-                    tag: "BUS ".into(),
-                    reason: "the two consoles are too far apart".into(),
-                });
-            }
-            Ok(())
+            // Last: when its own block is what fails, it rolls itself back.
+            self.sub.restore_quiet(sub_block)
         })();
         if let Err(e) = restored {
             let main_back = self.main.restore_quiet(&main_backup);
-            let sub_back = if far {
-                self.sub.restore_quiet(&sub_backup)
-            } else {
-                // It rolls itself back when its own block is what failed.
-                Ok(())
-            };
             debug_assert!(
-                main_back.is_ok() && sub_back.is_ok(),
-                "rolling back to their own snapshots failed: {main_back:?} {sub_back:?}"
+                main_back.is_ok(),
+                "rolling back to its own snapshot failed: {main_back:?}"
             );
             self.main.put_unsaved(unsaved.0);
             self.sub.put_unsaved(unsaved.1);

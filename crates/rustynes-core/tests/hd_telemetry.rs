@@ -337,6 +337,7 @@ fn check_prefetched(nes: &mut Nes, rom: &str) {
         nes.step_instruction();
     }
     let whole = nes.hd_tile_source().to_vec();
+    let tiles = nes.hd_tile_contents().to_vec();
     assert!(states.len() > 10, "{rom}: {}", states.len());
     let first = states.len();
     for (n, state) in states.iter().enumerate() {
@@ -353,8 +354,18 @@ fn check_prefetched(nes: &mut Nes, rom: &str) {
             nes.step_instruction();
         }
         let shown = nes.hd_tile_source();
+        // The telemetry counts its tiles anew once it was off: compare the bytes.
+        let same = |i: usize| {
+            let bytes = nes.hd_tile_contents()[usize::from(shown[i].content)];
+            let content = whole[i].content;
+            HdTileSource {
+                content,
+                ..shown[i]
+            } == whole[i]
+                && (shown[i].chr_addr == HD_TILE_NONE || bytes == tiles[usize::from(content)])
+        };
         let wrong: Vec<usize> = (drawn..256)
-            .filter(|&i| shown[i] != whole[i] && !whole[i].is_sprite)
+            .filter(|&i| !whole[i].is_sprite && !same(i))
             .collect();
         assert_eq!(
             wrong, [0usize; 0],

@@ -474,6 +474,13 @@ pub trait Mapper: Send {
         self.ppu_read(addr)
     }
 
+    /// The byte [`Self::ppu_read_sprite`] would return at `addr`, changing nothing (v3.8.3),
+    /// as [`Self::ppu_peek`] is for [`Self::ppu_read`]. A board that has banks of their own
+    /// for sprites answers from those.
+    fn ppu_peek_sprite(&self, addr: u16) -> u8 {
+        self.ppu_peek(addr)
+    }
+
     /// HD-pack tile identity: the ABSOLUTE post-banking offset into CHR-ROM for a
     /// pattern-space address `$0000-$1FFF` (`Some(offset)`), or `None` for CHR-RAM
     /// (content-hashed instead). `tile_index = offset / 16` is the key Mesen uses

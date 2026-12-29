@@ -48,6 +48,11 @@ pub trait PpuBus {
         [0; 16]
     }
 
+    /// [`Self::peek_chr_tile`] for a sprite: what [`Self::ppu_read_sprite`] would read.
+    fn peek_sprite_tile(&mut self, base: u16) -> [u8; 16] {
+        self.peek_chr_tile(base)
+    }
+
     /// v3.1.0 (`T-SPRITE-LIMIT`) — whether a CHR read through
     /// [`Self::ppu_read`] / [`Self::ppu_read_sprite`] has no effect beyond
     /// returning the byte. The "disable sprite limit" option makes extra,

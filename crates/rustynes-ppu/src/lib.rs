@@ -67,8 +67,6 @@ pub use palette_gen::{NtscPaletteParams, generate_base_palette};
 pub use ppu::MASK_WRITE_DELAY;
 #[cfg(feature = "phi2-write-sweep")]
 pub use ppu::OAM2_GATE_LAG;
-#[cfg(feature = "debug-hooks")]
-pub use ppu::ProvBgAddrs;
 #[cfg(feature = "phi2-write-sweep")]
 pub use ppu::RENDER_GATE_LAG;
 #[cfg(feature = "phi2-write-sweep")]
@@ -81,6 +79,8 @@ pub use ppu::SPRITE_REARM_LAG;
 pub use ppu::VBL_SET_DOT;
 pub use ppu::octal_trace;
 pub use ppu::read2007_diag;
+#[cfg(feature = "debug-hooks")]
+pub use ppu::{DrawingMarks, ProvBgAddrs};
 pub use ppu::{
     FRAMEBUFFER_LEN, FRAMEBUFFER_PIXELS, OPEN_BUS_DECAY_DEFAULT_NTSC_CYCLES,
     OPEN_BUS_DECAY_LEGACY_NTSC_CYCLES, OPEN_BUS_DECAY_MAX_NTSC_CYCLES,
