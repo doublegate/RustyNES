@@ -428,6 +428,21 @@ impl RaceStore {
             })
             .collect();
         kept.sort();
+        // v3.8.3: a day's challenge says itself how old it is. Where those stand in the row,
+        // the oldest day goes first: file times are the same for all in a copied folder,
+        // and wrong after a clock that was.
+        let daily = |p: &Path| {
+            p.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.starts_with("challenge-d-"))
+        };
+        let mut days: Vec<PathBuf> = kept.iter().map(|(_, p)| p.clone()).collect();
+        days.retain(|p| daily(p));
+        days.sort();
+        let mut days = days.into_iter();
+        for (_, p) in kept.iter_mut().filter(|(_, p)| daily(p)) {
+            *p = days.next().expect("as many as there are");
+        }
         let excess = (kept.len() + 1).saturating_sub(KEEP_CHALLENGES);
         for (_, old) in kept.iter().take(excess) {
             let _ = std::fs::remove_file(old);
@@ -436,7 +451,8 @@ impl RaceStore {
     }
 
     /// The challenges kept for a ROM that this version can run, newest id
-    /// first.
+    /// first. Several can have one id (another goal, a copy of the game with another
+    /// header): those are in one order on every machine, the general one first.
     #[must_use]
     pub fn challenges(&self, rom_sha256: &[u8; 32]) -> Vec<Arc<Challenge>> {
         let mut found: Vec<Arc<Challenge>> = shown(challenge_files(&self.rom_dir(rom_sha256)))
@@ -445,7 +461,10 @@ impl RaceStore {
             .filter(|c| c.rom_sha256 == *rom_sha256)
             .map(Arc::new)
             .collect();
-        found.sort_by(|a, b| b.id.cmp(&a.id));
+        found.sort_by(|a, b| {
+            let rest = |c: &Challenge| (c.print.clone(), c.goal.clone());
+            b.id.cmp(&a.id).then_with(|| rest(a).cmp(&rest(b)))
+        });
         found
     }
 
