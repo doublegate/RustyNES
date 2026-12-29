@@ -1515,6 +1515,18 @@ check "sha marker: the header reader drains a large piped body (no SIGPIPE under
   "$(set +e; set -o pipefail; n="$(printf '%s\n%s\n' "$body_a" "$big_tail" | agy_body_reviewed_sha)"; echo "$n $?")"
 check "the newest-round reader drains a large piped archive (no SIGPIPE under pipefail)" "NEW 0" \
   "$(set +e; set -o pipefail; n="$(printf '%s\nNEW\n%s\n%s\n%s\n%s\n' "$MARKER" "$AGY_ARCHIVE_SECTION" "$AGY_ARCHIVE_START" "$big_tail" "$AGY_ARCHIVE_END" | agy_body_head "$MARKER"; exit "${PIPESTATUS[0]}")"; echo "$n $?")"
+# Comments from before the writer broke them. One framed by START and END alone, whose archived round
+# quotes the section sentinel: the archive begins at START all the same.
+old_frame="$(printf '%s\n' "$MARKER" NEW "$AGY_ARCHIVE_START" "$AGY_ROUND_MARK" OLD "$AGY_ARCHIVE_SECTION" MORE "$AGY_ARCHIVE_END")"
+check "a section sentinel inside an old archive does not begin it" "NEW" "$(agy_body_head "$MARKER" <<< "$old_frame")"
+check "and the old archive is read whole" "$AGY_ROUND_MARK OLD $AGY_ARCHIVE_SECTION MORE" \
+  "$(agy_body_archive <<< "$old_frame" | paste -sd' ' -)"
+# One whose newest round quotes START above the real section: the archive is what is below that.
+old_quote="$(printf '%s\n' "$MARKER" NEW "$AGY_ARCHIVE_START" REST "$AGY_ARCHIVE_SECTION" "$AGY_ARCHIVE_START" "$AGY_ROUND_MARK" OLD "$AGY_ARCHIVE_END")"
+check "a start sentinel quoted above the section is part of the round" "NEW $AGY_ARCHIVE_START REST" \
+  "$(agy_body_head "$MARKER" <<< "$old_quote" | paste -sd' ' -)"
+check "and none of the round goes into the archive" "$AGY_ROUND_MARK OLD" \
+  "$(agy_body_archive <<< "$old_quote" | paste -sd' ' -)"
 # The writer breaks every sentinel in a review's text, so the readers need no guessing.
 quoting="$(printf '%s\n' "$MARKER" "$AGY_ARCHIVE_SECTION" "$AGY_ARCHIVE_START" "$AGY_ROUND_MARK" "$AGY_ARCHIVE_END" \
   "${AGY_REVIEWED_AT_PREFIX}x -->" "${AGY_REVIEWED_SHA_PREFIX}${sha_b} -->" "<!--agy-round-->" "see \`$AGY_ARCHIVE_END\` there")"
