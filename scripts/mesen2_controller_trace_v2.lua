@@ -1,7 +1,7 @@
 -- Like mesen2_controller_trace.lua but also captures master_clock parity.
 
 local CONFIG = {
-    OUT_PATH    = os.getenv("MESEN2_CTRL_TRACE_OUT") or "/tmp/mesen2_controller_trace_v2.csv",
+    OUT_PATH    = os.getenv("MESEN2_CTRL_TRACE_OUT") or (os.getenv("XDG_RUNTIME_DIR") or os.getenv("HOME") or ".") .. "/mesen2_controller_trace_v2.csv",
     MAX_FRAMES  = tonumber(os.getenv("MESEN2_CTRL_TRACE_MAX_FRAMES") or "60"),
     RESULT_ADDR = tonumber(os.getenv("MESEN2_CTRL_TRACE_RESULT_ADDR") or "0x045F"),
 }

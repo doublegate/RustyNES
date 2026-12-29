@@ -22,7 +22,7 @@
 -- Environment variables (defaults match the RustyNES `irq_trace_fixture`
 -- contract):
 --   MESEN2_IRQ_TRACE_OUT       : output CSV path (default
---                                 /tmp/mesen2_irq_trace.csv)
+--                                 $XDG_RUNTIME_DIR/mesen2_irq_trace.csv)
 --   MESEN2_IRQ_TRACE_MAX_FRAMES: maximum frames to run (default 600)
 --   MESEN2_IRQ_TRACE_BOOT_FRAMES: frames to skip before recording (default 10)
 --   MESEN2_IRQ_TRACE_START_CYCLE: lower-bound CPU cycle below which events
@@ -124,7 +124,7 @@
 -- with a custom debug hook (out of scope for Phase A).
 
 local CONFIG = {
-    OUT_PATH        = os.getenv("MESEN2_IRQ_TRACE_OUT") or "/tmp/mesen2_irq_trace.csv",
+    OUT_PATH        = os.getenv("MESEN2_IRQ_TRACE_OUT") or (os.getenv("XDG_RUNTIME_DIR") or os.getenv("HOME") or ".") .. "/mesen2_irq_trace.csv",
     MAX_FRAMES      = tonumber(os.getenv("MESEN2_IRQ_TRACE_MAX_FRAMES") or "600"),
     BOOT_FRAMES     = tonumber(os.getenv("MESEN2_IRQ_TRACE_BOOT_FRAMES") or "10"),
     START_CYCLE     = tonumber(os.getenv("MESEN2_IRQ_TRACE_START_CYCLE") or "0"),

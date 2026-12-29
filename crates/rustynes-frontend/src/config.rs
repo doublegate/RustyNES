@@ -2677,6 +2677,24 @@ pub struct VsConfig {
     pub dip_set: bool,
 }
 
+/// Why `text` cannot be read as it is, for the log: the settings in `bad`, or else the place
+/// of the error. What the error itself says quotes the line, and the login is kept in this
+/// file too.
+fn why_unread(text: &str, e: &toml::de::Error, bad: &[String]) -> String {
+    if !bad.is_empty() {
+        return format!("left out: {}", bad.join(", "));
+    }
+    let before = e.span().and_then(|at| text.get(..at.start));
+    before.map_or_else(
+        || "it is not a settings file".into(),
+        |before| {
+            let line = before.matches('\n').count() + 1;
+            let column = before.chars().rev().take_while(|&c| c != '\n').count() + 1;
+            format!("error at line {line}, column {column}")
+        },
+    )
+}
+
 impl Config {
     /// Resolve the standard config-file path (e.g. `~/.config/rustynes/config.toml`).
     ///
@@ -2832,15 +2850,15 @@ impl Config {
                 cfg
             }
             Err(e) => {
-                let reason = e.to_string();
                 let Some((mut cfg, bad)) = Self::without_what_does_not_fit(&bytes) else {
+                    let reason = why_unread(&bytes, &e, &[]);
                     return Self::instead_of(path, bytes.as_bytes(), &reason);
                 };
                 // As above, but that nothing is written before the player changes something.
                 cfg.netplay.retire_v370_minted_match_id();
                 // The next save writes the file without them, so a copy is kept; where
                 // none can be made, no save replaces the file.
-                let reason = format!("left out: {}: {reason}", bad.join(", "));
+                let reason = why_unread(&bytes, &e, &bad);
                 let kept = Self::instead_of(path, bytes.as_bytes(), &reason).kept_file;
                 Self {
                     kept_file: kept,
@@ -5801,6 +5819,30 @@ start = "Start"
         assert!(Config::without_what_does_not_fit("[ui]\n").is_none());
         // What is no TOML at all has nothing to keep.
         assert!(Config::without_what_does_not_fit("[ui\n").is_none());
+    }
+
+    /// What the log says of a damaged file has nothing of the file in it but the names of
+    /// settings: the line with the fault may be the one with the login.
+    #[test]
+    fn the_log_quotes_no_value_of_a_damaged_file() {
+        for (text, says) in [
+            ("[retroachievements]\ntoken = s3cret\n", "line 2"),
+            ("[retroachievements]\ntoken = \"s3cret\n", "line 2"),
+            (
+                "[retroachievements]\ntoken = [\"s3cret\"]\n",
+                "retroachievements.token",
+            ),
+            (
+                "[retroachievements]\nenabled = \"s3cret\"\n",
+                "retroachievements.enabled",
+            ),
+        ] {
+            let e = Config::from_text(text).expect_err(text);
+            let bad = Config::without_what_does_not_fit(text).map_or_else(Vec::new, |(_, b)| b);
+            let said = why_unread(text, &e, &bad);
+            assert!(!said.contains("s3cret"), "{said}");
+            assert!(said.contains(says), "{text}: {said}");
+        }
     }
 
     /// The copy holds what the file held, the `RetroAchievements` token included: it is

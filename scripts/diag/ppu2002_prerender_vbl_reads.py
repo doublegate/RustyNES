@@ -1,5 +1,11 @@
+import os
+# The captures and the report: not a fixed name under /tmp, which any local user can
+# create first.
+DIAG = os.path.join(
+    os.environ.get("XDG_RUNTIME_DIR") or os.path.expanduser("~/.cache"), "rustynes-diag"
+)
 rows=[]
-with open('/tmp/RustyNES/s2002.csv') as f:
+with open(os.path.join(DIAG,'s2002.csv')) as f:
     next(f)
     for line in f:
         p=line.strip().split(',')
@@ -25,5 +31,5 @@ any5=[r for r in rows if r[4]&0x20]
 out.append("TOTAL reads with bit5(overflow) set: %d"%len(any5))
 import collections
 out.append("  overflow-set reads by scanline: "+str(dict(collections.Counter(r[2] for r in any5))))
-open('/tmp/RustyNES/an3_out.txt','w').write("\n".join(out)+"\n")
+open(os.path.join(DIAG,'an3_out.txt'),'w').write("\n".join(out)+"\n")
 print("OK")

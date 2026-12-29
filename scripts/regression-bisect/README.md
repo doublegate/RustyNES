@@ -18,7 +18,7 @@ that cost for the next regression.
 
 - **`worktree_overlay.sh`** — helper for the temp-worktree pattern. Use
   when the bisect range pre-dates the harness file's existence: it
-  creates a `/tmp/rustynes-bisect-$$/` worktree at a target commit,
+  creates a `/tmp/rustynes-bisect-XXXXXXXX/` worktree at a target commit,
   copies a harness file from the CURRENT HEAD as untracked, patches
   `crates/rustynes-test-harness/Cargo.toml` to add the feature flag, and
   symlinks `tests/roms/external/` (if present) so the harness can find
@@ -138,7 +138,6 @@ COMMIT=$(git rev-parse HEAD)
     --harness crates/rustynes-test-harness/tests/audio_tests.rs \
     --harness crates/rustynes-test-harness/tests/common/mod.rs \
     --feature 'test-roms = []' <<'OVERLAY_CMDS'
-cd /tmp/rustynes-bisect-$$
 HARNESS_TEST=audio_tests HARNESS_FEATURE=test-roms \
     <repo>/scripts/regression-bisect/bisect_runner.sh
 exit $?

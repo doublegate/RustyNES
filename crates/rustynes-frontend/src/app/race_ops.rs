@@ -923,9 +923,9 @@ impl App {
         self.emu.lock().race.setup()?.challenge.clone()
     }
 
-    fn race_dialog(&self, filter: (&str, &str), dir: &str) -> rfd::FileDialog {
+    fn race_dialog(&self, filter: (&str, &str), dir: &str) -> crate::dialogs::FileDialog {
         let dir = self.data_dir.as_ref().map(|d| d.join(dir));
-        let dialog = rfd::FileDialog::new().add_filter(filter.0, &[filter.1]);
+        let dialog = crate::dialogs::FileDialog::new().add_filter(filter.0, &[filter.1]);
         // Made on first use, as the movie dialogs do: otherwise the dialog opens
         // wherever the program was started.
         match dir.filter(|d| std::fs::create_dir_all(d).is_ok()) {
