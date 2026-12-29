@@ -121,6 +121,24 @@ fn a_submapper_says_whether_there_are_bus_conflicts() {
     }
 }
 
+/// `Color_Dreams`, "Submappers": 1 has no bus conflicts, 2 ANDs. The page would have an
+/// unknown board (0) without them, and says that every released game has them: it keeps them.
+#[test]
+fn a_color_dreams_submapper_1_has_no_bus_conflicts() {
+    for (sub, conflicts) in [
+        (None, true),
+        (Some(0), true),
+        (Some(1), false),
+        (Some(2), true),
+    ] {
+        let mut m = Image::new(11, sub, 8, 16).board();
+        // $8000 holds 0 in bank 0, which a conflict lets nothing through.
+        m.cpu_write(0x8000, 0x52);
+        let want = if conflicts { (0, 0) } else { (2 * 4, 5 * 8) };
+        assert_eq!((m.cpu_read(0x8000), m.ppu_read(0)), want, "{sub:?}");
+    }
+}
+
 /// `$A001` bit 7 clear: "reads from the PRG RAM region [...] return open bus".
 #[test]
 fn a_disabled_mmc3_ram_floats() {

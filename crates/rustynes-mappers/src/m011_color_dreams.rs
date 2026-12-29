@@ -62,6 +62,9 @@ fn nametable_offset(addr: u16, mirroring: Mirroring) -> usize {
 enum BusConflict {
     /// Mapper 11: a 0 from either side wins on every data line.
     And,
+    /// Mapper 11 submapper 1: "circuit board disables PRG-ROM when the CPU is
+    /// writing", so the written value stands.
+    None,
     /// Mapper 144: as mapper 11 on D7-D1; on D0 the ROM always wins, because
     /// the CPU drives it through a resistor.
     RomWinsD0,
@@ -119,6 +122,14 @@ impl ColorDreams {
         })
     }
 
+    /// A board without bus conflicts: mapper 11 submapper 1 (`Color_Dreams.md`,
+    /// "Submappers"; v3.8.3), as some prototypes were.
+    #[must_use]
+    pub fn without_bus_conflicts(mut self) -> Self {
+        self.conflict = BusConflict::None;
+        self
+    }
+
     /// Construct mapper 144, the variant with a resistor on CPU D0.
     ///
     /// # Errors
@@ -174,7 +185,12 @@ impl Mapper for ColorDreams {
             let v = match self.conflict {
                 BusConflict::And => value,
                 BusConflict::RomWinsD0 => value | 0x01,
-            } & conflict;
+                BusConflict::None => value,
+            } & if self.conflict == BusConflict::None {
+                0xFF
+            } else {
+                conflict
+            };
             self.prg_bank = v & 0x03;
             self.chr_bank = (v >> 4) & 0x0F;
         }

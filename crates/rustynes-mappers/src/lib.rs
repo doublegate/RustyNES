@@ -794,7 +794,14 @@ pub fn parse(bytes: &[u8]) -> Result<(Cartridge, Box<dyn Mapper>), RomError> {
         11 => {
             let cd = ColorDreams::new(prg_rom, chr_rom, h.mirroring)
                 .map_err(|e| RomError::InvalidConfig(e.to_string()))?;
-            Box::new(cd)
+            // Submapper 0 is "unknown: default to no bus conflicts for safety", and the
+            // same page says every released game has them. They are kept there, so that
+            // no image without a submapper changes.
+            Box::new(if h.is_nes2 && h.submapper == 1 {
+                cd.without_bus_conflicts()
+            } else {
+                cd
+            })
         }
         13 => {
             let cprom = Cprom::new(prg_rom, h.mirroring)
