@@ -61,7 +61,7 @@ agy_escape_sentinels() {
 AGY_FIND_ARCHIVE='
   { sub(/\r$/, ""); L[++N] = $0 }
   function find_archive(   i, first) {
-    from = start = stop = 0
+    from = start = stop = first = 0
     for (i = 1; i <= N; i++) {
       if (L[i] == sec && !from) from = i
       if (L[i] == s && from && !start) start = i

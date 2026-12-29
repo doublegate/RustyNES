@@ -385,13 +385,15 @@ done < <(jq -r '.[] | [.submitted_at, .html_url] | @tsv' <<< "$cr")
 # A running CheckRun has conclusion "" (not null) and a status; a fresh head may have no rollup.
 # `gh` gives a commit status the time of its posting as `startedAt` and no `completedAt`. For a job
 # only its end counts: one that began before the merge can have ended after it. A time
-# that is not set is "", null or the year 1. A job that did not run has no end to ask for.
+# that is not set is "", null or the year 1. A SKIPPED job did not run and may have no end;
+# then its start is asked for, and only without either is it let through.
 # shellcheck disable=SC2016 # $cut is jq's
 ROLLUP='def rollup: (.statusCheckRollup // [])[]
-  | ((if .context then [.startedAt, .createdAt] else [.completedAt] end) | map(select(. != null and . != "" and (startswith("0001-") | not))) | first // "") as $at
+  | (((.conclusion // "") | ascii_upcase) == "SKIPPED") as $skipped
+  | ((if .context then [.startedAt, .createdAt] elif $skipped then [.completedAt, .startedAt] else [.completedAt] end) | map(select(. != null and . != "" and (startswith("0001-") | not))) | first // "") as $at
   | {n: (.name // .context), w: (.workflowName // ""),
      c: (if $at > $cut then "NOT FINISHED BEFORE THE MERGE"
-         elif $at == "" and $cut != "9999" and ((.conclusion // "") | ascii_upcase | IN("SKIPPED", "NEUTRAL") | not) then "WITHOUT A TIME, SO NOT KNOWN TO BE FROM BEFORE THE MERGE"
+         elif $at == "" and $cut != "9999" and ($skipped | not) then "WITHOUT A TIME, SO NOT KNOWN TO BE FROM BEFORE THE MERGE"
          elif (.conclusion // "") != "" then .conclusion else (.state // .status // "PENDING") end | ascii_upcase)}; '
 for check in "${REQUIRED_CHECKS[@]}"; do
   ci="$(jq -r --arg name "$check" --arg cut "$cutoff" "$ROLLUP"'

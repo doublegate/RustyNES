@@ -636,12 +636,18 @@ merged
 fx pr.json '.statusCheckRollup[1] = {name: "testbench", status: "COMPLETED", conclusion: "SUCCESS", completedAt: "2026-12-12T11:00:00Z"}'
 run 7
 check "a check that ran green after the merge says nothing about it" '[ "$RC" = 1 ] && has "testbench is NOT FINISHED BEFORE THE MERGE"'
-for word in SKIPPED NEUTRAL; do
-  merged
-  fx pr.json --arg w "$word" '.statusCheckRollup[1] = {name: "testbench", status: "COMPLETED", conclusion: $w, completedAt: "0001-01-01T00:00:00Z"}'
-  run 7
-  check "a $word check without a time does not fail a merged PR" '[ "$RC" = 0 ] && ! has FAIL'
-done
+merged
+fx pr.json '.statusCheckRollup[1] = {name: "testbench", status: "COMPLETED", conclusion: "SKIPPED", completedAt: "0001-01-01T00:00:00Z"}'
+run 7
+check "a skipped check without a time does not fail a merged PR" '[ "$RC" = 0 ] && ! has FAIL'
+merged
+fx pr.json '.statusCheckRollup[1] = {name: "testbench", status: "COMPLETED", conclusion: "SKIPPED", startedAt: "2026-12-12T11:00:00Z", completedAt: null}'
+run 7
+check "a check skipped after the merge says nothing about it, though it has no end" '[ "$RC" = 1 ] && has "testbench is NOT FINISHED BEFORE THE MERGE"'
+merged
+fx pr.json '.statusCheckRollup[1] = {name: "testbench", status: "COMPLETED", conclusion: "NEUTRAL", completedAt: null}'
+run 7
+check "a neutral check ran, so without a time it is not known to be from before" '[ "$RC" = 1 ] && has "testbench is WITHOUT A TIME"'
 settings 0
 reset_fixtures
 
