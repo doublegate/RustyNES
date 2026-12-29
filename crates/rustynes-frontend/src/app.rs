@@ -12137,8 +12137,8 @@ impl App {
     /// bound.
     #[cfg(target_arch = "wasm32")]
     fn spawn_web_battery_restore(&self, sha: [u8; 32], said: Option<&'static str>) {
-        let emu = self.emu.clone();
         use crate::web_battery::{Home, Records};
+        let emu = self.emu.clone();
         let shares = emu.lock().nes.as_ref().map_or(0, Nes::shared_save_len) > 0;
         wasm_bindgen_futures::spawn_local(async move {
             let read = async |home: Home| {

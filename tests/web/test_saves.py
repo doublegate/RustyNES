@@ -389,7 +389,7 @@ class Saves(unittest.TestCase):
             ({own: ours[:256], MAIN_UNIT: [0xFF] * 256}, None),
             ({own: ours[:100], MAIN_UNIT: theirs}, "is 100 bytes"),
             ({own: ours[:300]}, "is 300 bytes"),
-            ({own: ours, MAIN_UNIT: theirs[:100]}, "record is 100 bytes"),
+            ({own: ours, MAIN_UNIT: theirs[:100]}, "is not saved: the stored save is 100 bytes"),
         ]:
             with self.subTest(records={k[-14:]: len(v) for k, v in records.items()}):
                 p.page.evaluate(SEED, records)

@@ -217,6 +217,10 @@ mod tests {
         let (mut a, main) = dir.open("a.sav", 0xFF);
         save(&mut a, &main);
         assert_eq!(dir.held(), None);
+        // Cleared by the game, from the zeros an old save has there.
+        let (mut a, _) = dir.open("a.sav", 0);
+        save(&mut a, &[0xFF; 4]);
+        assert_eq!(dir.held(), None);
         assert_eq!(dir.open("b.sav", 0x33).1, [0x33; 4]);
     }
 

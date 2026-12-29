@@ -1508,6 +1508,20 @@ pub(crate) mod tests {
         }
     }
 
+    /// A save of an old version has the memory full of zeros, and the game clears it: nobody
+    /// has used it, so it does not become the record.
+    #[test]
+    fn unused_datach_memory_makes_no_record() {
+        let (mut b, mut store) = (WebBattery::new(), Store::default());
+        let mut nes = datach(1);
+        let game = Home::Game(*nes.rom_sha256());
+        store.0.insert(game.key(), vec![0; 384]);
+        store.open(&mut b, &mut nes);
+        nes.save_data_mut()[..256].fill(0xFF);
+        assert!(b.is_stored(&nes));
+        assert_eq!(b.due(&mut nes, true), []);
+    }
+
     /// The Datach's record cannot be read: the game goes on with its own, and that record
     /// is not written.
     #[test]
