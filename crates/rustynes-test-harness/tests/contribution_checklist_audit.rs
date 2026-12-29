@@ -399,6 +399,62 @@ const GOOD: &str = "\
       **BLOCKED — on something outside this repository.**
 ";
 
+/// Counts and names in documents that the tree itself can answer (v3.8.3; each was wrong
+/// in v3.8.2).
+#[test]
+fn documents_count_what_is_there() {
+    let root = repo_root();
+    let read = |path: &str| {
+        std::fs::read_to_string(root.join(path)).unwrap_or_else(|e| panic!("{path}: {e}"))
+    };
+    let names = |dir: &str, ending: &str| -> Vec<String> {
+        let entries = std::fs::read_dir(root.join(dir)).unwrap_or_else(|e| panic!("{dir}: {e}"));
+        entries
+            .filter_map(|e| e.unwrap().file_name().into_string().ok())
+            .filter(|name| name.ends_with(ending))
+            .collect()
+    };
+
+    let manifest = read("Cargo.toml");
+    let members = manifest.split_once("\nmembers = [").expect("members").1;
+    let members = members.split_once("\n]").expect("the end of members").0;
+    let crates = members.matches("\"crates/").count();
+    let said = format!("The workspace has {crates} crates");
+    assert!(
+        read("docs/architecture.md").contains(&said),
+        "docs/architecture.md must say: {said}"
+    );
+
+    let roms = names("tests/roms/AccuracyCoin/sub-tests", ".nes").len();
+    let licences = read("tests/roms/LICENSES.md");
+    for said in [
+        format!("`AccuracyCoin/sub-tests/` ({roms} `.nes`)"),
+        format!("({roms} in total;"),
+    ] {
+        assert!(licences.contains(&said), "LICENSES.md must say: {said}");
+    }
+
+    let targets = names("fuzz/fuzz_targets", ".rs");
+    let mut named = 0;
+    for path in ["docs/build-and-tooling.md", "fuzz/README.md"] {
+        let text = read(path);
+        for after in text.split("cargo +nightly fuzz run ").skip(1) {
+            let target: String = after
+                .chars()
+                .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+                .collect();
+            if !target.is_empty() {
+                named += 1;
+                assert!(
+                    targets.contains(&format!("{target}.rs")),
+                    "{path} names a fuzz target {target}, which does not exist"
+                );
+            }
+        }
+    }
+    assert!(named > 0, "no document names a fuzz target any more");
+}
+
 #[test]
 fn the_baseline_document_is_clean() {
     let items = parse(GOOD).expect("baseline parses");
