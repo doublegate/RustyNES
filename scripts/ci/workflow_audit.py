@@ -18,6 +18,9 @@ itself would show it before a release:
   * gate-parity       A check that `ci.yml` runs and `run_gates.sh` does not, or runs
                       differently. `GATES_ELSEWHERE` names the ones left out, and why.
 
+  * lost-failure      A self-test whose `check` is the end of a pipe. It runs in a subshell
+                      there, so the failure it notes is gone and the self-test passes.
+
 The files are read as text, with the standard library only: a YAML parser is not on every
 runner, and the shapes read here (`run:` blocks, `ref:` lines, one filter list) are held
 by actionlint. A shape that is not recognised is an error, never "nothing found".
@@ -64,9 +67,18 @@ def run_blocks(text: str) -> list[tuple[int, str]]:
         elif re.match(r"^>[+-]?\d*\s*(#.*)?$", head):
             script = " ".join(line.strip() for line in body)
         else:
-            script = " ".join([head, *(line.strip() for line in body)])
+            script = plain_scalar(" ".join([head, *(line.strip() for line in body)]).strip())
         blocks.append((start, script))
     return blocks
+
+
+def plain_scalar(text: str) -> str:
+    """What YAML makes of a value on one line: without its quotes, or without its comment."""
+    if text[:1] == "'" and (m := re.match(r"'((?:[^']|'')*)'", text)):
+        return m[1].replace("''", "'")
+    if text[:1] == '"' and (m := re.match(r'"((?:[^"\\]|\\.)*)"', text)):
+        return re.sub(r'\\(["\\/])', r"\1", m[1]).replace("\\n", "\n")
+    return re.sub(r"\s+#.*$", "", text)
 
 
 def without_comments(script: str) -> str:
@@ -97,7 +109,9 @@ SAFE_EXPRESSION = re.compile(
 def shell_expressions(name: str, text: str) -> list[str]:
     found = []
     for line, script in run_blocks(text):
-        for expression in re.findall(r"\$\{\{\s*(.*?)\s*\}\}", without_comments(script)):
+        # Comments too: GitHub puts the value in before the shell reads anything, and a line
+        # break in it ends the comment.
+        for expression in re.findall(r"\$\{\{\s*(.*?)\s*\}\}", script):
             if not SAFE_EXPRESSION.match(expression):
                 found.append(
                     f"shell-expression: {name}:{line}: ${{{{ {expression} }}}} is pasted "
@@ -198,6 +212,7 @@ def is_code(ci: str, path: str) -> bool:
 
 # Read by a test of a crate at run time, not compiled in.
 READ_BY_TESTS = (
+    "crates/rustynes-cheevos/vendor/PATCHES.md",
     "docs/user-guide/configuration.md",
     "docs/user-guide/save-states-and-rewind.md",
 )
@@ -218,16 +233,30 @@ def included_files(root: Path) -> set[str]:
     found = {p for p in tracked if re.search(r"(^|/)proptest-regressions/.*\.txt$", p)}
     for source in sorted(p for p in tracked if p.endswith(".rs")):
         text = (root / source).read_text(encoding="utf-8", errors="replace")
-        for m in re.finditer(r"\binclude(?:_str|_bytes)?!\s*\(([^)]*)\)", text):
-            parts = re.findall(r'"([^"]*)"', m[1])
+        text = re.sub(r"(?m)^\s*//.*$", "", text)
+        for m in re.finditer(r"\binclude(?:_str|_bytes)?!\s*\(", text):
+            if re.match(r'\s*concat!\(\s*env!\(\s*"OUT_DIR"', text[m.end() :]):
+                continue  # written by a build script
+            # The strings up to the parenthesis that closes the macro.
+            parts, depth = [], 1
+            for token in re.finditer(r'"([^"]*)"|[()]', text[m.end() :]):
+                depth += {"(": 1, ")": -1}.get(token[0], 0)
+                if not depth:
+                    break
+                if token[1] is not None:
+                    parts.append(token[1])
+            if any("$" in p for p in parts) or not parts:
+                continue  # inside a macro of ours, whose caller gives the name
             base = os.path.dirname(source)
             if "CARGO_MANIFEST_DIR" in parts:
                 parts.remove("CARGO_MANIFEST_DIR")
                 while base and f"{base}/Cargo.toml" not in tracked:
                     base = os.path.dirname(base)
             path = os.path.normpath(os.path.join(base, "".join(parts).lstrip("/")))
-            if parts and path in tracked:
-                found.add(path)
+            if path not in tracked:
+                # Read wrongly, it would be missed without a word.
+                raise ValueError(f"{source}: cannot tell which file {m[0]}{parts} takes in")
+            found.add(path)
     return found
 
 
@@ -351,6 +380,18 @@ def gate_parity(ci: str, gates: str) -> list[str]:
 # ---- main --------------------------------------------------------------------
 
 
+def lost_failures(name: str, text: str) -> list[str]:
+    """`... | check NAME` in a self-test that counts its failures in a variable."""
+    if not re.search(r"(?m)^ *check\(\)", text):
+        return []
+    return [
+        f"lost-failure: {name}: `{line.strip()[:60]}` runs `check` in a subshell; give it its "
+        "input with `< <(...)`"
+        for line in joined_lines(text)
+        if re.search(r"\|\s*check\s", line)
+    ]
+
+
 def audit(root: Path) -> list[str]:
     found: list[str] = []
     workflows = sorted((root / ".github").glob("workflows/*.yml"))
@@ -360,6 +401,8 @@ def audit(root: Path) -> list[str]:
     for path in [*workflows, *actions]:
         text, name = path.read_text(encoding="utf-8"), str(path.relative_to(root))
         found += shell_expressions(name, text) + bare_tags(name, text) + downloads(name, text)
+    for path in sorted([*root.glob("scripts/**/*selftest*.sh"), *root.glob(".github/**/*selftest*.sh")]):
+        found += lost_failures(str(path.relative_to(root)), path.read_text(encoding="utf-8"))
     ci = (root / ".github/workflows/ci.yml").read_text(encoding="utf-8")
     gates = (root / "scripts/release-automation/run_gates.sh").read_text(encoding="utf-8")
     return found + compiled_inputs(root, ci) + prose_tests(root, ci) + gate_parity(ci, gates)

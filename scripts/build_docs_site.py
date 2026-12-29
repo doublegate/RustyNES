@@ -292,10 +292,14 @@ _CSS_COMMENT = re.compile(
     r"""/\*.*?\*/|("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|url\(\s*[^"'\s)][^)]*\))""",
     re.DOTALL | re.IGNORECASE,
 )
-# `url(x)` with or without quotes, and `@import "x"`.
+# `url(x)` with or without quotes, `@import "x"`, and what only looks like them: a comment, and a
+# string that stands anywhere else (`content: "url(...)"` fetches nothing).
+_CSS_STRING = r"""(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)')"""
 _CSS_URL = re.compile(
-    r"""url\(\s*(?:"([^"]*)"|'([^']*)'|([^"')\s]+))\s*\)|@import\s*(?:"([^"]*)"|'([^']*)')""",
-    re.IGNORECASE,
+    rf"url\(\s*(?:{_CSS_STRING}|([^\"')\s]+))\s*\)"
+    rf"|@import(?:\s|/\*.*?\*/)*{_CSS_STRING}"
+    rf"|/\*.*?\*/|{_CSS_STRING.replace('((', '(?:(')}",
+    re.IGNORECASE | re.DOTALL,
 )
 
 
@@ -318,15 +322,10 @@ def _srcset_urls(srcset: str) -> list[str]:
     return urls
 
 
-def _strip(css: str) -> str:
-    """The stylesheet without its comments."""
-    return _CSS_COMMENT.sub(lambda m: m[1] or "", css)
-
-
 def _css_hosts(css: str) -> list[str]:
     """The other hosts a stylesheet fetches from, comments aside."""
     urls = (
-        next(filter(None, m.groups()), "") for m in _CSS_URL.finditer(_strip(css))
+        next(filter(None, m.groups()), "") for m in _CSS_URL.finditer(css)
     )
     return [host for url in urls if (host := _remote_host(url))]
 

@@ -336,6 +336,7 @@ class Stage(unittest.TestCase):
                 self.built(root, root / "out")
             self.assertTrue((root / "elsewhere" / "keep.md").is_file())
 
+    @unittest.skipIf(sys.platform == "win32", "the stub is a shell script")
     def test_replaces_a_handbook_and_nothing_else(self) -> None:
         with tempfile.TemporaryDirectory() as t:
             root = Path(t).resolve()
@@ -437,6 +438,8 @@ class ThirdPartyAssets(unittest.TestCase):
         for text in (
             "/* from https://x.example/ */ a{color:red}",
             "/* url(https://x.example/a.png) */",
+            'a::before{content:"/* url(https://x.example/x.png) */"}',
+            "a::before{content:'@import \"https://x.example/f.css\"'}",
             "a{background:url(../x.png)}",
             "a{background:url('data:image/svg+xml,%3Csvg xmlns=\"http://www.w3.org/2000/svg\"/%3E')}",
         ):

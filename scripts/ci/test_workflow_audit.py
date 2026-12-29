@@ -54,7 +54,6 @@ class ShellExpressions(unittest.TestCase):
     def test_what_the_workflow_itself_sets_is_not(self) -> None:
         for name in ("needs.a.result", "matrix.target", "matrix.b == 'x' && 'y' || 'z'"):
             self.assertEqual(self.found(f'x="${{{{ {name} }}}}"'), 0, name)
-        self.assertEqual(self.found('# "${{ inputs.tag }}" in a comment'), 0)
         self.assertEqual(audit.shell_expressions("w", "        env:\n          T: ${{ inputs.tag }}\n"), [])
 
 
@@ -67,6 +66,17 @@ class BareTags(unittest.TestCase):
             "          ref: ${{ github.event.workflow_run.head_sha }}",
         ):
             self.assertEqual(audit.bare_tags("w", good), [], good)
+
+
+class LostFailures(unittest.TestCase):
+    def test_a_check_at_the_end_of_a_pipe(self) -> None:
+        for call, want in (
+            ("{ build 1; } | check a 0 x", 1),
+            ("build 1 |\\\n  check a 0 x", 1),
+            ("check a 0 x < <(build 1)", 0),
+            ("# build 1 | check a", 0),
+        ):
+            self.assertEqual(len(audit.lost_failures("s", f"check() {{\n  fail=1\n}}\n{call}\n")), want, call)
 
 
 class Downloads(unittest.TestCase):
@@ -96,7 +106,48 @@ class Downloads(unittest.TestCase):
             self.assertEqual(self.found(good), 0, good)
 
 
+class Scalars(unittest.TestCase):
+    def test_a_quoted_command_is_read_as_yaml_reads_it(self) -> None:
+        for line in (
+            '      - run: "cargo test -p new-crate"',
+            "      - run: 'cargo test -p new-crate'",
+            "      - run: cargo test -p new-crate  # why",
+            '        run: "cargo test -p new-crate" # why',
+        ):
+            self.assertEqual([s for _, s in audit.run_blocks(line)], ["cargo test -p new-crate"], line)
+        self.assertEqual(audit.plain_scalar("'it''s'"), "it's")
+
+    def test_an_expression_in_a_comment_is_pasted_in_all_the_same(self) -> None:
+        self.assertEqual(len(audit.shell_expressions("w", step("# ${{ inputs.tag }}\ntrue"))), 1)
+
+
 class CompiledInputs(unittest.TestCase):
+    def files(self, source: str) -> set[str]:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for path, text in {
+                "crates/a/Cargo.toml": "", "crates/a/src/lib.rs": source, "docs/x.txt": "", "crates/a/b.txt": "",
+            }.items():  # fmt: skip
+                (root / path).parent.mkdir(parents=True, exist_ok=True)
+                (root / path).write_text(text)
+            for args in (["init", "-q"], ["add", "-A"]):
+                subprocess.run(["git", "-C", tmp, *args], check=True)
+            return audit.included_files(root)
+
+    def test_every_way_a_file_is_taken_in(self) -> None:
+        for source, want in (
+            ('include_str!("../b.txt")', "crates/a/b.txt"),
+            ('include_bytes!(\n    "../../../docs/x.txt"\n)', "docs/x.txt"),
+            ('include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/x.txt"))', "docs/x.txt"),
+            ('include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/b", ".txt",))', "crates/a/b.txt"),
+        ):
+            self.assertEqual(self.files(source), {want}, source)
+
+    def test_one_that_cannot_be_read_is_an_error_and_not_a_gap(self) -> None:
+        with self.assertRaisesRegex(ValueError, "cannot tell"):
+            self.files('include_str!("../gone.txt")')
+        self.assertEqual(self.files('include!(concat!(env!("OUT_DIR"), "/x.rs"))'), set())
+
     def test_globs(self) -> None:
         for pattern, path, want in (
             ("**", "a/b.c", True),

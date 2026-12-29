@@ -364,9 +364,27 @@ fn our_own_patches_name_both_holders() {
         })
         .collect();
     assert_ne!(ours.len(), 0, "PATCHES.md names no patch of ours");
+    // The holders as the record has them: the quoted values of that key, on one line.
+    let holders = |entry: &str| -> Vec<String> {
+        let line = entry
+            .lines()
+            .find_map(|l| l.trim().strip_prefix("SPDX-FileCopyrightText"))
+            .unwrap_or_default();
+        line.split('"')
+            .skip(1)
+            .step_by(2)
+            .map(str::to_owned)
+            .collect()
+    };
     let listed: Vec<&str> = reuse
         .split("[[annotations]]")
-        .filter(|entry| entry.contains("vendor/patches/0") && entry.contains("DoubleGate"))
+        .filter(|entry| {
+            let holders = holders(entry);
+            entry.contains("vendor/patches/0")
+                && ["RetroAchievements.org", "DoubleGate"]
+                    .iter()
+                    .all(|who| holders.iter().any(|h| h.ends_with(who)))
+        })
         .flat_map(|entry| entry.split('"').filter(|s| s.contains("vendor/patches/0")))
         .map(|path| path.rsplit('/').next().unwrap())
         .collect();

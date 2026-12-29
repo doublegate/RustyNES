@@ -36,14 +36,16 @@ check() {
     fail=1
   fi
 }
+# `check` reads what the stub prints. Not `... | check`: a pipe runs it in a subshell, and
+# its `fail=1` is lost there.
 build() { printf '     cmd LC_BUILD_VERSION\n platform 1\n    minos %s\n      sdk 26.0\n' "$1"; }
 
-{ build 11.0; } | check the_version_agrees 0 "wrote"
+check the_version_agrees 0 "wrote" < <(build 11.0)
 grep -qF "<string>11.0</string>" "${scratch}/out/RustyNES.app/Contents/Info.plist" \
   || { echo "FAIL the plist does not name 11.0"; fail=1; }
-{ build 11.0; build 11.0; } | check both_architectures_agree 0 "wrote"
-{ build 26.0; } | check a_later_system_is_refused 1 "asks for macOS '26.0'"
-{ build 11.0; build 26.0; } | check the_second_architecture_counts 1 "asks for macOS '11.0, 26.0'"
-{ echo "     cmd LC_SEGMENT_64"; } | check no_version_at_all_is_refused 1 "asks for macOS ''"
-{ echo "     cmd LC_OTHER"; echo "    minos 11.0"; } | check another_commands_minos_is_not_it 1 "asks for macOS ''"
+check both_architectures_agree 0 "wrote" < <(build 11.0; build 11.0)
+check a_later_system_is_refused 1 "asks for macOS '26.0'" < <(build 26.0)
+check the_second_architecture_counts 1 "asks for macOS '11.0, 26.0'" < <(build 11.0; build 26.0)
+check no_version_at_all_is_refused 1 "asks for macOS ''" < <(echo "     cmd LC_SEGMENT_64")
+check another_commands_minos_is_not_it 1 "asks for macOS ''" < <(echo "     cmd LC_OTHER"; echo "    minos 11.0")
 exit "${fail}"

@@ -348,6 +348,7 @@ jobs:
             # `include_str!` and fails when one is missing here.
             compiled:
               - 'crates/**/*.txt'
+              - 'crates/rustynes-cheevos/vendor/PATCHES.md'
               - 'tests/**/*.txt'
               - 'tests/roms/epsm/**'
               - 'docs/epsm.md'

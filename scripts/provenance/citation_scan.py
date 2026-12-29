@@ -189,7 +189,7 @@ RECORD_SECTIONS = ("## 1. ", "## 3. ", "## 9. ")
 LINE_COMMENT = {
     ".rs": "//", ".wgsl": "//", ".kt": "//", ".swift": "//",
     ".py": "#", ".sh": "#", ".lua": "--", ".txt": "#", ".tsv": "#",
-    ".js": "//", ".mjs": "//", ".cjs": "//", ".ts": "//", ".c": "//", ".h": "//", ".css": "//",
+    ".js": "//", ".mjs": "//", ".cjs": "//", ".ts": "//", ".c": "//", ".h": "//", ".css": "",
     ".kts": "//", ".yml": "#", ".toml": "#", ".s": ";", ".asm": ";",
 }  # fmt: skip
 
@@ -207,6 +207,22 @@ def tracked_files(root: Path) -> list[str]:
         ):
             keep.append(f)
     return keep
+
+
+# The marks of the languages that have `/* ... */`; CSS has no other comment.
+STARS = ("//", "")
+
+
+def inline_comment(line: str, ext: str) -> tuple[str, bool] | None:
+    """The first `/* ... */` behind code on a line, and whether it ends there. Not one inside a
+    string, such as the glob "src/**/*.ts": the quotes before it are paired. (In Rust and Kotlin a
+    single quote is also a lifetime or a character, so it says nothing there.)"""
+    quotes = '"`' if ext in (".rs", ".kt", ".kts", ".swift") else "\"`'"
+    for m in re.finditer(r"/\*+(.*?)(?:\*/|$)", line):
+        before = line[: m.start()]
+        if before.strip() and not re.search(r"(?:^|\s)//", before) and not any(before.count(q) % 2 for q in quotes):
+            return m[1].strip("* "), m[0].endswith("*/") and len(m[0]) > 3
+    return None
 
 
 def uncomment(line: str) -> str:
@@ -251,15 +267,23 @@ def blocks(path: str, text: str) -> list[tuple[int, str]]:
             elif ext == ".lua" and line.startswith("--[["):
                 piece = line.strip("-[] ")
                 in_long = "]]" not in line
-            elif line.startswith(mark):
+            elif mark and line.startswith(mark):
                 piece = uncomment(line)
-            elif mark == "//" and line.startswith("/*"):
+            elif mark in STARS and line.startswith("/*"):
                 piece = line.strip("*/ ")
                 in_star = "*/" not in line
             elif ext == ".py" and re.match(r'[rRbBfF]?"""', line):
                 piece = line.replace('"""', " ").strip()
                 in_doc = line.count('"""') == 1
-            elif ext not in DATA_EXT and (
+            elif mark in STARS and (inline := inline_comment(line, ext)):
+                # Behind code; it can go on over the next lines.
+                flush()
+                piece, closed = inline
+                if closed:
+                    out.append((n, piece))
+                    continue
+                in_star = True
+            elif ext not in DATA_EXT and mark and (
                 trailing := re.search(rf"\s{re.escape(mark)}[/!#-]*\s*(\S.*)", line)
             ):
                 # A trailing comment stands alone. The space before the marker is what tells it
