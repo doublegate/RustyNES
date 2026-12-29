@@ -449,11 +449,17 @@ impl WebBattery {
     /// not be used (v3.8.3). Call before [`Self::restore`]. Returns whether `sha` is
     /// that game.
     pub fn do_not_share(&mut self, sha: [u8; 32]) -> bool {
-        let waits = matches!(self.state, State::Pending { sha: s, .. } if s == sha);
+        let waits = self.waits_for(&sha);
         if waits {
             self.shared = 0;
         }
         waits
+    }
+
+    /// Whether the game that waits for its record is `sha`'s.
+    #[must_use]
+    pub fn waits_for(&self, sha: &[u8; 32]) -> bool {
+        matches!(&self.state, State::Pending { sha: s, .. } if s == sha)
     }
 
     /// Whether a stored save is still being read. Emulation must not produce

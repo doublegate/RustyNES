@@ -1980,12 +1980,15 @@ impl RustyNesLibretro {
         let stored = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             unit.store(nes, write_file_atomically)
         }));
-        if !matches!(stored, Ok(Ok(()))) {
-            self.log(
-                retro_log_level::RETRO_LOG_ERROR,
-                "could not save the Datach's shared memory",
-            );
-        }
+        let why = match stored {
+            Ok(Ok(())) => return,
+            Ok(Err(e)) => e.to_string(),
+            Err(_) => "an internal error".into(),
+        };
+        self.log(
+            retro_log_level::RETRO_LOG_ERROR,
+            &format!("could not save the Datach's shared memory: {why}"),
+        );
     }
 
     /// Write the FDS disk to its save file if the game has written to it

@@ -12136,7 +12136,8 @@ impl App {
         let emu = self.emu.clone();
         let sharing = emu.lock().nes.as_ref().map(crate::web_battery::Sharing::of);
         wasm_bindgen_futures::spawn_local(async move {
-            let read = crate::wasm_idb::get_battery(sha, sharing.unwrap_or_default()).await;
+            let wanted = || emu.lock().web_battery.waits_for(&sha);
+            let read = crate::wasm_idb::get_battery(sha, sharing.unwrap_or_default(), wanted).await;
             let (stored, trouble) = match read {
                 Ok((stored, trouble)) => (Ok(stored), trouble),
                 Err(why) => (Err(why), None),

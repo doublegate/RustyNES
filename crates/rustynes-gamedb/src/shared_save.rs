@@ -29,20 +29,31 @@ pub struct Share {
 #[derive(Default)]
 struct Sessions {
     begun: u64,
+    /// The newest session of each shared file.
+    newest: BTreeMap<PathBuf, u64>,
     /// The newest session that has written each shared file.
     wrote: BTreeMap<PathBuf, u64>,
 }
 
 impl Sessions {
-    const fn begin(&mut self, len: usize) -> Share {
+    /// The game at `own` has been put together and begins. One that made the shared file
+    /// from its own save has written it, and what an older session still has comes after
+    /// that: written over it, this game's save would look like an old version of the shared
+    /// memory at its next start, and be replaced without a copy.
+    fn begin(&mut self, own: &Path, len: usize, founded: bool) -> Share {
         self.begun += 1;
         let session = self.begun;
+        if founded {
+            self.wrote.insert(shared_path(own), session);
+        }
+        self.newest.insert(shared_path(own), session);
         Share { len, session }
     }
 }
 
 static SESSIONS: Mutex<Sessions> = Mutex::new(Sessions {
     begun: 0,
+    newest: BTreeMap::new(),
     wrote: BTreeMap::new(),
 });
 
@@ -159,28 +170,41 @@ pub fn settle(
     write: impl Fn(&Path, &[u8]) -> io::Result<()>,
 ) -> io::Result<(Option<Vec<u8>>, Share)> {
     let mut sessions = sessions();
-    let (image, shares) = settle_locked(own, mine, len, &write)?;
-    if let Some(image) = image.as_ref().filter(|_| shares) {
+    let start = settle_locked(own, mine, len, &write)?;
+    if let Some(image) = start.image.as_ref().filter(|_| start.shares) {
         note(own, &image[..len], &write);
     }
-    let share = sessions.begin(len);
+    let share = sessions.begin(own, len, start.founded);
     drop(sessions);
-    Ok((image, share))
+    Ok((start.image, share))
 }
 
-/// The save to start with, and whether its shared part is that of the shared file.
+/// What a game starts with.
+struct Start {
+    image: Option<Vec<u8>>,
+    /// The shared part of `image` is that of the shared file.
+    shares: bool,
+    /// The shared file was made from the game's save.
+    founded: bool,
+}
+
+/// Look at the files, and make those that have to be there before the game's own changes.
 fn settle_locked(
     own: &Path,
     mine: Option<&[u8]>,
     len: usize,
     write: &impl Fn(&Path, &[u8]) -> io::Result<()>,
-) -> io::Result<(Option<Vec<u8>>, bool)> {
+) -> io::Result<Start> {
     let shared = read_shared(own, len)?;
     let had = read(&had_path(own), len).ok().flatten();
     let joined = join(mine, shared.as_deref(), had.as_deref(), len);
     let shares = shared.is_some() || joined.found;
     let Some(mine) = mine else {
-        return Ok((joined.image, shares));
+        return Ok(Start {
+            image: joined.image,
+            shares,
+            founded: false,
+        });
     };
     if joined.set_aside {
         let names = (0..COPIES).map(|n| match read(&set_aside_path(own, n), mine.len()) {
@@ -195,7 +219,11 @@ fn settle_locked(
     if joined.found {
         write(&shared_path(own), &mine[..len])?;
     }
-    Ok((joined.image, shares))
+    Ok(Start {
+        image: joined.image,
+        shares,
+        founded: joined.found,
+    })
 }
 
 /// Before a game whose first `len` save bytes are shared reads its `.sav`: make that file
@@ -227,14 +255,14 @@ pub fn take_in(
     if mine.as_ref().is_some_and(|mine| !accepts(mine.len())) {
         return Ok(None);
     }
-    let (image, shares) = settle_locked(own, mine.as_deref(), len, &write)?;
-    if let Some(image) = image.filter(|_| shares) {
+    let start = settle_locked(own, mine.as_deref(), len, &write)?;
+    if let Some(image) = start.image.filter(|_| start.shares) {
         if mine.as_ref() != Some(&image) {
             write(own, &image)?;
         }
         note(own, &image[..len], &write);
     }
-    let share = sessions.begin(len);
+    let share = sessions.begin(own, len, start.founded);
     drop(sessions);
     Ok(Some(share))
 }
@@ -279,8 +307,13 @@ pub fn give_out(
     if there.as_deref() != Some(shared) {
         write(&path, shared)?;
     }
+    // With a later game open these bytes are not noted as what this one last had: that game
+    // began without them and will write over them. They look like progress of its own at this
+    // game's next start then, and are copied.
+    if sessions.newest.get(&path) == Some(&share.session) {
+        note(own, shared, &write);
+    }
     sessions.wrote.insert(path, share.session);
-    note(own, shared, &write);
     drop(sessions);
     Ok(())
 }
@@ -392,6 +425,63 @@ mod tests {
         open(&a).unwrap().unwrap();
         assert_eq!(file(&a), Some(vec![3, 3, 7, 7]));
         assert_eq!(file(&set_aside_path(&a, 0)), Some(vec![4, 4, 7, 7]));
+    }
+
+    /// The late write comes before the later session has written, in both ways a host opens a
+    /// game. What each of the two had is in the shared file or in a copy when both have been
+    /// opened again.
+    #[test]
+    fn a_late_write_before_the_later_session_writes_loses_neither() {
+        // As libretro does: the frontend has the save, and writes it.
+        let settled = |own: &Path| {
+            let mine = file(own);
+            let (image, share) = settle(own, mine.as_deref(), 2, put).unwrap();
+            std::fs::write(own, image.unwrap()).unwrap();
+            share
+        };
+        let taken = |own: &Path| open(own).unwrap().unwrap();
+        for (host, open) in [
+            ("file", &taken as &dyn Fn(&Path) -> Share),
+            ("buffer", &settled),
+        ] {
+            for later_writes in [false, true] {
+                let dir = Dir::new(&format!("datach-late-{host}-{later_writes}"));
+                let (a, b) = (dir.0.join("a.sav"), dir.0.join("b.sav"));
+                // B founds the shared file; A began before that, with erased memory.
+                std::fs::write(&a, [0, 0, 7, 7]).unwrap();
+                std::fs::write(&b, [2, 2, 8, 8]).unwrap();
+                let first = open(&a);
+                let second = open(&b);
+                save(&a, &[1, 1, 7, 7], first);
+                if later_writes {
+                    save(&b, &[3, 3, 8, 8], second);
+                }
+                let last = if later_writes { [3, 3] } else { [2, 2] };
+                assert_eq!(file(&shared_path(&a)), Some(last.to_vec()), "{host}");
+                open(&b);
+                assert_eq!(file(&b), Some([&last[..], &[8, 8]].concat()), "{host}");
+                open(&a);
+                assert_eq!(file(&a), Some([&last[..], &[7, 7]].concat()), "{host}");
+                assert_eq!(file(&set_aside_path(&a, 0)), Some(vec![1, 1, 7, 7]));
+
+                // Both share it now. A's late write is the newest until B writes.
+                let first = open(&a);
+                let second = open(&b);
+                save(&a, &[4, 4, 7, 7], first);
+                assert_eq!(file(&shared_path(&a)), Some(vec![4, 4]));
+                if later_writes {
+                    save(&b, &[5, 5, 8, 8], second);
+                }
+                open(&a);
+                let (now, copy) = if later_writes {
+                    ([5, 5], Some(vec![4, 4, 7, 7]))
+                } else {
+                    ([4, 4], None)
+                };
+                assert_eq!(file(&a), Some([&now[..], &[7, 7]].concat()), "{host}");
+                assert_eq!(file(&set_aside_path(&a, 1)), copy, "{host}");
+            }
+        }
     }
 
     /// Nothing is changed on the way to a failure.

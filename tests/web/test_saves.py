@@ -66,6 +66,23 @@ RECORDS = """async () => {
     return Object.fromEntries(keys.map((k, i) => [k, Array.from(all[i])]));
   } finally { db.close(); }
 }"""
+# Until the page is loaded again its database takes this long to open, in milliseconds.
+SLOW_DATABASE = """(late) => {
+  const open = IDBFactory.prototype.open;
+  IDBFactory.prototype.open = function (...args) {
+    return new Proxy(open.apply(this, args), {
+      get(real, name) {
+        const value = real[name];
+        return typeof value === "function" ? value.bind(real) : value;
+      },
+      set(real, name, value) {
+        real[name] = name === "onsuccess" && value ? (e) => setTimeout(() => value(e), late) : value;
+        return true;
+      },
+    });
+  };
+}"""
+
 SEED = """async (records) => {
   const open = indexedDB.open("rustynes", 1);
   open.onupgradeneeded = () => open.result.createObjectStore("save-states");
@@ -325,6 +342,33 @@ class Saves(unittest.TestCase):
                 troubles = [x for x in p.log if "is not used" in x or "not loaded" in x]
                 self.assertEqual(len(troubles), 1 if said else 0, p.log[-12:])
                 self.assertTrue(said is None or said in troubles[0], troubles)
+
+    @photographed
+    def test_two_datach_games_opened_at_once(self) -> None:
+        """The second is opened while the browser still opens its database for the first. Both
+        have a save from before the shared memory; the one that stays founds it, and nothing is
+        stored for the other, whose save is copied when it is opened again."""
+        roms = [harness.datach_rom(), harness.datach_rom()[:-7] + b"\x01" + bytes([0, 0xC0] * 3)]
+        paths = [self.rom.with_name(f"datach{n}.nes") for n in range(2)]
+        for path, rom in zip(paths, roms, strict=True):
+            path.write_bytes(rom)
+        left, stays = (hashlib.sha256(rom[16:]).hexdigest() + ":battery" for rom in roms)
+        shared = "datach-main-unit:battery"
+        a, b = [0x11] * 384, [0x22] * 384
+        founded = {stays: b, shared: b[:256], f"{stays}:shared": b[:256]}
+        p = self.player("datach")
+        p.page.evaluate(SEED, {left: a, stays: b})
+        p.open()
+        p.page.evaluate(SLOW_DATABASE, 1200)
+        for path in paths:
+            p.page.set_input_files("#rom-input", path)
+            p.page.wait_for_timeout(700)
+        p.page.wait_for_timeout(9000)
+        self.assertEqual(p.page.evaluate(RECORDS), {left: a} | founded)
+        p.open()
+        p.load(paths[0])
+        joined = {left: b[:256] + a[256:], f"{left}:shared": b[:256], f"{left}:before-shared": a}
+        p.until(lambda: p.page.evaluate(RECORDS) == founded | joined, "the records", 20)
 
     def meet(self, host: Player, guest: Player, url: str) -> None:
         """Bring both into one session. A machine busy enough to draw two pictures a second can

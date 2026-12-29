@@ -1200,9 +1200,25 @@ every power-off (it was kept only in save states).
   well. libretro has no file for the first column: the frontend reads the `.srm` into the
   buffer and answers for its length. A shared file that turns bad during a session is not
   written over either.
-- **Two games one after the other.** The game that leaves may still have a write to make
-  when the next one is open. A session that began later and has written counts as the
-  newer: what an older one still has goes into its own file only. Android hands the bytes
+- **Two games one after the other.** The game that leaves (A) may still have a write to make
+  when the next one (B) is open. Every host follows one table, and what either game had is
+  afterwards in the shared record or in a copy:
+
+  | two sessions, late write | the shared one | at A's next start |
+  |---|---|---|
+  | B has founded the shared one from its own save | stays B's | A's own save is copied, then gets the shared bytes |
+  | B has written since | stays B's | the same |
+  | B has only been given the shared bytes, and never writes | takes A's | nothing to copy |
+  | the same, and B writes after A | takes A's, then B's | A's own save is copied, then gets the shared bytes |
+  | two opens at once, B before A's save was read | made or read for B alone | as if A had not been opened |
+  | two opens at once, A's save read first | A's, and B finds it | nothing to copy |
+
+  The desktop, the phones and libretro walk it in `rustynes_gamedb::shared_save`: one lock
+  is held from reading the files to noting the session, so two opens are always one after
+  the other there. In a browser reading, joining and storing are one transaction of the
+  database, which orders two opens and a write that is on its way; for a game that has been
+  left by then nothing is stored. (Without a database, in `localStorage`, all of it happens
+  in one step.) Android hands the bytes
   over when the games change places, unless the new one resumes a state, which brings its
   own; a browser gives the next game the bytes that a refused write still holds.
 - **To go back to a copy**, close the game. Put the copy in the place of the game's own
