@@ -2079,7 +2079,8 @@ fn a_disk_write_that_was_taken_back_leaves_the_file_soon() {
         core.tick_fds_flush();
     }
     assert!(std::fs::read(&file).is_ok_and(|kept| kept == now));
-    assert_eq!(core.fds_filed, [now]);
+    // The later one stays known, for a state of its time may be loaded next.
+    assert_eq!(core.fds_filed, [vec![1, 2, 3], now]);
     let _ = std::fs::remove_file(&file);
 }
 

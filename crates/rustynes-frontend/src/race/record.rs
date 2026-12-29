@@ -239,6 +239,13 @@ impl RunRecord {
         if raw.format < 3 && raw.challenge.as_ref().is_some_and(|c| c.print.is_some()) {
             return Err("print needs format = 3".to_string());
         }
+        if raw.challenge.as_ref().is_some_and(|c| {
+            c.print
+                .as_ref()
+                .is_some_and(|p| c.id.is_none() || !super::challenge::valid_print(p))
+        }) {
+            return Err("the challenge's print does not belong to it".to_string());
+        }
         if raw.interval != interval() {
             return Err("this run record was written by another version".to_string());
         }
@@ -427,6 +434,21 @@ mod tests {
         assert!(text.contains("format = 1\n"), "as every version reads it");
         let with = of.to_toml();
         assert!(with.contains("format = 2\n"));
+        // v3.8.3: with the machine of an online race, and of no other.
+        let mut printed = of.clone();
+        let run_of = printed.challenge.as_mut().expect("set");
+        run_of.print = Some("0f".repeat(16));
+        let good = printed.to_toml();
+        assert!(good.contains("format = 3\n"));
+        assert_eq!(RunRecord::from_toml(&good).as_ref(), Ok(&printed));
+        for (from, to) in [
+            ("print = \"0f", "print = \"0F"),
+            ("id = \"r-ABCD2345\"\n", ""),
+        ] {
+            assert!(good.contains(from), "{from}");
+            let e = RunRecord::from_toml(&good.replacen(from, to, 1)).expect_err(to);
+            assert!(e.contains("does not belong"), "{e}");
+        }
         let old = with.replacen("format = 2", "format = 1", 1);
         let e = RunRecord::from_toml(&old).expect_err("a key format 1 has not");
         assert!(e.contains("needs format = 2"), "{e}");

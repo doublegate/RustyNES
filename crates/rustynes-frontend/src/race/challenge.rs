@@ -675,7 +675,7 @@ fn print_of(nes: &Nes) -> String {
 }
 
 /// Whether `text` can be a [`Challenge::print`].
-fn valid_print(text: &str) -> bool {
+pub(super) fn valid_print(text: &str) -> bool {
     text.len() == 32 && text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 

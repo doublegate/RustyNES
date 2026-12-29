@@ -5180,6 +5180,17 @@ mod tests {
         std::fs::remove_file(&ours).expect("removed");
         c.limit_frames = limit;
         store.keep_challenge(&c).expect("writes");
+        // v3.8.3: two copies of the game with other headers have a challenge each, and
+        // both are counted with the others.
+        for (n, print) in ["0a".repeat(16), "0b".repeat(16)].into_iter().enumerate() {
+            c.print = Some(print);
+            store.keep_challenge(&c).expect("writes");
+            store.keep_challenge(&c).expect("again");
+            let kept = store.challenges(&sha);
+            assert_eq!(kept.len(), KEEP_CHALLENGES, "counted with the others");
+            assert_eq!(kept.iter().filter(|k| k.print.is_some()).count(), n + 1);
+        }
+        c.print = None;
         let kept = store.challenges(&sha);
         assert_eq!(kept.len(), KEEP_CHALLENGES);
         assert_eq!(kept[0].as_ref(), &c, "the newest is first");

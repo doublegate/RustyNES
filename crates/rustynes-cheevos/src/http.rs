@@ -184,6 +184,8 @@ impl HttpTransport {
     /// current (main) thread.
     pub(crate) fn poll_completions(&self) {
         while let Ok(done) = self.completion_rx.try_recv() {
+            // Given up after the worker had it, and answered then.
+            lock(&self.given_up).remove(&done.id);
             self.answer(done.id, &done.body, done.http_status_code);
         }
     }
@@ -600,7 +602,7 @@ mod tests {
         use super::{HttpTransport, Waiting, lock};
         let (asked_tx, asked) = std::sync::mpsc::channel();
         let (go, wait) = std::sync::mpsc::channel::<()>();
-        let http = HttpTransport::with_fetch(Box::new(move |r| {
+        let mut http = HttpTransport::with_fetch(Box::new(move |r| {
             let _ = asked_tx.send(r.url.to_string());
             let _ = wait.recv();
             Ok((Vec::new(), 200))
@@ -631,6 +633,21 @@ mod tests {
             std::thread::yield_now();
         }
         http.give_up(0);
+        assert!(lock(&http.given_up).is_empty());
+        // Nor does one whose answer has come and was not looked at yet.
+        let late = ask("late");
+        let _ = go.send(());
+        // It is there: seen, and put back for the poll.
+        let done = http
+            .completion_rx
+            .recv_timeout(patience)
+            .expect("an answer");
+        let (tx, rx) = std::sync::mpsc::channel();
+        tx.send(done).expect("goes in");
+        http.completion_rx = rx;
+        http.give_up(late);
+        assert_eq!(lock(&http.given_up).len(), 1);
+        http.poll_completions();
         assert!(lock(&http.given_up).is_empty());
     }
 

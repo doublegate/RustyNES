@@ -491,8 +491,10 @@ refused by whoever checks it, with the reason. A file with a fingerprint says `f
 which v3.8.2 and earlier do not open. A file that says it is of `format = 2`,
 which v3.8.1 and earlier do not open; any other is still of format 1. The same goes for
 the run record of a challenge's run, which names the challenge. An older version does not
-read such a record. Nor does it replace it: v3.8.2 raised the emulation epoch, and only a
-version of the same epoch writes a run's record anew.
+read such a record. Nor does it replace it, if its emulation epoch is another one: only a
+version of the same epoch writes a run's record anew. Two versions of one epoch that are
+used on the same folder can: the older one then writes the record without what it does not
+know, and a run of an online challenge loses the machine it was for.
 
 The machine in a file says which console the two of you play on, and cannot help anyone:
 one with Game Genie codes, a CPU overclock or extra scanlines is refused, and so is any

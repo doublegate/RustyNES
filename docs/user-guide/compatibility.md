@@ -79,7 +79,7 @@ that is not among them, it does not load, and the status bar says
   (**Tools → Game Data → ROM Database**). It works for every cartridge
   except those with screen memory of their own. On Android and iOS it is a
   setting of the game ("Four screens"), and in RetroArch the core option
-  **Mirroring**.
+  **Screen Memory → Four Screens**; restart the game after it.
 - **MMC5A** — **View → Settings… → Emulation → MMC5A (mapper 5)** runs
   mapper 5 games on the later MMC5A chip, with its hardware timer. Off by
   default; no released game needs it.

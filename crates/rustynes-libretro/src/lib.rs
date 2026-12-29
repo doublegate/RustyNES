@@ -1995,7 +1995,8 @@ impl RustyNesLibretro {
                 return;
             }
             if let Some(at) = known {
-                self.fds_filed.truncate(at);
+                // The later ones stay known: a state of theirs may be loaded next.
+                self.fds_filed.remove(at);
             } else if self.fds_filed.len() == FDS_FILED {
                 self.fds_filed.remove(0);
             }
