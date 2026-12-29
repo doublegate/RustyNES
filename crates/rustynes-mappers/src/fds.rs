@@ -582,6 +582,11 @@ fn side_wire_len(blocks: &[(usize, usize)]) -> usize {
 /// A mark counts after a whole block at any distance, and elsewhere only after
 /// the shortest gap the format allows. A data block takes its length from the
 /// header right before it, never from one on the other side of damage.
+///
+/// One without a header there, an orphan, is its code byte alone. It stays on the track
+/// when what was before it is overwritten, so it counts (v3.8.3), but for one case: if the
+/// last whole block before it is a header, that one's data is lost, and in a file without
+/// gaps the orphan would be taken for them.
 fn whole_wire_blocks(wire: &[u8]) -> Vec<(usize, usize)> {
     let mut blocks = Vec::new();
     let (mut pos, mut raw_len, mut zeros, mut gap_needed) = (0usize, 0usize, 0usize, 0usize);
@@ -594,10 +599,10 @@ fn whole_wire_blocks(wire: &[u8]) -> Vec<(usize, usize)> {
         }
         let start = pos + 1;
         let mut size = pending_file_size;
-        // After damage a data block has lost its header, and so its length. (On an
-        // undamaged side a headerless one is how that disk was made.)
-        let orphan = gap_needed > 0 && size.is_none() && wire.get(start) == Some(&0x04);
-        let declared = if byte == WIRE_START_MARK && zeros >= gap_needed && !orphan {
+        let mispaired = size.is_none()
+            && wire.get(start) == Some(&0x04)
+            && blocks.last().is_some_and(|&(at, _)| wire[at] == 0x03);
+        let declared = if byte == WIRE_START_MARK && zeros >= gap_needed && !mispaired {
             fds_block_len(&wire[start..], &mut size)
         } else {
             None
@@ -639,9 +644,22 @@ fn in_disk_order(codes: &[u8]) -> bool {
     codes.strip_prefix(&[0x01, 0x02]).is_some_and(are_files)
 }
 
-/// Whether block codes are those of whole files: pairs of a header and its data.
+/// Whether block codes are those of whole files: pairs of a header and its data. Data
+/// without a header may lie among them, left by a file that is gone.
 fn are_files(codes: &[u8]) -> bool {
-    codes.len().is_multiple_of(2) && codes.chunks(2).all(|pair| pair == [0x03, 0x04])
+    let mut rest = codes;
+    while let Some(next) = rest
+        .strip_prefix(&[0x03, 0x04])
+        .or_else(|| rest.strip_prefix(&[0x04]))
+    {
+        rest = next;
+    }
+    rest.is_empty()
+}
+
+/// How many whole files block codes have.
+fn whole_files(codes: &[u8]) -> usize {
+    codes.windows(2).filter(|w| *w == [0x03, 0x04]).count()
 }
 
 /// Move a wire position saved by v4 or v5 (shorter gaps, [`LEGACY_WIRE_GAPS`])
@@ -2037,7 +2055,8 @@ impl Fds {
     ///   [`parse_fds`] looks for, or the saved file would not load;
     /// - its blocks come in the documented order (the disk-info block first, the
     ///   file-amount block, then pairs of 3 and 4). A disk with an order of its
-    ///   own may keep it, and add files after it;
+    ///   own may keep it, and add files after it. Data without a header, which a
+    ///   grown file leaves of the one it ran into, may lie among the files;
     /// - every block is complete and passes its CRC ([`whole_wire_blocks`]);
     /// - the files the file-amount block promises are there, unless the old
     ///   image lacked them too.
@@ -2079,10 +2098,12 @@ impl Fds {
             Some(&(at, _)) if codes[1] == 0x02 => usize::from(self.wire[at + 1]),
             _ => 0,
         };
-        let files = |blocks: &[(usize, usize)], from: &[u8]| {
-            blocks.iter().filter(|b| from[b.0] == 0x04).count()
-        };
-        if files(&blocks, &self.wire) < promised.min(files(&old_blocks, old)) {
+        // Data without a header is no file, but a disk of its own order may count it.
+        let data =
+            |codes: &[u8]| -> usize { codes.iter().map(|&code| usize::from(code == 0x04)).sum() };
+        if whole_files(&codes) < promised.min(whole_files(&old_codes))
+            || data(&codes) < promised.min(data(&old_codes))
+        {
             return Err("a file the disk promises is damaged or missing");
         }
         let mut side = old.to_vec();
@@ -2186,7 +2207,12 @@ impl Fds {
     fn note_block_byte(&mut self, byte: u8, is_crc: bool) {
         self.block_write = match (is_crc, self.block_write) {
             (true, BlockWrite::Open) => BlockWrite::HalfCrc,
-            (true, BlockWrite::HalfCrc) => BlockWrite::Closed,
+            (true, BlockWrite::HalfCrc) => {
+                // The program may go on in write mode, and be cut off in the next one.
+                self.block_write = BlockWrite::Closed;
+                let _ = self.take_side();
+                return;
+            }
             // Zeros before a start mark are gap, and inside a block change nothing.
             (false, now) if byte == 0x00 => now,
             (false, _) => BlockWrite::Open,
@@ -2207,6 +2233,17 @@ impl Fds {
             BlockWrite::Open | BlockWrite::HalfCrc => BlockWrite::Broken,
             now => now,
         };
+    }
+
+    /// A start mark is about to be written, with `register` the CRC before it. If a program
+    /// sends its CRCs as data and never leaves write mode, only this ends its last block:
+    /// the register is 0 there, and through the zeros of the gap. It can be 0 inside a block
+    /// as well, whose bytes then are no whole block, and nothing is taken.
+    fn close_before_a_mark(&mut self, register: u16) {
+        if self.block_write == BlockWrite::Open && register == 0 {
+            self.block_write = BlockWrite::Closed;
+            let _ = self.take_side();
+        }
     }
 
     /// Advance the disk-write engine by one byte: send a byte to the medium and
@@ -2232,6 +2269,7 @@ impl Fds {
     /// disk holds: the block's length, and which blocks after it are still whole.
     fn store_byte(&mut self) {
         let is_crc = self.control & 0x10 != 0;
+        let register = self.crc;
         let finishing = is_crc && self.motor_on && self.block_write == BlockWrite::Open;
         if finishing && !self.write_protected && !self.has_room() {
             self.run_to_the_end();
@@ -2247,6 +2285,9 @@ impl Fds {
         // With the motor off the flag and its IRQ still run ("motor state is
         // irrelevant"; some programs time frames with them), but the disk does
         // not turn, so nothing reaches it.
+        if self.motor_on && !is_crc && byte == WIRE_START_MARK {
+            self.close_before_a_mark(register);
+        }
         if self.motor_on && self.put_wire_byte(byte) {
             self.note_block_byte(byte, is_crc);
         }
@@ -6525,7 +6566,7 @@ mod tests {
             let codes: Vec<u8> = blocks.iter().map(|&(at, _)| side[at]).collect();
             proptest::prop_assert!(in_disk_order(&codes) && blocks[0].1 == 56);
             let count = usize::from(side[57]);
-            proptest::prop_assert!((codes.len() - 2) / 2 >= count.min(6));
+            proptest::prop_assert!(whole_files(&codes) >= count.min(6));
             proptest::prop_assert_eq!(payloads(&side, &blocks), payloads(&damaged, &whole_wire_blocks(&damaged)));
             let whole = whole_wire_blocks(&build_side_wire(&side));
             proptest::prop_assert_eq!(whole.len(), blocks.len());
@@ -7419,6 +7460,149 @@ mod tests {
         fds.cpu_write(0x4025, 0x21);
         delay_ms(&mut fds, 12); // over the next header
         assert_eq!(fds.disk_image_bytes()[57], 0x00);
+    }
+
+    /// Send `blocks` one after the other without leaving write mode: the gap and the marks
+    /// go out as data. The CRC comes from the controller (`$4025.D4`), or, with `own_crc`,
+    /// from the program, as data too. Stops after the last byte sent.
+    fn send_blocks_in_one_go(fds: &mut Fds, blocks: &[&[u8]], own_crc: bool, stop: usize) {
+        fds.cpu_write(0x4025, 0x21);
+        delay_ms(fds, 10);
+        fds.cpu_write(0x4024, 0x00);
+        fds.cpu_write(0x4025, 0x61);
+        let send = |fds: &mut Fds, byte| {
+            wait_flag(fds);
+            fds.cpu_write(0x4024, byte);
+        };
+        for (n, block) in blocks.iter().enumerate() {
+            let last = n + 1 == blocks.len();
+            for _ in 0..if n == 0 { 0 } else { WIRE_BLOCK_GAP } {
+                send(fds, 0x00);
+            }
+            let end = if last { stop } else { block.len() };
+            for &b in core::iter::once(&WIRE_START_MARK).chain(&block[..end]) {
+                send(fds, b);
+            }
+            if last {
+                break;
+            }
+            if own_crc {
+                for b in fds_block_crc(WIRE_START_MARK, block).to_le_bytes() {
+                    send(fds, b);
+                }
+            } else {
+                wait_flag(fds);
+                fds.cpu_write(0x4024, 0x00);
+                fds.cpu_write(0x4025, 0x71);
+                run_cycles(fds, 2 * DISK_BYTE_CYCLES);
+                fds.cpu_write(0x4025, 0x61);
+            }
+        }
+    }
+
+    #[test]
+    fn a_program_that_never_leaves_write_mode_keeps_the_blocks_it_finished() {
+        // `T-FDS-WRITE-CORNERS`: what was written is on the track, whatever comes after.
+        // The file is written again, and a second one is cut off at each of its bytes.
+        let data = [[0x04].as_slice(), &[0xE5; 20]].concat();
+        let (first, second) = (file_header(7, 20), file_header(8, 3));
+        for own_crc in [false, true] {
+            for stop in 0..second.len() {
+                let mut fds = make_files_device(&[&[0xA1; 20]], &[]);
+                let want = make_files_device(&[&[0xE5; 20]], &[]);
+                let mut want = want.disk_image_bytes();
+                want[58..74].copy_from_slice(&first);
+                bios_start(&mut fds);
+                bios_read_block(&mut fds, 56);
+                bios_read_block(&mut fds, 2);
+                send_blocks_in_one_go(&mut fds, &[&first, &data, &second], own_crc, stop);
+                fds.cpu_write(0x4025, 0x26);
+                let what = format!("own CRC {own_crc}, {stop} bytes");
+                assert!(fds.disk_image_bytes() == want, "{what}");
+                assert!(
+                    fds.take_disk_save_refusal().is_some() || stop == 0,
+                    "{what}"
+                );
+            }
+        }
+    }
+
+    /// The codes and lengths of the blocks in side A of the disk image.
+    fn image_blocks(fds: &Fds) -> Vec<(u8, usize)> {
+        let side = fds.disk.side(0);
+        let blocks = parse_side_blocks(side).into_iter();
+        blocks.map(|(at, len)| (side[at], len)).collect()
+    }
+
+    #[test]
+    fn a_shorter_rewrite_leaves_a_data_block_without_a_header() {
+        // A disk of its own order ends in a data block with no header. The file before it
+        // is written again, shorter: its old end stays behind it, and so does the block.
+        let mut side = make_files_device(&[&[0xB2; 900]], &[])
+            .disk
+            .side(0)
+            .to_vec();
+        let end = 58 + 16 + 901;
+        side[end] = 0x04;
+        let mut fds = Fds::new(parse_fds(&side).unwrap(), &dummy_bios()).unwrap();
+        let before = [(1, 56), (2, 2), (3, 16), (4, 901), (4, 1)];
+        assert_eq!(image_blocks(&fds), before, "fixture");
+        assert_eq!(rewrite_file(&mut fds, 0, 9, 121), (true, false));
+        assert_eq!(fds.take_disk_save_refusal(), None);
+        assert_eq!(
+            image_blocks(&fds),
+            [(1, 56), (2, 2), (3, 16), (4, 10), (4, 1)]
+        );
+        // Put in again, the track still has it.
+        fds.set_disk_side(None);
+        fds.set_disk_side(Some(0));
+        assert_eq!(whole_wire_blocks(&fds.wire).len(), 5);
+    }
+
+    #[test]
+    fn a_file_grows_into_the_gap_before_a_data_block_without_a_header() {
+        // Two files, the second empty. The first one grows over the second one's header:
+        // short of the empty data block, into it, and past it.
+        let device = || {
+            let mut fds = make_files_device(&[&[0xA1; 20], &[]], &[]);
+            // One file is to be left, as the BIOS counts before it writes.
+            bios_start(&mut fds);
+            bios_read_block(&mut fds, 56);
+            bios_write_block(&mut fds, &[0x02, 0x01]);
+            assert_eq!(fds.take_disk_save_refusal(), None);
+            fds
+        };
+        // From the end of the file as it is to the mark of the empty block.
+        let blocks = whole_wire_blocks(&device().wire);
+        let room = blocks[5].0 - 1 - (blocks[3].0 + 21 + 2);
+        for (more, orphan) in [
+            (room - WIRE_BLOCK_GAP + 1, true),
+            (room - 10, true),
+            // The BIOS lets the write run on for half a millisecond, four zeros after the
+            // CRC: that is enough for the mark.
+            (room - 1, false),
+            (room, false),
+            (room + 4, false),
+            (room + 40, false),
+        ] {
+            let mut fds = device();
+            let size = 20 + more;
+            assert!(rewrite_file(&mut fds, 0, size, 121).0, "{more}");
+            assert_eq!(fds.take_disk_save_refusal(), None, "{more} of {room}");
+            let mut want = vec![(1, 56), (2, 2), (3, 16), (4, 1 + size)];
+            if orphan {
+                want.push((4, 1));
+            }
+            assert_eq!(image_blocks(&fds), want, "{more} of {room}");
+            let side = fds.disk.side(0);
+            assert!(side[75..75 + size].iter().all(|&b| b == 0xE5), "{more}");
+        }
+        // With the second file still promised, its loss is no save.
+        let mut fds = make_files_device(&[&[0xA1; 20], &[]], &[]);
+        let before = fds.disk_image_bytes();
+        rewrite_file(&mut fds, 0, 20 + room - 1, 121);
+        assert!(fds.take_disk_save_refusal().is_some());
+        assert!(fds.disk_image_bytes() == before);
     }
 
     #[test]

@@ -659,6 +659,52 @@ unanswered questions". No test ROM reaches it. Games set this bit for rests, so 
 wrong choice would be heard widely; the model keeps the halt. A recording of
 `$4090` and `$4092` with the bit set, on hardware, would settle it.
 
+### The corners of a disk write (`T-FDS-WRITE-CORNERS`, v3.8.3)
+
+What a program gets that does not write as the BIOS does, or that damages the disk. Brad
+Taylor's *FDS technical reference* (nesdev.org) says enough of what the drive does to decide
+it: the pulses are recorded as they come; "there is no size limit to any GAP period", and a
+gap ends at the first 1 bit; "there really is no mechanism implemented" that marks where a
+block's data end, so its length comes from the block itself; the adapter "always ignores the
+first 488 bits (aprox.)" after a block, because a write starts and ends between two pulses;
+and nothing removes what lies behind the last write.
+
+| Corner | The track | Now | Before |
+| --- | --- | --- | --- |
+| A program stays in write mode from block to block and is cut off in one | has the blocks it finished | the side is taken as each block ends: at the second byte of a CRC the controller sends, or, if the program sends its own, at the next start mark | the blocks written since write mode began were lost with the last one |
+| A shorter rewrite before a data block without a header | still has that block | it stays in the image | dropped, if damage lay before it |
+| A file grows over the next one's header, into the gap before its empty data block | has the file, and that block if the write stopped short of it | both are in the image, or the file alone. The BIOS writes on for 0.5 ms after a block, four zeros past the CRC, which counts as reaching it | the whole save was refused |
+| `disk_dirty` is set before the image changes | (a host's matter) | unchanged: it makes a host try again when a game is closed inside a write | the same |
+| `$4023.D1` = 0 sets the volume envelope's disable bit | (not the disk) | unchanged; see below | the same |
+
+Each has a red test in `fds.rs`: `a_program_that_never_leaves_write_mode_keeps_the_blocks_it_finished`,
+`a_shorter_rewrite_leaves_a_data_block_without_a_header` and
+`a_file_grows_into_the_gap_before_a_data_block_without_a_header`.
+
+**What a `.fds` image cannot hold.** It has no gaps, marks or CRCs: a reader finds each block
+from the ones before it.
+
+- **Leftover bytes** of a block that was partly overwritten are not in the image. On the track
+  a reader meets them and fails there; after the disk is put in again it finds the next whole
+  block instead. That is kinder than the disk, and stays: the files behind were not harmed.
+- **A header whose data are damaged**, with a data block of no header behind it: in a file the
+  two would make a pair. That data block alone is left out, and since the header then has no
+  data the side is refused, as before.
+- **A block inside the 488 ignored bits.** The adapter would miss its mark. Here a block
+  counts at any distance from a whole one, as it did, because the disk does hold it.
+
+A disk that cannot be stored still never overwrites the save of before.
+
+**`$4023.D1` clear and the volume envelope.** TakuikaNinja's FDS-Audio-Registers on a Twin
+Famicom (forum thread 26313, April 2026) shows `$4090` at 0 while the bit is clear, and a note
+that stays silent when it is set again after more than about 1/20 s. That supports the gain of
+0 and that no envelope brings it back. That it is the disable bit of `$4080` which does this
+is the author's guess ("being forced to $80 or some other value"), which the wiki repeats with
+"likely". The model keeps it: with the gain at 0 the two differ only for an envelope that
+rises, and none was tried. The thread "Copy protection methods on FDS disks" and the drive's
+pinout page (`$4025.D0` "seems to forcefully [...] disable the write logic", marked TODO by its
+editor) were not used.
+
 ### EEPROM battery round trip (Datach / 24C02)
 
 **Added: `eeprom_battery_round_trip.rs`** (synthetic, default build). The game's

@@ -91,6 +91,6 @@ the epoch branch, which lands with emulation epoch 16; the others are on the mai
 | `T-HDPACK-RESTORE-PREFETCH` | built | The waiting tiles are named again after a load | no |
 | `T-DUALSYSTEM-REFUSED-LOAD-HISTORY` | built | A refused load keeps both consoles' histories | no |
 | `T-EPOCH15-FOLLOWUPS` | built, but for one item | An ADC on a kept place can still come out a page off: the byte does not say which way, and the nearer is taken (`stack_follow.rs`) | no |
-| `T-FDS-WRITE-CORNERS` | open | Carried. Each corner is a choice about a damaged disk that no document makes and the BIOS never reaches; the image of before stays whole. The mark that the disk has changed is set early on purpose, so that a host tries again when a game is closed inside a write | would |
+| `T-FDS-WRITE-CORNERS` | done | Brad Taylor's *FDS technical reference* says what the drive records, which decides the first three (`docs/accuracy-ledger.md`, "The corners of a disk write"). The mark that the disk has changed is set early on purpose, so that a host tries again when a game is closed inside a write; `$4023.D1` stays as it is, on a hardware test | programs that write so |
 | NSF2's timer interrupt and non-returning INIT | built | Also the suppressed PLAY and the program's length | such tunes |
 | `$4083` bit 7 of the Disk System | open | The documents contradict each other (`docs/accuracy-ledger.md`); it needs a recording from the machine | would |
