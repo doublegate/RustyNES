@@ -633,7 +633,20 @@ SPDX-FileComment = "rcheevos v12.5.0 (https://github.com/RetroAchievements/rchee
 path = "crates/rustynes-cheevos/vendor/patches/**"
 SPDX-FileCopyrightText = "2018 RetroAchievements.org"
 SPDX-License-Identifier = "MIT"
-SPDX-FileComment = "The changes applied to the vendored rcheevos v12.5.0, backported from upstream commits under upstream's licence, except 0005 and 0015 to 0017, which are RustyNES's own and offered under the same licence. Authors and commits: vendor/PATCHES.md."
+SPDX-FileComment = "The changes applied to the vendored rcheevos v12.5.0, backported from upstream commits under upstream's licence. Those of RustyNES's own have an entry of their own below. Authors and commits: vendor/PATCHES.md."
+
+# Changes of ours to rcheevos (vendor/PATCHES.md, "Source: RustyNES"), offered under its
+# licence. The lines around a change are upstream's, so both holders are named.
+[[annotations]]
+path = [
+  "crates/rustynes-cheevos/vendor/patches/0005-rustynes-null-definition-guard.patch",
+  "crates/rustynes-cheevos/vendor/patches/0015-rustynes-retry-record-leak.patch",
+  "crates/rustynes-cheevos/vendor/patches/0016-rustynes-copy-memrefs-error-check.patch",
+  "crates/rustynes-cheevos/vendor/patches/0017-rustynes-float-out-of-range.patch",
+]
+SPDX-FileCopyrightText = ["2018 RetroAchievements.org", "2026 DoubleGate"]
+SPDX-License-Identifier = "MIT"
+SPDX-FileComment = "RustyNES's own changes to the vendored rcheevos v12.5.0, offered under rcheevos's MIT licence; the context lines are upstream's. See vendor/PATCHES.md."
 
 [[annotations]]
 path = ["crates/rustynes-cheevos/vendor/rcheevos/src/rhash/md5.c", "crates/rustynes-cheevos/vendor/rcheevos/src/rhash/md5.h"]

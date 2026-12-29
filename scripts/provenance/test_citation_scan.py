@@ -137,6 +137,14 @@ class Scan(unittest.TestCase):
             "scripts/a.py": '"""Title.\n\nported from\nMesen2\n"""\n',
             "android/a.kt": "/**\n * ported from\n * Mesen2\n */\n",
             "ios/a.swift": "/// ported from Mesen2\n",
+            "crates/x/web/sw.js": "// ported from Mesen2\n",
+            "scripts/a.mjs": "/* ported from\n * Mesen2 */\n",
+            "services/hosted/src/a.ts": "// ported from Mesen2\n",
+            "fuzz/fuzz_targets/a.rs": "// ported from Mesen2\n",
+            "examples/scripts/a.lua": "-- ported from Mesen2\n",
+            "tests/web/a.py": "# ported from Mesen2\n",
+            "tests/roms/x/a.s": "; ported from Mesen2\n",
+            ".github/workflows/a.yml": "# ported from Mesen2\n",
         }.items():
             self.put(name, text)
             self.assertIn((name, "Mesen"), self.found(), name)
@@ -418,23 +426,46 @@ class Scan(unittest.TestCase):
         self.assertEqual(rc, 1)
         self.assertIn("crates/x/src/a.rs:1: [puNES]", out)
         self.assertIn("DO NOT reword or delete", out)
-        self.assertEqual(self.check("crates/x/src/a.rs\tpuNES\topen\twhy\n")[0], 0)
+        self.assertEqual(self.check("crates/x/src/a.rs\tpuNES\t1\topen\twhy\n")[0], 0)
+
+    def test_another_citation_in_a_reviewed_file_is_a_new_question(self) -> None:
+        for name in ("row", "second", "tight"):  # the files section 1 names
+            self.put(f"crates/x/src/{name}.rs", "// Provenance: from FCEUX (GPL).\nfn a() {}\n")
+        self.put("bare.rs", "// Provenance: from GeraNES (GPL).\nfn a() {}\n")
+        one = "// Ported from puNES.\nfn a() {}\n"
+        self.put("crates/x/src/a.rs", one)
+        line = "crates/x/src/a.rs\tpuNES\t1\tcomparison\twhy\n"
+        self.assertEqual(self.check(line)[0], 0)
+        self.put("crates/x/src/a.rs", one + "// The table is copied from puNES.\nfn b() {}\n")
+        rc, out = self.check(line)
+        self.assertEqual(rc, 1)
+        self.assertIn("2 citation(s) of puNES now, and 1 were reviewed", out)
+        self.assertIn("The table is copied from puNES", out)
+        self.assertEqual(self.check(line.replace("\t1\t", "\t2\t"))[0], 0)
+        self.put("crates/x/src/a.rs", one)
+        self.assertEqual(self.check(line.replace("\t1\t", "\t2\t"))[0], 1, "one went away")
 
     def test_check_fails_when_a_listed_citation_disappears(self) -> None:
-        rc, out = self.check("crates/x/src/a.rs\tpuNES\topen\twhy\n")
+        rc, out = self.check("crates/x/src/a.rs\tpuNES\t1\topen\twhy\n")
         self.assertEqual(rc, 1)
         self.assertIn("never launder", out)
 
     def test_a_malformed_or_repeated_line_is_refused(self) -> None:
-        line = "a.rs\tpuNES\topen\twhy\n"
-        for text in ("a.rs\tpuNES\tfine\twhy\n", "a.rs\tpuNES\topen\t \n", line + line):
+        line = "a.rs\tpuNES\t1\topen\twhy\n"
+        for text in (
+            "a.rs\tpuNES\t1\tfine\twhy\n",
+            "a.rs\tpuNES\t1\topen\t \n",
+            "a.rs\tpuNES\topen\twhy\n",
+            "a.rs\tpuNES\tx\topen\twhy\n",
+            line + line,
+        ):
             with self.assertRaises(SystemExit):
                 self.check(text)
 
     def test_every_open_line_is_in_section_9(self) -> None:
         record = (cs.ROOT / cs.RECORD).read_text(encoding="utf-8")
         asked = cs.open_rows(record)
-        for (name, emu), kind in cs.read_reviewed(cs.REVIEWED).items():
+        for (name, emu), (kind, _) in cs.read_reviewed(cs.REVIEWED).items():
             if kind == "open":
                 self.assertIn((name, emu), asked)
 
