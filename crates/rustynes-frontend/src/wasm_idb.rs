@@ -337,7 +337,10 @@ pub async fn get_state(rom_sha256: [u8; 32], slot: u8) -> Result<Option<Vec<u8>>
             "slot {} moved from localStorage to IndexedDB",
             slot + 1
         ));
-        crate::wasm_io::local_remove(&local_key);
+        // Unless the player has saved meanwhile and that went to `localStorage`.
+        if matches!(crate::wasm_io::local_read(&local_key), Ok(Some(l)) if l.bytes == bytes) {
+            crate::wasm_io::local_remove(&local_key);
+        }
     }
     Ok(Some(bytes))
 }
@@ -427,6 +430,10 @@ thread_local! {
 /// `goes_on`: the game does not begin from this record but from what an earlier session of
 /// this page left in memory (`WebBattery::goes_on`).
 ///
+/// What the read found out about the two stores comes with it and is not this game's
+/// session yet: another read of the same game may have been faster, and the game then goes on
+/// from that one. [`begin_session`] makes it so once the game has accepted the read.
+///
 /// # Errors
 ///
 /// The IndexedDB request failed, or a record is there that is no byte array or no
@@ -434,7 +441,7 @@ thread_local! {
 pub async fn get_battery(
     rom_sha256: [u8; 32],
     goes_on: bool,
-) -> Result<Option<Vec<u8>>, StoreError> {
+) -> Result<(Option<Vec<u8>>, Session), StoreError> {
     let key = crate::web_battery::battery_key(&rom_sha256);
     let (indexed, _db) = read_indexed(&key).await?;
     let indexed = indexed.with_a_store(crate::wasm_io::has_local_storage())?;
@@ -445,19 +452,18 @@ pub async fn get_battery(
         log("battery save: localStorage holds another save of this game; it is left there");
     }
     let (bytes, session) = pick(indexed, local)?;
-    let session = SESSIONS.with(|s| {
-        let mut s = s.borrow_mut();
-        let earlier = s.get(&rom_sha256).copied().filter(|_| goes_on);
-        let session = session.going_on_from(earlier);
-        s.insert(rom_sha256, session);
-        session
-    });
+    let earlier = SESSIONS.with(|s| s.borrow().get(&rom_sha256).copied().filter(|_| goes_on));
+    Ok((bytes, session.going_on_from(earlier)))
+}
+
+/// The game of `rom_sha256` goes on from the read that `session` came with.
+pub fn begin_session(rom_sha256: [u8; 32], session: Session) {
+    SESSIONS.with(|s| s.borrow_mut().insert(rom_sha256, session));
     if session.missed() {
         push_battery_notice(
             "The browser's save store did not open: this session saves in its other store".into(),
         );
     }
-    Ok(bytes)
 }
 
 /// Store one battery write. Returns whether the browser accepted it.

@@ -12133,8 +12133,14 @@ impl App {
         let emu = self.emu.clone();
         wasm_bindgen_futures::spawn_local(async move {
             let goes_on = emu.lock().web_battery.goes_on();
-            let stored = crate::wasm_idb::get_battery(sha, goes_on).await;
-            let notice = emu.lock().restore_web_battery(sha, stored);
+            let (stored, session) = match crate::wasm_idb::get_battery(sha, goes_on).await {
+                Ok((bytes, session)) => (Ok(bytes), Some(session)),
+                Err(why) => (Err(why), None),
+            };
+            let (accepted, notice) = emu.lock().restore_web_battery(sha, stored);
+            if accepted && let Some(session) = session {
+                crate::wasm_idb::begin_session(sha, session);
+            }
             if let Some(notice) = notice {
                 crate::wasm_io::log(&notice);
                 crate::wasm_idb::push_battery_notice(notice);
@@ -17328,6 +17334,8 @@ mod tests {
             "spawn_web_battery_restore",
             &[
                 "restore_web_battery(sha, stored)",
+                "if accepted",
+                "begin_session(sha, session)",
                 "web_battery.is_armed_for(&sha)",
                 "push_state_notice(",
             ],
