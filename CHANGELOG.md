@@ -76,6 +76,27 @@ Each release section opens with a theme in its heading, and the longest ones wit
 - The Datach games share the main unit's memory, as on the console. The first game loaded gives it
   its own; what another game had is kept beside its save as `.before-shared`. A save or a shared
   file that cannot be read, or has a wrong length, is left as it is, and a message says so.
+- NSF2: the timer interrupt, an INIT routine that keeps running, and tunes without a PLAY routine.
+- VRC6: every banking style of `$B003`, with nametables from CHR-ROM. The licensed games use one
+  style and look as before; a homebrew demo that sets another shows a seam, as on the board.
+- SZROM cartridges (MMC1) have their second bank of RAM.
+
+### Changed
+
+- **The emulation epoch is 16.** Picture, sound or timing moved in the places listed here, so movies,
+  shared races and netplay partners of v3.8.2 and earlier are refused with the reason. Save states of
+  v3.8.2 load; an NSF2 tune in one plays on without the new features until the next song. A recorded
+  run can still be raced as a ghost.
+- Reset drops the interrupts and the DMA already under way, as a console does.
+- A power cycle resets the Disk System and the NSF player too. The disk stays in.
+- An NES 2.0 header that states no work RAM is believed (MMC1, VRC4), and so are the submappers of
+  mappers 2, 3, 7 and 11 that tell of bus conflicts.
+- Movies and netplay tell apart headers that build different machines from the same ROM.
+- MMC1 boards with two RAM chips (SOROM, SZROM) save only the chip with the battery. Older saves load
+  and are kept beside the new one as `.before-v3.8.3`; if such a copy cannot be made, the old save is
+  not written over.
+- Disk System: the envelopes run four times as fast while the wave is halted (`$4083` bit 7). This
+  follows loopy's measurement of 2019 on the hardware; we have no recording that confirms it.
 
 ### Fixed
 
@@ -122,6 +143,19 @@ Each release section opens with a theme in its heading, and the longest ones wit
 - NES 2.0 images of 4 MiB and more, or of odd sizes, are found in the game database and the cheat
   list. The header editor cannot write numbers the format has no room for.
 - Android: a cheat that is refused no longer deletes the ones saved.
+- **Dendy:** the sound is made at the console's own clock; it was 0.9 % too short.
+- The extra-scanline overclock adds as many lines as asked for, the tape does not run faster with an
+  overclocked CPU, and a palette file does not change what a light gun sees.
+- **Boards:** banks out of reach in images whose size is between two powers of two (MMC3, UxROM,
+  CNROM, 185), CHR-RAM past 8 KiB (176, 268), images with a trainer (some showed nothing), four UNIF
+  boards and their mirroring, and QD disk images. Disabled MMC3 RAM is open bus. The MMC5's CHR
+  registers, the Namco 163's write protection, `$5800` and interrupt, the X1-005 and mapper 117
+  follow their pages.
+- **Disk writes** that are cut off, or shorter than before, keep the finished blocks and what lies
+  behind them, as the drive does.
+- **NSF:** several expansion chips keep to their own addresses, and a program below `$8000` can be
+  written to. **NSFe:** a file's own play speed and banks that are all zero work, and a file that
+  cannot be played says why.
 
 ### Security
 

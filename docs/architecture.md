@@ -170,7 +170,7 @@ re-exports.
 
 ![Blueprint of the data paths: EMULATION_EPOCH = 15 since v3.8.2 and when it rises; a save state as tagged sections with format version 3, refused with a reason when it cannot be read and not tied to the epoch; a movie (.rnm format 10) recording the epoch, the hardware options and every frame's input, its playback refusing another epoch; netplay (protocol 10, RN10) comparing epoch and options at the handshake before rollback; and a ghost race, which checks a RAM hash every 30 frames instead of refusing](images/architecture/datapaths-blueprint.png)
 
-The emulation epoch (`EMULATION_EPOCH`, 14 in v3.8.0, 15 since v3.8.2; ADR 0045) guards everything
+The emulation epoch (`EMULATION_EPOCH`, 15 in v3.8.2, 16 since v3.8.3; ADR 0045) guards everything
 that replays input: movie playback and netplay refuse another epoch with the
 reason, and a ghost race checks instead (ADR 0053). Save states carry their own
 format version (`save_state::FORMAT_VERSION`, 3) and are not tied to the epoch.
