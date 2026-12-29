@@ -69,6 +69,37 @@ Each release section opens with a theme in its heading, and the longest ones wit
 
 ## [Unreleased]
 
+### Security
+
+- A save state made to hang or crash the emulator is refused: two consoles of a Vs. cabinet far
+  apart, a sample rate, a frame-counter position or clocks no console could have, a tape that
+  fills for hours. A movie file cannot ask for more than 1 GiB when it is opened.
+- HD packs: an archive entry past its limit is refused and not cut short, and an image takes the
+  memory that was reckoned for it, whatever its colour type.
+
+### Added
+
+- The Datach games share the main unit's memory, as on the console. The first game loaded gives it
+  its own; what another game had is kept beside its save as `.before-shared`.
+
+### Fixed
+
+- HD packs: a tile is named by the bytes the game drew it with, also when CHR banks change inside
+  a picture; the first tiles after a load are not missing; the row is right in the last column;
+  parallax and conditions go with the picture shown, under run-ahead and in the rewind; with
+  netplay a pack's volume, fade and effects work.
+- A state that is refused, or a movie that ends, no longer loses the sound still to be played, the
+  reason a disk could not be written or a cabinet's history.
+- The TAS editor keeps every state when one is stored out of order.
+- Looking at memory in the debugger changes nothing in a game with mapper 19, 234 or 303, or in an
+  NSF.
+- The debugger names the tile a pixel is of at every scroll position, and the waiting ones after a
+  load.
+- UPS patches that change the last byte work, and a zipped `.nsfe` opens.
+- NES 2.0 images of 4 MiB and more, or of odd sizes, are found in the game database and the cheat
+  list. The header editor cannot write numbers the format has no room for.
+- Android: a cheat that is refused no longer deletes the ones saved.
+
 ### Accuracy
 
 - **41 of our accuracy tests could not fail, and three of the test programs behind them
