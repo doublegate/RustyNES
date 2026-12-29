@@ -3169,6 +3169,14 @@ impl Config {
         changed
     }
 
+    /// Use `stack`, which the player has picked. v3.8.3: from then on it is theirs, also
+    /// where it is the very stack the game brought: it was taken for the game's, and
+    /// neither saved nor there for the next game.
+    pub(crate) fn pick_stack(&mut self, stack: crate::shader_pass::ShaderStackConfig) {
+        self.game_stack = None;
+        self.graphics.shader_stack = stack;
+    }
+
     /// Every setting back to its default. What could not be read is no setting, and
     /// stays as it is in the file.
     pub(crate) fn reset(&mut self) {
@@ -5685,6 +5693,27 @@ start = "Start"
         }
         // `AppTheme::all()` covers every variant exactly once.
         assert_eq!(AppTheme::all().len(), 5);
+    }
+
+    /// v3.8.3 (`T-FRONTEND-REVIEW-834`) — a preset picked by hand is the player's, also
+    /// when it is what the game has in use.
+    #[test]
+    fn a_picked_stack_that_is_the_games_own_is_the_players() {
+        let mut stacks = crate::shader_pass::ShaderPresetBank::builtins().into_iter();
+        let (_, stack) = stacks.next().expect("a preset");
+        for picks in [false, true] {
+            let mut cfg = Config::default();
+            let own = cfg.graphics.shader_stack.clone();
+            assert!(own != stack && cfg.set_game_stack(Some(stack.clone())));
+            if picks {
+                cfg.pick_stack(stack.clone());
+            }
+            let wanted = if picks { &stack } else { &own };
+            let saved = Config::from_text(&cfg.to_text().unwrap()).unwrap();
+            assert!(saved.graphics.shader_stack == *wanted, "saved: {picks}");
+            cfg.set_game_stack(None);
+            assert!(cfg.graphics.shader_stack == *wanted, "after it: {picks}");
+        }
     }
 
     /// v3.8.3 — a value of the wrong kind costs that setting alone, and a copy of the

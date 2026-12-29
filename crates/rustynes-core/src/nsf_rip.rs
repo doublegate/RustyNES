@@ -434,6 +434,33 @@ fn repeated_routine(
     .then_some(routine)
 }
 
+/// [`repeated_routine`] for the init: the outermost in ROM of the routines that every one
+/// of `chains` enters below `depth`, if it sets the engine up. That is two channels in
+/// some call, as a driver's, or (v3.8.3) nothing but `$4015` and `$4017`: turning the
+/// channels on is all that some do, and a helper that loads one channel does not.
+fn repeated_init(t: &Tracer, chains: &[&[u32]], depth: usize) -> Option<u16> {
+    let deepest = chains.iter().map(|c| c.len()).min()?;
+    (depth..deepest)
+        .map_while(|at| {
+            let target = |c: &[u32]| {
+                let call = t.calls[c[at] as usize];
+                (call.kind == CallKind::Jsr).then_some(call.target)
+            };
+            let routine = target(chains[0])?;
+            (chains.iter().all(|c| target(c) == Some(routine))).then_some(routine)
+        })
+        .find(|&routine| routine >= 0x8000)
+        .filter(|&routine| {
+            let mut its = t.writes.iter().filter(|w| {
+                w.chain.iter().any(|&c| {
+                    let call = t.calls[c as usize];
+                    call.kind == CallKind::Jsr && call.target == routine
+                })
+            });
+            its.all(|w| matches!(w.addr, 0x4015 | 0x4017)) || writes_two_channels(t, routine)
+        })
+}
+
 /// Whether some one call of `routine` wrote registers of two channels or more.
 fn writes_two_channels(t: &Tracer, routine: u16) -> bool {
     // The channels each call wrote, as bits: pulse 1, pulse 2, triangle, noise,
@@ -464,18 +491,16 @@ fn writes_two_channels(t: &Tracer, routine: u16) -> bool {
 /// and in how many. Of several (an NMI body that calls the driver encloses
 /// the same writes as the driver does), the innermost: the deepest position
 /// on the stack any of them was seen at.
-fn pick_play(t: &Tracer, frames: &[u64]) -> Result<(u16, u64), RipError> {
+///
+/// The writes are recorded in order, so a frame's lie together (v3.8.3: the whole run was
+/// gone through again for each frame).
+fn pick_play(t: &Tracer) -> Result<(u16, u64), RipError> {
     let mut enclosed: Vec<(u16, u64)> = Vec::new(); // (target, frames)
     let mut depth: Vec<(u16, usize)> = Vec::new(); // deepest position seen
     let mut drivers = BTreeMap::new(); // see `repeated_routine`
     let mut recurring = BTreeMap::new(); // `recurs`, per routine
-    for &f in frames {
-        let chains: Vec<&[u32]> = t
-            .writes
-            .iter()
-            .filter(|w| w.frame == f)
-            .map(|w| w.chain.as_slice())
-            .collect();
+    for frame in t.writes.chunk_by(|a, b| a.frame == b.frame) {
+        let chains: Vec<&[u32]> = frame.iter().map(|w| w.chain.as_slice()).collect();
         let mut prefix = common_prefix(chains.iter().copied());
         // Only where no single call encloses the frame: below one that does, a
         // repeated routine is one of its helpers.
@@ -533,9 +558,10 @@ fn cadence(t: &Tracer, play: u16) -> (u64, u32) {
         .iter()
         .filter(|c| c.kind == CallKind::Jsr && c.target == play)
     {
-        match per_frame.iter_mut().find(|(f, _)| *f == c.frame) {
-            Some((_, n)) => *n += 1,
-            None => per_frame.push((c.frame, 1)),
+        // The calls are recorded in order too.
+        match per_frame.last_mut() {
+            Some((f, n)) if *f == c.frame => *n += 1,
+            _ => per_frame.push((c.frame, 1)),
         }
     }
     let mut counts: Vec<(u32, u64)> = Vec::new();
@@ -555,6 +581,10 @@ fn cadence(t: &Tracer, play: u16) -> (u64, u32) {
 /// The innermost subroutine enclosing every write in `outside` (the writes
 /// made outside `play`), if one does; failing that, one that encloses them
 /// between several calls (the engine set up again for a second song).
+///
+/// Only one in ROM: the NSF is made of the ROM, so one in RAM would end the rip, where
+/// the ROM routine that calls it, or the no-op init, may still do. (v3.8.3: that held for
+/// the routine called several times alone.)
 fn pick_init(t: &Tracer, outside: &[&ApuWrite]) -> InitEvidence {
     let none = InitEvidence::None {
         writes_outside_play: outside.len() as u64,
@@ -568,14 +598,9 @@ fn pick_init(t: &Tracer, outside: &[&ApuWrite]) -> InitEvidence {
         .iter()
         .rev()
         .map(|&c| t.calls[c as usize])
-        .find(|c| c.kind == CallKind::Jsr)
+        .find(|c| c.kind == CallKind::Jsr && c.target >= 0x8000)
         .map(|c| c.target)
-        .or_else(|| {
-            // Only a routine in ROM can be in the NSF. One in RAM would end the
-            // rip, where the no-op init may still do.
-            repeated_routine(t, &chains, prefix.len(), &mut BTreeMap::new())
-                .filter(|&addr| addr >= 0x8000)
-        })
+        .or_else(|| repeated_init(t, &chains, prefix.len()))
         .map_or(none, |addr| InitEvidence::Routine {
             addr,
             writes: outside.len() as u64,
@@ -599,7 +624,7 @@ pub fn propose(t: &Tracer) -> Result<Proposal, RipError> {
     // The frames with writes, in order (the writes are recorded in order).
     let mut frames: Vec<u64> = t.writes.iter().map(|w| w.frame).collect();
     frames.dedup();
-    let (play, frames_enclosed) = pick_play(t, &frames)?;
+    let (play, frames_enclosed) = pick_play(t)?;
     let (frames_called, calls_per_frame) = cadence(t, play);
     let inside_play = |w: &ApuWrite| {
         w.chain.iter().any(|&c| {
@@ -998,7 +1023,14 @@ mod tests {
             ],
             &[(0, &[0]), (1, &[1, 2])],
         );
-        let p = propose(&t).expect("a proposal");
+        let mut p = propose(&t).expect("a proposal");
+        // Not proposed, and refused all the same.
+        assert!(matches!(p.init, InitEvidence::None { .. }));
+        p.init = InitEvidence::Routine {
+            addr: 0x6000,
+            writes: 1,
+            calls: 1,
+        };
         let e = build_nsf(&music_rom(), &p, Region::Ntsc, &NsfInfo::default()).unwrap_err();
         assert!(
             matches!(e, RipError::Unsupported(ref m) if m.contains("init $6000")),
@@ -1226,6 +1258,47 @@ mod tests {
             InitEvidence::None {
                 writes_outside_play: 3
             }
+        );
+    }
+
+    /// v3.8.3 (`T-DEBUG-REVIEW-774`) — the init is a routine in ROM: one that only turns
+    /// the channels on, called for each song; the one that calls a helper in RAM, whose
+    /// writes that encloses; and one that is reached through a helper in RAM. A helper
+    /// that loads one channel at a time is still none.
+    #[test]
+    fn the_init_is_looked_for_in_rom() {
+        use CallKind::{Jsr, Nmi};
+        const HELPER: u16 = 0x0300;
+        let init = |setup: &[(CallKind, u16)], writes: &[(&[u32], u16)]| {
+            let mut calls = setup.to_vec();
+            calls.extend([(Nmi, NMI), (Jsr, PLAY)]);
+            let last = u32::try_from(calls.len()).unwrap() - 1;
+            let play = [last - 1, last];
+            let mut all: Vec<(u64, &[u32], u16)> =
+                writes.iter().map(|&(c, addr)| (0, c, addr)).collect();
+            all.extend((1..5).map(|f| (f, &play[..], 0x4000)));
+            match propose(&synthetic_at(&calls, &all)).unwrap().init {
+                InitEvidence::Routine { addr, .. } => Some(addr),
+                InitEvidence::None { .. } => None,
+            }
+        };
+        let twice = [(Jsr, INIT), (Jsr, INIT)];
+        assert_eq!(init(&twice, &[(&[0], 0x4015), (&[1], 0x4015)]), Some(INIT));
+        assert_eq!(init(&twice, &[(&[0], 0x4000), (&[1], 0x4004)]), None);
+        assert_eq!(
+            init(
+                &[(Jsr, INIT), (Jsr, HELPER)],
+                &[(&[0, 1], 0x4000), (&[0, 1], 0x4004)]
+            ),
+            Some(INIT)
+        );
+        assert_eq!(init(&[(Jsr, HELPER)], &[(&[0], 0x4000)]), None);
+        assert_eq!(
+            init(
+                &[(Jsr, HELPER), (Jsr, INIT), (Jsr, HELPER), (Jsr, INIT)],
+                &[(&[0, 1], 0x4015), (&[2, 3], 0x4015)]
+            ),
+            Some(INIT)
         );
     }
 

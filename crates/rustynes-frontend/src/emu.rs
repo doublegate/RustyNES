@@ -5656,6 +5656,9 @@ pub(crate) mod tests {
         assert_eq!(facts.region, "NTSC");
         let (both, w, h) = core.picture(side).unwrap();
         assert!(w * h >= 2 * 256 * 240, "both screens: {w}x{h}");
+        let stacked = crate::gfx::DualLayout::from_config("stacked");
+        let (_, w2, h2) = core.picture(stacked).unwrap();
+        assert!(w2 < w && h2 > h, "as the layout says: {w2}x{h2}");
         assert_eq!(both.len(), (w * h * 4) as usize);
     }
 
