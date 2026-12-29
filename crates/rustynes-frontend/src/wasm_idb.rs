@@ -375,7 +375,9 @@ pub async fn scan_slots(rom_sha256: [u8; 32], slots: u8) -> Vec<SlotMeta> {
             Err(NoDb::NotOpened) => Ok(Indexed::NotOpened),
         };
         let local = crate::wasm_io::local_read(&crate::wasm_io::save_state_key(&rom_sha256, slot));
-        let found = indexed.and_then(|indexed| pick(indexed, local));
+        let found = indexed
+            .and_then(|indexed| indexed.with_a_store(crate::wasm_io::has_local_storage()))
+            .and_then(|indexed| pick(indexed, local));
         let unread = match &found {
             Ok((bytes, session)) => bytes.is_none() && session.missed(),
             Err(_) => true,

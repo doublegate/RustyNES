@@ -8,8 +8,10 @@
 
 use std::sync::Mutex;
 
-/// A display interval this close to a console frame counts as the same rate.
-const SAME_RATE: f64 = 0.0015;
+/// A display interval this close to a console frame, as a part of it, counts as the same
+/// rate. The sound's rate control takes up one percent, so this has to stay below it: 60 Hz
+/// and an NTSC game are 0.2 % apart, 48 Hz and a PAL game 4 %.
+const SAME_RATE: f64 = 0.005;
 /// The most frames for one picture, so that a hitch is not followed by a burst.
 const MOST_AT_ONCE: u32 = 2;
 /// How many frames may be owed. A slow patch is not caught up without end.
@@ -26,7 +28,7 @@ struct Owed {
 
 /// Paces a game by the pictures a display draws.
 ///
-/// Where the display draws as often as the console does, within a few percent (60 Hz and
+/// Where the display draws as often as the console does, within half a percent (60 Hz and
 /// an NTSC game), each picture gets exactly one frame: none is ever doubled or dropped,
 /// and the sound's rate control takes up the difference. On any other pair the frames
 /// are counted by the clock.
@@ -60,7 +62,7 @@ impl FramePacer {
         let period = period_nanos.max(1) as f64 / 1e9;
         let mut owed = self.lock();
         let last = owed.at.replace(timestamp);
-        if (interval - period).abs() < SAME_RATE {
+        if (interval - period).abs() < period * SAME_RATE {
             owed.seconds = 0.0;
             return 1;
         }
@@ -119,6 +121,7 @@ mod tests {
             (120, NTSC, 601),
             (80, NTSC, 601),
             (48, NTSC, 601),
+            (48, PAL, 500), // near its rate, and further off than the sound can take up
         ] {
             let tenth = run(&FramePacer::new(), f64::from(hz), hz * 10, period);
             let sum: u32 = tenth.iter().sum();
