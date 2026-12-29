@@ -11785,7 +11785,8 @@ impl App {
     fn spawn_web_battery_restore(&self, sha: [u8; 32], said: Option<&'static str>) {
         let emu = self.emu.clone();
         wasm_bindgen_futures::spawn_local(async move {
-            let stored = crate::wasm_idb::get_battery(sha).await;
+            let goes_on = emu.lock().web_battery.goes_on();
+            let stored = crate::wasm_idb::get_battery(sha, goes_on).await;
             let notice = emu.lock().restore_web_battery(sha, stored);
             if let Some(notice) = notice {
                 crate::wasm_io::log(&notice);

@@ -3367,6 +3367,7 @@ impl Core for RustyNesLibretro {
         // save was lost when the game closed.
         self.persist_last_fds_disk();
         self.fds_save_path = None;
+        self.fds_filed.clear();
         self.nes = None;
         self.dual = None;
         self.genie_cheats.clear();

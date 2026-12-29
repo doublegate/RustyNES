@@ -424,11 +424,17 @@ thread_local! {
 /// `rustynes-battery-<hex>`) is used for reads and writes alike, as the
 /// save-state slots do, and for the rest of this session: `crate::web_store`.
 ///
+/// `goes_on`: the game does not begin from this record but from what an earlier session of
+/// this page left in memory (`WebBattery::goes_on`).
+///
 /// # Errors
 ///
 /// The IndexedDB request failed, or a record is there that is no byte array or no
 /// valid base64.
-pub async fn get_battery(rom_sha256: [u8; 32]) -> Result<Option<Vec<u8>>, StoreError> {
+pub async fn get_battery(
+    rom_sha256: [u8; 32],
+    goes_on: bool,
+) -> Result<Option<Vec<u8>>, StoreError> {
     let key = crate::web_battery::battery_key(&rom_sha256);
     let (indexed, _db) = read_indexed(&key).await?;
     let indexed = indexed.with_a_store(crate::wasm_io::has_local_storage())?;
@@ -444,7 +450,11 @@ pub async fn get_battery(rom_sha256: [u8; 32]) -> Result<Option<Vec<u8>>, StoreE
             "The browser's save store did not open: this session saves in its other store".into(),
         );
     }
-    SESSIONS.with(|s| s.borrow_mut().insert(rom_sha256, session));
+    SESSIONS.with(|s| {
+        let mut s = s.borrow_mut();
+        let earlier = s.get(&rom_sha256).copied().filter(|_| goes_on);
+        s.insert(rom_sha256, session.going_on_from(earlier));
+    });
     Ok(bytes)
 }
 

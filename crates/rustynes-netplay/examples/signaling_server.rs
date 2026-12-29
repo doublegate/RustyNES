@@ -203,8 +203,10 @@ async fn handle_connection(
     let stuck = Arc::clone(&gone);
     let mut forward = tokio::spawn(async move {
         let patience = Duration::from_secs(WRITE_SECONDS);
+        // Not zero, which would ask without a pause.
+        let quiet = (idle / 3).max(Duration::from_millis(1));
         loop {
-            let message = match timeout(idle / 3, waiting.recv()).await {
+            let message = match timeout(quiet, waiting.recv()).await {
                 // tungstenite 0.29: `Message::Text` wraps `Utf8Bytes`, not `String`.
                 Ok(Some(msg)) => Message::Text(msg.to_json().into()),
                 Ok(None) => break,

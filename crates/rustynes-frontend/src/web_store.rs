@@ -157,6 +157,22 @@ impl Session {
         matches!(self.indexed, Answer::Missed)
     }
 
+    /// This session, where the game goes on from what an `earlier` one of the same page
+    /// could not store and handed over in memory. That follows from what the earlier one had
+    /// read, so an `IndexedDB` that does not open now takes nothing away from it: without
+    /// that, the copy in `localStorage` would not say that it is the newer.
+    #[must_use]
+    pub const fn going_on_from(self, earlier: Option<Self>) -> Self {
+        match earlier {
+            Some(e)
+                if matches!(e.indexed, Answer::Read) && !matches!(self.indexed, Answer::Read) =>
+            {
+                e
+            }
+            _ => self,
+        }
+    }
+
     /// Where to write, when `IndexedDB` can be opened now or not.
     #[must_use]
     pub const fn place(&self, can_open: bool) -> Place {
@@ -321,6 +337,23 @@ mod tests {
         // Or the page was closed before that.
         let next = outcome(Indexed::Read(Some(vec![1])), local(2, true));
         assert_eq!(next, (Some(2), RETIRE, NEWER));
+    }
+
+    /// A save that could not be stored is still in memory when the game is opened again,
+    /// and `IndexedDB` does not open that time. It follows from the record all the same.
+    #[test]
+    fn what_was_handed_over_in_memory_still_follows_from_the_record() {
+        let (_, read) = pick(Indexed::Read(Some(vec![1])), Ok(None)).unwrap();
+        let (_, missed) = pick(Indexed::NotOpened, Ok(None)).unwrap();
+        assert_eq!(missed.place(false), PLAIN);
+        assert_eq!(missed.going_on_from(Some(read)).place(false), NEWER);
+        assert_eq!(missed.going_on_from(Some(read)).place(true), INDEXED);
+        // Nothing is known where neither read it, and a new answer is the better one.
+        for earlier in [None, Some(missed)] {
+            assert_eq!(missed.going_on_from(earlier).place(true), PLAIN);
+        }
+        let (_, marked) = pick(Indexed::Read(None), local(2, true)).unwrap();
+        assert_eq!(marked.going_on_from(Some(read)).place(true), RETIRE);
     }
 
     /// `IndexedDB` would not open when the game was loaded: whatever it holds is not

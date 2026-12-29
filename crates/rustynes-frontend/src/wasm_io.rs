@@ -253,10 +253,18 @@ pub fn save_file_with_fallback(
 }
 
 thread_local! {
-    /// The recording that is on its way to a file, or could not be written, and which save
-    /// it is of ([`save_movie`]).
-    static UNSAVED_MOVIE: core::cell::RefCell<(u64, Option<Vec<u8>>)> =
-        const { core::cell::RefCell::new((0, None)) };
+    static UNSAVED_MOVIE: core::cell::RefCell<UnsavedMovie> =
+        const { core::cell::RefCell::new(UnsavedMovie { turn: 0, movie: None, failed: false }) };
+}
+
+/// The recording that is on its way to a file, or could not be written ([`save_movie`]).
+struct UnsavedMovie {
+    /// Which save it is of.
+    turn: u64,
+    movie: Option<Vec<u8>>,
+    /// It could not be written. Until then its dialog may be open, and a second one for the
+    /// same recording is not wanted.
+    failed: bool,
 }
 
 /// v3.8.3 — [`save_file_with_fallback`] for a recording, which is kept until it is written.
@@ -268,9 +276,10 @@ thread_local! {
 pub fn save_movie(bytes: Vec<u8>, done: impl FnOnce(SaveOutcome) + 'static) {
     let turn = UNSAVED_MOVIE.with(|m| {
         let mut m = m.borrow_mut();
-        m.0 += 1;
-        m.1 = Some(bytes.clone());
-        m.0
+        m.turn += 1;
+        m.movie = Some(bytes.clone());
+        m.failed = false;
+        m.turn
     });
     save_file_with_fallback(
         "rustynes-movie.rnm",
@@ -279,14 +288,15 @@ pub fn save_movie(bytes: Vec<u8>, done: impl FnOnce(SaveOutcome) + 'static) {
         "application/octet-stream",
         bytes,
         move |outcome| {
-            if !matches!(outcome, SaveOutcome::Failed) {
-                UNSAVED_MOVIE.with(|m| {
-                    let mut m = m.borrow_mut();
-                    if m.0 == turn {
-                        m.1 = None;
+            UNSAVED_MOVIE.with(|m| {
+                let mut m = m.borrow_mut();
+                if m.turn == turn {
+                    m.failed = matches!(outcome, SaveOutcome::Failed);
+                    if !m.failed {
+                        m.movie = None;
                     }
-                });
-            }
+                }
+            });
             done(outcome);
         },
     );
@@ -294,7 +304,10 @@ pub fn save_movie(bytes: Vec<u8>, done: impl FnOnce(SaveOutcome) + 'static) {
 
 /// A recording that could not be written, for [`save_movie`] once more.
 pub fn take_unsaved_movie() -> Option<Vec<u8>> {
-    UNSAVED_MOVIE.with(|m| m.borrow_mut().1.take())
+    UNSAVED_MOVIE.with(|m| {
+        let mut m = m.borrow_mut();
+        if m.failed { m.movie.take() } else { None }
+    })
 }
 
 /// Async core of [`save_file_with_fallback`]: invoke the FS Access API entirely

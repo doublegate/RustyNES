@@ -307,6 +307,13 @@ impl WebBattery {
         matches!(self.state, State::Pending { .. })
     }
 
+    /// Whether the game being opened begins from a save that is still in memory, because
+    /// the browser had not stored it when the game was last closed on this page.
+    #[must_use]
+    pub const fn goes_on(&self) -> bool {
+        matches!(self.state, State::Pending { ref newest, .. } if newest.is_some())
+    }
+
     /// Whether saving is armed.
     #[must_use]
     pub const fn is_armed(&self) -> bool {
@@ -697,6 +704,7 @@ pub(crate) mod tests {
             if other {
                 let mut next = Nes::from_rom(&datach_rom()).unwrap();
                 assert!(b.begin(&next).is_some());
+                assert!(!b.goes_on(), "another game's save");
                 let sha = *next.rom_sha256();
                 assert_eq!(b.restore(&mut next, sha, Ok(None)), Restored::Empty);
                 assert!(b.retry(true).is_none(), "the browser is at it");
@@ -708,6 +716,7 @@ pub(crate) mod tests {
             // Loaded again. The store still has the older save.
             let mut nes = Nes::from_rom(&rom(true)).unwrap();
             assert_eq!(b.begin(&nes), Some(sha));
+            assert!(b.goes_on());
             b.restore(&mut nes, sha, Ok(Some(old)));
             assert_eq!(nes.save_data()[0], 7, "the newest save, other: {other}");
             let again = b.due(&mut nes, true).expect("and it is written again");
