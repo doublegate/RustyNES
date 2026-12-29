@@ -224,11 +224,7 @@ fn run_traced(rel: &str, slug: &str) -> String {
         );
     }
     nes.bus_mut().enable_irq_trace(MAX_RECORDS);
-    // The blargg test-runner ROMs write `$DE $B0 $61` to `$6001-$6003`
-    // on this build (different from `nes_runner.rs`'s `[b'D', b'E', b'B']`
-    // — open-bus / mapper-RAM init difference).  Use that as the
-    // "test running" marker; final status appears at `$6000` thereafter.
-    let magic_target: [u8; 3] = [0xDE, 0xB0, 0x61];
+    // Behind blargg's signature the status at `$6000` means something.
     let mut break_reason = "max_frames";
     let mut break_frame = MAX_FRAMES;
     let mut prev_status = 0u8;
@@ -243,7 +239,11 @@ fn run_traced(rel: &str, slug: &str) -> String {
         // Stop the moment the ROM transitions out of "running" ($80) or
         // "needs reset" ($81) into a final status byte (gated on the
         // magic bytes being present so we don't catch boot zeros).
-        if magic == magic_target && status != 0x80 && status != 0x81 && prev_status != status {
+        if magic == rustynes_test_harness::SIGNATURE
+            && status != 0x80
+            && status != 0x81
+            && prev_status != status
+        {
             break_reason = "final_status_transition";
             break_frame = frame;
             break;

@@ -2,21 +2,26 @@
 //!
 //! Five NROM (mapper 0) PPU regression ROMs covering palette RAM
 //! read/write, sprite (OAM) RAM, the VBL-flag clear timing, basic VRAM
-//! ($2007) access, and the power-on palette state. All use the standard
-//! blargg `$6000` status protocol driven through the full lockstep `Nes`.
+//! ($2007) access, and the power-on palette state. Each prints a result code on
+//! screen, `$01` for a pass (the corpus's `readme.txt`), and never writes
+//! `$6000`. Until v3.8.3 this file read `$6000` all the same, found the 0 of
+//! untouched RAM there, and could not fail.
 //!
 //! Per `docs/testing-strategy.md` §Layer 3.
 //!
-//! Observed status (v2.1.0 coverage wiring, R1 master-clock default build):
-//! all five PASS — including `power_up_palette`, which the v2.1.0 plan
-//! flagged as a likely fail but actually clears under R1.
+//! Observed status (v3.8.3, the first time their verdict was read): four PASS.
+//! `power_up_palette` reports `$02`, "palette differs from table", with the
+//! default power-on palette and `$01` with the option that loads the table. Its
+//! readme says "These values are probably unique to my NES", so `$02` is not a
+//! defect: the ROM compares with one console.
 
 #![cfg(feature = "test-roms")]
 
 use std::fs;
 use std::path::PathBuf;
 
-use rustynes_test_harness::run_nes_blargg;
+use rustynes_core::{Nes, PaletteInit};
+use rustynes_test_harness::{CodeVerdict, run_nes_result_code};
 
 fn rom_path(rel: &str) -> PathBuf {
     let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
@@ -29,46 +34,48 @@ fn rom_path(rel: &str) -> PathBuf {
         .join(rel)
 }
 
-fn run(name: &str, max_frames: u64) -> (u8, String, u64) {
+fn run(name: &str, configure: &dyn Fn(&mut Nes)) -> CodeVerdict {
     let path = rom_path(&format!(
         "nes-test-roms/blargg_ppu_tests_2005.09.15b/{name}"
     ));
     let bytes = fs::read(&path).unwrap_or_else(|e| panic!("read {}: {}", path.display(), e));
-    let r = run_nes_blargg(&bytes, max_frames).expect("rom must parse + run");
-    (r.status, r.message, r.frames)
+    let r = run_nes_result_code(&bytes, 600, configure).expect("rom must parse + run");
+    eprintln!(
+        "{name}: {:?} frames={} screen={:?}",
+        r.verdict, r.frames, r.text
+    );
+    r.verdict
 }
 
 #[test]
 fn blargg_ppu_2005_palette_ram() {
-    let (s, m, f) = run("palette_ram.nes", 600);
-    eprintln!("palette_ram: status={s:#x} frames={f} msg={m:?}");
-    assert_eq!(s, 0, "palette_ram failed: {m}");
+    assert_eq!(run("palette_ram.nes", &|_| {}), CodeVerdict::Passed);
 }
 
 #[test]
 fn blargg_ppu_2005_sprite_ram() {
-    let (s, m, f) = run("sprite_ram.nes", 600);
-    eprintln!("sprite_ram: status={s:#x} frames={f} msg={m:?}");
-    assert_eq!(s, 0, "sprite_ram failed: {m}");
+    assert_eq!(run("sprite_ram.nes", &|_| {}), CodeVerdict::Passed);
 }
 
 #[test]
 fn blargg_ppu_2005_vbl_clear_time() {
-    let (s, m, f) = run("vbl_clear_time.nes", 600);
-    eprintln!("vbl_clear_time: status={s:#x} frames={f} msg={m:?}");
-    assert_eq!(s, 0, "vbl_clear_time failed: {m}");
+    assert_eq!(run("vbl_clear_time.nes", &|_| {}), CodeVerdict::Passed);
 }
 
 #[test]
 fn blargg_ppu_2005_vram_access() {
-    let (s, m, f) = run("vram_access.nes", 600);
-    eprintln!("vram_access: status={s:#x} frames={f} msg={m:?}");
-    assert_eq!(s, 0, "vram_access failed: {m}");
+    assert_eq!(run("vram_access.nes", &|_| {}), CodeVerdict::Passed);
 }
 
+/// The ROM compares the palette at power-on with the one its author read from
+/// his own console. The option loads that table; the default does not, and must
+/// not pass here, or the option would do nothing.
 #[test]
 fn blargg_ppu_2005_power_up_palette() {
-    let (s, m, f) = run("power_up_palette.nes", 600);
-    eprintln!("power_up_palette: status={s:#x} frames={f} msg={m:?}");
-    assert_eq!(s, 0, "power_up_palette failed: {m}");
+    assert_eq!(
+        run("power_up_palette.nes", &|nes| nes
+            .set_power_up_palette(PaletteInit::Blargg)),
+        CodeVerdict::Passed
+    );
+    assert_eq!(run("power_up_palette.nes", &|_| {}), CodeVerdict::Failed(2));
 }

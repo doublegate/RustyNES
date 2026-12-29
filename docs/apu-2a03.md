@@ -267,8 +267,8 @@ to `PASSED`; NTSC AccuracyCoin (141/141), `blargg_apu_2005` (11/11) and the
 > `0` is blargg's *success* code, making all eleven assertions vacuous. The PAL
 > half of the corpus had the identical defect fixed in v2.1.5; the NTSC half was
 > never migrated. Nor does the PAL fix transfer: these ROMs report a **numeric
-> result code**, not `PASSED`/`FAILED`, so the screen decoder calls all eleven
-> `Unresolved`. `run_nes_result_code` decodes the code per the corpus's own
+> result code**, not `PASSED`/`FAILED`, so the screen decoder has no verdict
+> for any of the eleven. `run_nes_result_code` decodes the code per the corpus's own
 > `tests.txt` ("a result code of 1 always indicates that all tests were
 > passed"). The figure is unchanged; it is now earned, and demonstrated to fail
 > — moving the 4-step half-frame clock is caught by two ROMs and the frame IRQ

@@ -35,7 +35,7 @@
 use std::fs;
 use std::path::PathBuf;
 
-use rustynes_test_harness::run_nes_blargg;
+use rustynes_test_harness::{Outcome, run_nes_blargg};
 
 fn rom_path(rel: &str) -> PathBuf {
     let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
@@ -56,9 +56,12 @@ fn run_single(name: &str, max_frames: u64) {
     let result = run_nes_blargg(&bytes, max_frames)
         .unwrap_or_else(|e| panic!("rom must parse and run: {e}"));
     assert_eq!(
-        result.status, 0,
-        "{name} failed with status {:#x} after {} frames\nmessage: {}",
-        result.status, result.frames, result.message
+        result.outcome,
+        Outcome::PASS,
+        "{name} ended as {:?} after {} frames\nmessage: {}",
+        result.outcome,
+        result.frames,
+        result.message
     );
 }
 
@@ -90,9 +93,7 @@ fn instr_misc_all() {
 // ============================================================================
 // cpu_exec_space — execute opcode fetches from I/O space + PPU/APU open bus +
 // one-byte-opcode dummy read. Both ROMs PASS strictly on the R1 master-clock
-// default build. The `$6000` status is written without the `$DE $B0 $61`
-// magic preamble, so we also require "Passed" to rule out a false
-// `$6000 == 0` fall-through.
+// default build, on the `$6000` protocol.
 // ============================================================================
 
 fn run_exec_space(name: &str, max_frames: u64) {
@@ -101,13 +102,11 @@ fn run_exec_space(name: &str, max_frames: u64) {
     let result = run_nes_blargg(&bytes, max_frames)
         .unwrap_or_else(|e| panic!("rom must parse and run: {e}"));
     assert_eq!(
-        result.status, 0,
-        "{name} failed with status {:#x} after {} frames\nmessage: {}",
-        result.status, result.frames, result.message
-    );
-    assert!(
-        result.message.contains("Passed"),
-        "{name} did not report Passed (false $6000==0 fall-through?): {}",
+        result.outcome,
+        Outcome::PASS,
+        "{name} ended as {:?} after {} frames\nmessage: {}",
+        result.outcome,
+        result.frames,
         result.message
     );
 }

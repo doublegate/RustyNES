@@ -168,10 +168,11 @@ A DMC fetch on its own, and the two reload cases after an implicit stop:
 <!-- Diagram source: images/scheduler/dmc-dma.mmd (both versions: python3 docs/images/render_mermaid.py) -->
 <picture><source media="(prefers-color-scheme: dark)" srcset="images/scheduler/dmc-dma-dark.svg"><img src="images/scheduler/dmc-dma-light.svg" alt="DMC DMA states: a DMC request on a read cycle starts Halt, then Dummy; a wrong phase goes through Align, the right phase straight to Read, and the byte goes to the DMC. Stopping 2-3 cycles before the reload&#x27;s halt is an Abort: one halted cycle on a get, none on a put. Stopping 1 cycle before, with the unexpected-reload option on (NTSC), goes to Reload, a whole reload DMA through Halt"></picture>
 
-The committed oracle floor for this engine (the five `dmc_dma_during_read4`
-ROMs, both `sprdma_and_dmc_dma` variants, and `dma_timing_pin`: AccuracyCoin's
-`CheckDMATiming` reload span of 4 and the `$50-$5F` DMC-during-OAM landing sweep)
-is green.
+The committed oracle floor for this engine (both `sprdma_and_dmc_dma` variants,
+and `dma_timing_pin`: AccuracyCoin's `CheckDMATiming` reload span of 4 and the
+`$50-$5F` DMC-during-OAM landing sweep) is green. Of the five
+`dmc_dma_during_read4` ROMs two pass and three fail
+(`T-DMC-DMA-READ-ALIGNMENT`); this page counted all five as green until v3.8.3.
 
 ### Unexpected DMA (2A03 die revision, the documented frontier)
 

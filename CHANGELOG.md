@@ -69,8 +69,27 @@ Each release section opens with a theme in its heading, and the longest ones wit
 
 ## [Unreleased]
 
+### Accuracy
+
+- **41 of our accuracy tests could not fail, and three of the test programs behind them
+  do fail.** They run well-known test programs that write "passed" or "failed" on the screen. We
+  looked for the answer in the wrong place, where an untouched 0 means "passed". The answers
+  are read from the screen now: 37 of the 41 are really passes, one compares colours
+  with its author's own console, and three are failures that every release from v1.0.0 to v3.8.2
+  listed as passes (`dma_2007_read`, `dma_4016_read` and `double_2007_read`). A fourth
+  program, `read_joy3/thorough_test`, says "Failed" too; we compared its picture and never read it.
+  **What it means for you:** no game changed, better or worse; only what we say about the emulator
+  did. The four concern a rare moment: a game reads the controller or the picture memory in the
+  same instant in which the console fetches a piece of sampled sound. A real console can then
+  read a wrong value too, but RustyNES does so in one position too many, or reads another one. The fault is ticket
+  `T-DMC-DMA-READ-ALIGNMENT`; the full account is in `docs/STATUS.md`.
+
 ### Internal
 
+- The test runners tell a pass, a failure, a time-out, a crash and "never started" apart, and
+  refuse a program that cannot answer in the place they look. Both `cpu_reset` programs and the
+  six `mmc3_irq_tests` are judged for the first time, and pass (the fifth of the six under the
+  alternate MMC3 revision, which is the one it tests).
 - The speed check in CI no longer times a commit that changes only the workspace's version.
   v3.8.2's merge failed it on an AMD EPYC 9V45, where identical copies of one program run at
   different speeds (`T-CI-BENCH-ZEN5-PLACEMENT`, `docs/performance.md`).

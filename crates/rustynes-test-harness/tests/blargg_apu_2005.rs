@@ -24,11 +24,9 @@
 //! corpus was never migrated, so the fix covered one of the two files for five
 //! minor releases.
 //!
-//! [`vacuity_of_the_6000_protocol_on_this_corpus`] pins the reason rather than
-//! asserting it in prose: it fails if `$6000` ever stops reading back `0`, or
-//! if blargg's `$DE $B0 $61` completion magic ever appears. If a future change
-//! gives these ROMs real PRG-RAM, that test fails and this comment gets
-//! revisited instead of quietly becoming wrong.
+//! [`the_6000_runner_refuses_this_corpus`] pins the reason. From v3.8.3 the
+//! runner itself refuses a ROM that holds no store to `$6000`, so this mistake
+//! cannot be made a third time.
 //!
 //! ## Why it does not read `PASSED` / `FAILED` either
 //!
@@ -38,7 +36,7 @@
 //! `tests.txt` states the convention: *"Each ROM runs several tests and reports
 //! a result code on screen … A result code of 1 always indicates that all tests
 //! were passed."* Run through `run_nes_screen` all eleven return
-//! `ScreenVerdict::Unresolved` after burning the whole frame budget, while the
+//! `ScreenVerdict::Missing` after burning the whole frame budget, while the
 //! screen plainly reads `$01`.
 //!
 //! So the two halves of the same 2005-era corpus report **differently**: the
@@ -51,10 +49,10 @@
 use std::fs;
 use std::path::PathBuf;
 
-use rustynes_test_harness::{CodeVerdict, run_nes_blargg, run_nes_result_code};
+use rustynes_test_harness::{CodeVerdict, Outcome, run_nes_blargg, run_nes_result_code};
 
 /// Frame budget. Matches `pal_apu_tests`; the slowest of these ROMs settles
-/// well inside it, and an exhausted budget yields [`CodeVerdict::Unresolved`],
+/// well inside it, and an exhausted budget yields [`CodeVerdict::Missing`],
 /// which every assertion treats as a hard failure rather than a pass.
 const MAX_FRAMES: u64 = 1800;
 
@@ -90,7 +88,7 @@ fn read_rom(name: &str) -> Vec<u8> {
 
 fn run(name: &str) -> (CodeVerdict, String, u64) {
     let bytes = read_rom(name);
-    let r = run_nes_result_code(&bytes, MAX_FRAMES, false).expect("rom must parse + run");
+    let r = run_nes_result_code(&bytes, MAX_FRAMES, &|_| {}).expect("rom must parse + run");
     eprintln!(
         "NTSC {name}: verdict={:?} frames={} screen={:?}",
         r.verdict, r.frames, r.text
@@ -100,7 +98,7 @@ fn run(name: &str) -> (CodeVerdict, String, u64) {
 
 /// Asserts a `blargg_apu_2005.07.30` sub-ROM settles on on-screen result code
 /// `$01` under NTSC timing. A non-1 code names a specific defect in that ROM's
-/// `tests.txt` section; `Unresolved` means the ROM never settled and is treated
+/// `tests.txt` section; `Missing` means the ROM never settled and is treated
 /// as a hard failure, never a pass.
 macro_rules! blargg_apu_2005_pass {
     ($name:ident, $rom:literal) => {
@@ -139,39 +137,16 @@ blargg_apu_2005_pass!(
     "11.len_reload_timing.nes"
 );
 
-/// The `$6000` protocol reports a **vacuous** pass on every ROM in this corpus.
+/// The `$6000` runner refuses every ROM in this corpus.
 ///
 /// This is the reason the suite above reads the screen, pinned as an
-/// executable fact rather than left as a comment. For all eleven ROMs the
-/// `$6000` status reads back `0` — blargg's *success* code — while the
-/// completion magic `$DE $B0 $61` never appears, which is the signature of an
-/// **unmapped** address rather than a passing test.
-///
-/// If a future change maps PRG-RAM into these ROMs, this test fails and the
-/// suite's runner choice gets revisited, instead of the module comment quietly
-/// becoming wrong.
+/// executable fact rather than left as a comment: none of the eleven holds a
+/// store to `$6000`. Until v3.8.3 the runner returned the 0 it found there,
+/// blargg's success code, and this test recorded that as a "vacuous pass".
 #[test]
-fn vacuity_of_the_6000_protocol_on_this_corpus() {
-    // A tenth of `MAX_FRAMES`. Every ROM in this corpus settles its result code
-    // by frame 26, so 180 frames is nearly seven times the longest settling
-    // time — if `$6000` were going to become meaningful it would have long
-    // since. The full budget here costs ~100 s of CI to demonstrate the same
-    // thing eleven times over.
-    const VACUITY_FRAMES: u64 = MAX_FRAMES / 10;
+fn the_6000_runner_refuses_this_corpus() {
     for name in ROMS {
-        let bytes = read_rom(name);
-        let r = run_nes_blargg(&bytes, VACUITY_FRAMES).expect("rom must parse + run");
-        assert_eq!(
-            r.status, 0,
-            "{name}: $6000 returned {:#04x}; if PRG-RAM is now mapped here the \
-             screen-vs-$6000 choice in this file needs revisiting",
-            r.status
-        );
-        assert!(
-            r.message.is_empty(),
-            "{name}: $6000 message is {:?}, so the completion magic appeared and \
-             the protocol is no longer vacuous on this corpus",
-            r.message
-        );
+        let r = run_nes_blargg(&read_rom(name), 60).expect("rom must parse");
+        assert_eq!(r.outcome, Outcome::NotThisProtocol, "{name}");
     }
 }

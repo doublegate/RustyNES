@@ -145,11 +145,16 @@ fn the_sprite_overflow_suite_passes_with_the_option_on() {
     ] {
         let path = rom_path(&format!("blargg/sprite_overflow_tests/{rom}.nes"));
         let bytes = fs::read(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
-        let r = rustynes_test_harness::run_nes_blargg_with(&bytes, 600, &|nes| {
+        let r = rustynes_test_harness::run_nes_screen_with(&bytes, 600, &|nes| {
             nes.set_sprite_limit_disabled(true);
         })
         .expect("runs");
-        assert_eq!(r.status, 0, "{rom} with the option on: {}", r.message);
+        assert_eq!(
+            r.verdict,
+            rustynes_test_harness::ScreenVerdict::Passed,
+            "{rom} with the option on: {}",
+            r.text
+        );
     }
 }
 

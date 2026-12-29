@@ -9,9 +9,8 @@
 //!   part of the IRQ-timing residual tracked in CHANGELOG. Sub-ROM 6
 //!   (NEC rev B) is mutually exclusive with sub-ROM 5 (Sharp rev A); we
 //!   default to Sharp so 6 fails by design.
-//! - `mmc3_irq_tests/*.nes` — older counterpart that uses a visual-only
-//!   protocol (no blargg `$6000` status byte). These run for diagnostics
-//!   only and confirm the emulator doesn't crash on the ROM.
+//! - `mmc3_irq_tests/*.nes` — older counterpart that prints its verdict
+//!   on screen instead of at `$6000`; read from there since v3.8.3.
 //!
 //! Per `docs/testing-strategy.md` §Layer 3.
 //!
@@ -76,7 +75,7 @@
 use std::fs;
 use std::path::PathBuf;
 
-use rustynes_test_harness::run_nes_blargg;
+use rustynes_test_harness::{Outcome, ScreenVerdict, run_nes_blargg, run_nes_screen_with};
 
 fn rom_path(rel: &str) -> PathBuf {
     let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
@@ -89,11 +88,11 @@ fn rom_path(rel: &str) -> PathBuf {
         .join(rel)
 }
 
-fn run(name: &str, max_frames: u64) -> (u8, String, u64) {
+fn run(name: &str, max_frames: u64) -> (Outcome, String, u64) {
     let path = rom_path(name);
     let bytes = fs::read(&path).unwrap_or_else(|e| panic!("read {}: {}", path.display(), e));
     let r = run_nes_blargg(&bytes, max_frames).expect("rom must parse + run");
-    (r.status, r.message, r.frames)
+    (r.outcome, r.message, r.frames)
 }
 
 // ---------- mmc3_test_2 ----------
@@ -101,32 +100,32 @@ fn run(name: &str, max_frames: u64) -> (u8, String, u64) {
 #[test]
 fn mmc3_test_2_1_clocking() {
     let (s, m, _) = run("blargg/mmc3_test_2/1-clocking.nes", 600);
-    assert_eq!(s, 0, "mmc3_test_2 1-clocking failed: {m}");
+    assert_eq!(s, Outcome::PASS, "mmc3_test_2 1-clocking failed: {m}");
 }
 
 #[test]
 fn mmc3_test_2_2_details() {
     let (s, m, _) = run("blargg/mmc3_test_2/2-details.nes", 600);
-    assert_eq!(s, 0, "mmc3_test_2 2-details failed: {m}");
+    assert_eq!(s, Outcome::PASS, "mmc3_test_2 2-details failed: {m}");
 }
 
 #[test]
 fn mmc3_test_2_3_a12_clocking() {
     let (s, m, _) = run("blargg/mmc3_test_2/3-A12_clocking.nes", 600);
-    assert_eq!(s, 0, "mmc3_test_2 3-A12_clocking failed: {m}");
+    assert_eq!(s, Outcome::PASS, "mmc3_test_2 3-A12_clocking failed: {m}");
 }
 
 #[test]
 fn mmc3_test_2_4_scanline_timing_strict() {
     let (s, m, _) = run("blargg/mmc3_test_2/4-scanline_timing.nes", 600);
-    assert_eq!(s, 0, "mmc3_test_2 4-scanline_timing: {m}");
+    assert_eq!(s, Outcome::PASS, "mmc3_test_2 4-scanline_timing: {m}");
 }
 
 #[test]
 fn mmc3_test_2_5_mmc3() {
     // Sharp (rev A) behavior — the project default.
     let (s, m, _) = run("blargg/mmc3_test_2/5-MMC3.nes", 600);
-    assert_eq!(s, 0, "mmc3_test_2 5-MMC3 failed: {m}");
+    assert_eq!(s, Outcome::PASS, "mmc3_test_2 5-MMC3 failed: {m}");
 }
 
 /// v3.1.0 (`T-MMC3-NEC-OVERRIDE`, ACC-13): sub-ROM 6 tests the alternate
@@ -150,14 +149,17 @@ fn mmc3_test_2_6_passes_under_the_alternate_revision_override() {
     };
     let alt = run_with("blargg/mmc3_test_2/6-MMC3_alt.nes");
     assert_eq!(
-        alt.status, 0,
+        alt.outcome,
+        Outcome::PASS,
         "6-MMC3_alt under the override: {}",
         alt.message
     );
     let sharp = run_with("blargg/mmc3_test_2/5-MMC3.nes");
-    assert_ne!(
-        sharp.status, 0,
-        "5-MMC3 (Sharp only) passed under the alternate override, so the override did nothing"
+    assert!(
+        sharp.outcome.failure_code().is_some(),
+        "5-MMC3 (Sharp only) must fail under the alternate override, or the override did \
+         nothing; it ended as {:?}",
+        sharp.outcome
     );
 }
 
@@ -230,7 +232,7 @@ fn a_restore_keeps_the_configured_mmc3_revision() {
             mmc3_test_2_6_passes_under_the_alternate_revision_override"]
 fn mmc3_test_2_6_mmc3_alt_strict() {
     let (s, m, _) = run("blargg/mmc3_test_2/6-MMC3_alt.nes", 600);
-    assert_eq!(s, 0, "mmc3_test_2 6-MMC3_alt: {m}");
+    assert_eq!(s, Outcome::PASS, "mmc3_test_2 6-MMC3_alt: {m}");
 }
 
 #[test]
@@ -239,8 +241,8 @@ fn mmc3_test_2_6_mmc3_alt_currently_fails_by_design() {
     // default, sub-ROM 6 must fail. If it ever passes here, the default
     // revision has silently flipped.
     let (s, _, _) = run("blargg/mmc3_test_2/6-MMC3_alt.nes", 600);
-    assert_ne!(
-        s, 0,
+    assert!(
+        s.failure_code().is_some(),
         "mmc3_test_2/6 (NEC rev B) unexpectedly PASSES on a Sharp-default build — \
          the default MMC3 revision may have flipped; please re-check Mapper::default()"
     );
@@ -280,25 +282,25 @@ fn mmc3_test_2_6_mmc3_alt_currently_fails_by_design() {
 #[test]
 fn mmc3_test_v1_1_clocking() {
     let (s, m, _) = run("blargg/mmc3_test/1-clocking.nes", 600);
-    assert_eq!(s, 0, "mmc3_test v1 1-clocking failed: {m}");
+    assert_eq!(s, Outcome::PASS, "mmc3_test v1 1-clocking failed: {m}");
 }
 
 #[test]
 fn mmc3_test_v1_2_details() {
     let (s, m, _) = run("blargg/mmc3_test/2-details.nes", 600);
-    assert_eq!(s, 0, "mmc3_test v1 2-details failed: {m}");
+    assert_eq!(s, Outcome::PASS, "mmc3_test v1 2-details failed: {m}");
 }
 
 #[test]
 fn mmc3_test_v1_3_a12_clocking() {
     let (s, m, _) = run("blargg/mmc3_test/3-A12_clocking.nes", 600);
-    assert_eq!(s, 0, "mmc3_test v1 3-A12_clocking failed: {m}");
+    assert_eq!(s, Outcome::PASS, "mmc3_test v1 3-A12_clocking failed: {m}");
 }
 
 #[test]
 fn mmc3_test_v1_4_scanline_timing_strict() {
     let (s, m, _) = run("blargg/mmc3_test/4-scanline_timing.nes", 600);
-    assert_eq!(s, 0, "mmc3_test v1 4-scanline_timing: {m}");
+    assert_eq!(s, Outcome::PASS, "mmc3_test v1 4-scanline_timing: {m}");
 }
 
 /// Passes from v2.9.9 (T-ORACLE-001). From v2.6.15 it was ignored as a
@@ -309,21 +311,21 @@ fn mmc3_test_v1_4_scanline_timing_strict() {
 #[test]
 fn mmc3_test_v1_5_mmc3() {
     let (s, m, _) = run("blargg/mmc3_test/5-MMC3.nes", 600);
-    assert_eq!(s, 0, "mmc3_test v1 5-MMC3: {m}");
+    assert_eq!(s, Outcome::PASS, "mmc3_test v1 5-MMC3: {m}");
 }
 
 #[test]
 #[ignore = "BY-DESIGN FAIL (reworded v2.9.9; reclassified v2.6.15 from an ADR 0002 F5.0 IRQ-timing residual). Its sub-test 2 used to fail on the $C001 reload rule T-ORACLE-001 replaced; it now passes. This ROM is the v1 corpus's ALTERNATE-revision ROM: its own header names Crystalis, the chip mmc3_test_2's readme identifies as revision A, and mmc3_test_2/6-MMC3_alt carries that header verbatim. This project models the NORMAL revision, so the alt-only assertions here fail BY DESIGN exactly as mmc3_test_2/6-MMC3_alt does. That is structural, not an IRQ-timing residual."]
 fn mmc3_test_v1_6_mmc6_strict() {
     let (s, m, _) = run("blargg/mmc3_test/6-MMC6.nes", 600);
-    assert_eq!(s, 0, "mmc3_test v1 6-MMC6: {m}");
+    assert_eq!(s, Outcome::PASS, "mmc3_test v1 6-MMC6: {m}");
 }
 
 #[test]
 fn mmc3_test_v1_6_mmc6_currently_fails() {
     let (s, m, _) = run("blargg/mmc3_test/6-MMC6.nes", 600);
-    assert_ne!(
-        s, 0,
+    assert!(
+        s.failure_code().is_some(),
         "mmc3_test v1/6 unexpectedly PASSES — flip the `_strict` test on and delete this probe; msg={m}"
     );
     // v2.9.9: the alternate-revision assertion, failed by design (see the
@@ -335,48 +337,63 @@ fn mmc3_test_v1_6_mmc6_currently_fails() {
     );
 }
 
-// ---------- mmc3_irq_tests (visual-only protocol) ----------
+// ---------- mmc3_irq_tests (reports on screen) ----------
 //
-// These ROMs report failure visually (palette colors / pattern position),
-// not through the blargg `$6000` status byte. We can only smoke-test that
-// the emulator runs the ROM without panicking. Each test asserts that
-// `run_nes_blargg` advances to the frame cap without bus / mapper / PPU
-// crashes.
+// The older suite prints `PASSED` or `FAILED: #n` on screen and never writes
+// `$6000`. Until v3.8.3 it was only run "without panicking", on the belief that
+// it had no readable verdict. Its readme: "The last two ROMs test different
+// revisions of the MMC3, so at most only one will pass on a particular
+// emulator."
 
-fn smoke_mmc3_irq(rel: &str) {
-    let (_, _, frames) = run(rel, 600);
-    assert!(
-        frames > 0,
-        "{rel} produced 0 frames — emulator did not advance"
+fn mmc3_irq(name: &str, alternate: bool) -> ScreenVerdict {
+    let path = rom_path(&format!("blargg/mmc3_irq_tests/{name}"));
+    let bytes = fs::read(&path).unwrap_or_else(|e| panic!("read {}: {}", path.display(), e));
+    let r = run_nes_screen_with(&bytes, 600, &|nes| {
+        use rustynes_core::rustynes_mappers::Mmc3Revision;
+        if alternate {
+            assert!(nes.set_mmc3_revision_override(Some(Mmc3Revision::Nec)));
+        }
+    })
+    .expect("rom must parse + run");
+    eprintln!(
+        "{name}: {:?} frames={} screen={:?}",
+        r.verdict, r.frames, r.text
+    );
+    r.verdict
+}
+
+#[test]
+fn mmc3_irq_tests_1_clocking() {
+    assert_eq!(mmc3_irq("1.Clocking.nes", false), ScreenVerdict::Passed);
+}
+
+#[test]
+fn mmc3_irq_tests_2_details() {
+    assert_eq!(mmc3_irq("2.Details.nes", false), ScreenVerdict::Passed);
+}
+
+#[test]
+fn mmc3_irq_tests_3_a12_clocking() {
+    assert_eq!(mmc3_irq("3.A12_clocking.nes", false), ScreenVerdict::Passed);
+}
+
+#[test]
+fn mmc3_irq_tests_4_scanline_timing() {
+    assert_eq!(
+        mmc3_irq("4.Scanline_timing.nes", false),
+        ScreenVerdict::Passed
     );
 }
 
+/// Sub-ROM 5 is the alternate revision (A), sub-ROM 6 the normal one (B), the
+/// project's default. Each must pass on its own revision and fail on the other.
 #[test]
-fn mmc3_irq_tests_1_clocking_smoke() {
-    smoke_mmc3_irq("blargg/mmc3_irq_tests/1.Clocking.nes");
-}
-
-#[test]
-fn mmc3_irq_tests_2_details_smoke() {
-    smoke_mmc3_irq("blargg/mmc3_irq_tests/2.Details.nes");
-}
-
-#[test]
-fn mmc3_irq_tests_3_a12_clocking_smoke() {
-    smoke_mmc3_irq("blargg/mmc3_irq_tests/3.A12_clocking.nes");
-}
-
-#[test]
-fn mmc3_irq_tests_4_scanline_timing_smoke() {
-    smoke_mmc3_irq("blargg/mmc3_irq_tests/4.Scanline_timing.nes");
-}
-
-#[test]
-fn mmc3_irq_tests_5_rev_a_smoke() {
-    smoke_mmc3_irq("blargg/mmc3_irq_tests/5.MMC3_rev_A.nes");
-}
-
-#[test]
-fn mmc3_irq_tests_6_rev_b_smoke() {
-    smoke_mmc3_irq("blargg/mmc3_irq_tests/6.MMC3_rev_B.nes");
+fn mmc3_irq_tests_5_and_6_tell_the_revisions_apart() {
+    for (name, alternate) in [("5.MMC3_rev_A.nes", true), ("6.MMC3_rev_B.nes", false)] {
+        assert_eq!(mmc3_irq(name, alternate), ScreenVerdict::Passed, "{name}");
+        assert!(
+            matches!(mmc3_irq(name, !alternate), ScreenVerdict::Failed(_)),
+            "{name} must fail on the other revision"
+        );
+    }
 }

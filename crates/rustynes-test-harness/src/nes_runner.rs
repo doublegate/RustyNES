@@ -2,20 +2,30 @@
 //!
 //! Same `$6000` status protocol as the Phase-1 [`crate::run_blargg_until_complete`]
 //! runner, but driven through the full lockstep [`Nes`] facade so the PPU is
-//! actually online. Required for `ppu_vbl_nmi`, `ppu_open_bus`,
-//! `cpu_dummy_reads`, `cpu_dummy_writes_oam`/`_ppumem`, the
-//! `sprite_overflow_tests` suite, and `sprite_hit_tests_2005.10.05`.
+//! actually online.
+//!
+//! A test ROM reports in one of four ways, and each has its own runner. Using
+//! the wrong one gives no verdict, never a pass:
+//!
+//! | The ROM reports | Runner |
+//! |---|---|
+//! | a status byte at `$6000`, behind the signature `$DE $B0 $61` | [`run_nes_blargg`] |
+//! | `PASSED` / `FAILED: #n`, or `Passed` / `Failed` / `Error n`, on screen | [`run_nes_screen`] |
+//! | a result code such as `$01` on screen | [`run_nes_result_code`] |
+//! | values and their CRC-32 on screen, for the reader to compare | [`run_nes_screen_crc`] |
 //!
 //! Per `docs/testing-strategy.md` §Layer 3.
 
 use rustynes_core::Nes;
 use rustynes_core::rustynes_mappers::RomError;
 
+use crate::outcome::{Outcome, Protocol, Step, stores_to_6000};
+
 /// Outcome of running a Nes-based test ROM.
 #[derive(Debug)]
 pub struct NesTestResult {
-    /// Final status byte at `$6000`.
-    pub status: u8,
+    /// How the run ended; a pass is [`Outcome::PASS`].
+    pub outcome: Outcome,
     /// Result string from `$6004..` (terminated by 0).
     pub message: String,
     /// CPU cycles spent.
@@ -48,13 +58,16 @@ fn read_message(nes: &mut Nes) -> String {
 /// is reached.
 ///
 /// The status protocol: `$6000` reports `0x80` (running), `0x81` (needs
-/// reset), or any other byte for a final code (`0x00` is pass).
+/// reset, which the runner presses), or any other byte for a final code
+/// (`0x00` is pass). None of it counts until the signature `$DE $B0 $61` is at
+/// `$6001-$6003`. A ROM that holds no store to `$6000` is not run at all
+/// ([`Outcome::NotThisProtocol`]).
 ///
 /// # Errors
 ///
 /// Returns the underlying [`RomError`] if the bytes don't parse.
 pub fn run_nes_blargg(rom_bytes: &[u8], max_frames: u64) -> Result<NesTestResult, RomError> {
-    run_nes_blargg_inner(rom_bytes, max_frames, false, &|_| {})
+    run_nes_blargg_with(rom_bytes, max_frames, &|_| {})
 }
 
 /// [`run_nes_blargg`] with `configure` applied before the first frame.
@@ -70,28 +83,23 @@ pub fn run_nes_blargg_with(
     max_frames: u64,
     configure: &dyn Fn(&mut Nes),
 ) -> Result<NesTestResult, RomError> {
-    run_nes_blargg_inner(rom_bytes, max_frames, false, configure)
-}
-
-/// Run a blargg-style ROM but **force the PAL region** before booting.
-///
-/// Many PAL test ROMs (e.g. the `pal_apu_tests` corpus) ship as plain iNES
-/// 1.0 files with no NES-2.0 region byte, so [`Nes::from_rom`] would default
-/// them to NTSC and they would fail on timing. This helper rewrites the
-/// 16-byte header in a throwaway copy of the ROM bytes to mark NES 2.0
-/// (header byte 7 bits 2-3 = `10`) and set the region nibble (header byte 12
-/// bits 0-1 = `01` = PAL) so the core's existing region-aware construction
-/// path selects PAL timing. The original ROM body is untouched.
-///
-/// This is test-harness-only ROM-header surgery — it does not modify any
-/// chip code or the core's parsing logic.
-///
-/// # Errors
-///
-/// Returns the underlying [`RomError`] if the bytes don't parse, or if the
-/// buffer is too short to hold a 16-byte header.
-pub fn run_nes_blargg_pal(rom_bytes: &[u8], max_frames: u64) -> Result<NesTestResult, RomError> {
-    run_nes_blargg_inner(rom_bytes, max_frames, true, &|_| {})
+    let mut nes = Nes::from_rom(rom_bytes)?;
+    if !stores_to_6000(rom_bytes) {
+        return Ok(NesTestResult {
+            outcome: Outcome::NotThisProtocol,
+            message: String::new(),
+            cycles: 0,
+            frames: 0,
+        });
+    }
+    configure(&mut nes);
+    let (outcome, frames) = follow_protocol(&mut nes, max_frames);
+    Ok(NesTestResult {
+        outcome,
+        message: read_message(&mut nes),
+        cycles: nes.cycle(),
+        frames,
+    })
 }
 
 /// Rewrite a throwaway copy of `rom_bytes` to force **PAL region** selection.
@@ -132,14 +140,25 @@ fn pal_forced_copy(rom_bytes: &[u8]) -> Option<Vec<u8>> {
 /// is decoded from that on-screen text.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ScreenVerdict {
-    /// The screen shows `PASSED`.
+    /// The screen shows `PASSED` or `Passed`.
     Passed,
-    /// The screen shows `FAILED: #<n>` — the sub-test index that failed.
+    /// The screen shows `FAILED: #<n>` or `Error <n>`, the sub-test that
+    /// failed, or a bare `Failed`, which blargg's shell prints for code 1.
     Failed(u32),
-    /// Neither terminal word appeared within the frame budget (the ROM never
-    /// settled — a hang, a blank screen, or a decode miss). Treated as a hard
-    /// error by callers, never as a pass.
-    Unresolved,
+    /// No terminal word appeared. Never a pass.
+    Missing(NoVerdict),
+}
+
+/// Why a ROM that reports on screen gave no verdict.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NoVerdict {
+    /// The budget ran out and no text ever appeared.
+    NeverStarted,
+    /// Text appeared, but no verdict the runner knows within the budget: the
+    /// ROM hung, or it reports in another way.
+    TimedOut,
+    /// The CPU executed a JAM opcode first.
+    Jammed,
 }
 
 /// Outcome of running an on-screen (PPU-reported) blargg test ROM.
@@ -211,25 +230,87 @@ fn decode_screen_text_into(nes: &Nes, out: &mut String) {
 
 /// Classify decoded on-screen text into a terminal [`ScreenVerdict`], or
 /// `None` while the ROM is still running (no terminal word yet).
+///
+/// The 2005 ROMs print `PASSED` or `FAILED: #n`; the later shell prints
+/// `Passed`, `Failed` (code 1), `Failed #n` or `Error n`. A failure without a
+/// number is code 1, which is what blargg's shell means by it. Failures come
+/// first, and the ones with a number before the ones without.
 fn classify_screen(text: &str) -> Option<ScreenVerdict> {
-    // `FAILED` is checked first: a `FAILED: #n` line and a stray `PASSED`
-    // never co-occur, but ordering makes the intent explicit.
-    if let Some(pos) = text.find("FAILED") {
-        // Parse the sub-test index after the first '#' on the FAILED line.
-        let code = text[pos..]
-            .split('#')
-            .nth(1)
-            .and_then(|s| {
-                let digits: String = s.chars().take_while(char::is_ascii_digit).collect();
-                digits.parse::<u32>().ok()
-            })
-            .unwrap_or(0);
-        return Some(ScreenVerdict::Failed(code));
+    let number = |s: &str| {
+        let digits = s.bytes().take_while(u8::is_ascii_digit);
+        digits.fold(None, |n: Option<u32>, d| {
+            Some(
+                n.unwrap_or(0)
+                    .saturating_mul(10)
+                    .saturating_add(u32::from(d - b'0')),
+            )
+        })
+    };
+    let mut failed = false;
+    for line in text.lines() {
+        let word = line
+            .split_once("FAILED")
+            .or_else(|| line.split_once("Failed"));
+        let code = word
+            .and_then(|(_, rest)| rest.split_once('#'))
+            .or_else(|| line.split_once("Error "))
+            .and_then(|(_, rest)| number(rest));
+        if let Some(code) = code {
+            return Some(ScreenVerdict::Failed(code));
+        }
+        failed |= word.is_some();
     }
-    if text.contains("PASSED") {
-        return Some(ScreenVerdict::Passed);
+    if failed {
+        return Some(ScreenVerdict::Failed(1));
     }
-    None
+    (text.contains("PASSED") || text.contains("Passed")).then_some(ScreenVerdict::Passed)
+}
+
+/// Frames for which the screen must not change before its text is judged.
+///
+/// A text engine draws a line over several frames, so an earlier look can catch
+/// `Error 1` of `Error 12`. The ROMs stop after their verdict, so theirs stays.
+const SETTLED_FRAMES: u32 = 4;
+
+/// Step `nes` a frame at a time, handing the screen text to `read` whenever it
+/// has stood still for [`SETTLED_FRAMES`], until `read` returns a verdict, the
+/// CPU jams, or `max_frames` elapse.
+///
+/// Returns the verdict or why there is none, the text at that point, and the
+/// frames run.
+fn follow_screen<T>(
+    nes: &mut Nes,
+    max_frames: u64,
+    read: impl Fn(&str) -> Option<T>,
+) -> (Result<T, NoVerdict>, String, u64) {
+    // Two buffers reused across every frame (see `decode_screen_text_into`).
+    let mut text = String::new();
+    let mut before = String::new();
+    let mut started = false;
+    let mut still = 0;
+    for frame in 1..=max_frames {
+        nes.run_frame();
+        core::mem::swap(&mut text, &mut before);
+        decode_screen_text_into(nes, &mut text);
+        started |= !text.is_empty();
+        still = if text == before { still + 1 } else { 0 };
+        // Behind a stopped CPU the text cannot change any more.
+        let jammed = nes.cpu().is_jammed();
+        if (still >= SETTLED_FRAMES || jammed)
+            && let Some(verdict) = read(&text)
+        {
+            return (Ok(verdict), text, frame);
+        }
+        if jammed {
+            return (Err(NoVerdict::Jammed), text, frame);
+        }
+    }
+    let why = if started {
+        NoVerdict::TimedOut
+    } else {
+        NoVerdict::NeverStarted
+    };
+    (Err(why), text, max_frames)
 }
 
 /// Run a blargg **on-screen-reporting** test ROM and decode its rendered
@@ -243,17 +324,15 @@ fn classify_screen(text: &str) -> Option<ScreenVerdict> {
 /// never print `PASSED` or `FAILED`: their own `tests.txt` says each "reports a
 /// result code on screen", and "a result code of 1 always indicates that all
 /// tests were passed". Run through here every one of them returns
-/// [`ScreenVerdict::Unresolved`] while the screen plainly reads `$01`. Use
+/// [`NoVerdict::TimedOut`] while the screen plainly reads `$01`. Use
 /// [`run_nes_result_code`] for that corpus.
-/// The machine is stepped a frame at a time; as soon as the nametable text
-/// resolves to a terminal verdict the run returns early (these ROMs write the
-/// verdict line only once, at the very end, so the first appearance is
-/// stable). If `max_frames` elapse with neither word on screen the verdict is
-/// [`ScreenVerdict::Unresolved`] — never a silent pass.
+/// The machine is stepped a frame at a time; as soon as the nametable text has
+/// stood still for a few frames and holds a terminal verdict, the run returns
+/// early. If `max_frames` elapse with neither word on screen the verdict is
+/// [`ScreenVerdict::Missing`] — never a silent pass.
 ///
 /// When `force_pal` is set the ROM header is stamped for PAL region in a
-/// throwaway copy (the same header stamp `run_nes_blargg_pal` uses); the
-/// original bytes are untouched.
+/// throwaway copy; the original bytes are untouched.
 ///
 /// # Errors
 ///
@@ -266,203 +345,51 @@ pub fn run_nes_screen(
     // `owned` holds the PAL-stamped copy (if any) for the borrow's lifetime;
     // when absent (NTSC, or a sub-16-byte buffer) we run the original bytes.
     let owned = force_pal.then(|| pal_forced_copy(rom_bytes)).flatten();
-    let bytes: &[u8] = owned.as_deref().unwrap_or(rom_bytes);
-    let mut nes = Nes::from_rom(bytes)?;
-    let mut frames = 0u64;
-    // Single decode buffer reused across every frame (see
-    // `decode_screen_text_into`): `clear`ed + refilled each frame, then moved
-    // into the result at the end — no per-frame / per-row allocation.
-    let mut text = String::new();
-    while frames < max_frames {
-        nes.run_frame();
-        frames += 1;
-        decode_screen_text_into(&nes, &mut text);
-        if let Some(verdict) = classify_screen(&text) {
-            return Ok(ScreenTestResult {
-                verdict,
-                text,
-                frames,
-            });
-        }
-    }
-    decode_screen_text_into(&nes, &mut text);
+    run_nes_screen_with(owned.as_deref().unwrap_or(rom_bytes), max_frames, &|_| {})
+}
+
+/// [`run_nes_screen`] in the ROM's own region, with `configure` applied before
+/// the first frame.
+///
+/// # Errors
+///
+/// Returns the underlying [`RomError`] if the bytes don't parse.
+pub fn run_nes_screen_with(
+    rom_bytes: &[u8],
+    max_frames: u64,
+    configure: &dyn Fn(&mut Nes),
+) -> Result<ScreenTestResult, RomError> {
+    let mut nes = Nes::from_rom(rom_bytes)?;
+    configure(&mut nes);
+    let (verdict, text, frames) = follow_screen(&mut nes, max_frames, classify_screen);
     Ok(ScreenTestResult {
-        verdict: ScreenVerdict::Unresolved,
+        verdict: verdict.unwrap_or_else(ScreenVerdict::Missing),
         text,
         frames,
     })
 }
 
-fn run_nes_blargg_inner(
-    rom_bytes: &[u8],
-    max_frames: u64,
-    force_pal: bool,
-    configure: &dyn Fn(&mut Nes),
-) -> Result<NesTestResult, RomError> {
-    // `owned` holds the PAL-stamped copy (if any) for the borrow's lifetime;
-    // when absent (NTSC, or a sub-16-byte buffer) we run the original bytes.
-    let owned = force_pal.then(|| pal_forced_copy(rom_bytes)).flatten();
-    let bytes: &[u8] = owned.as_deref().unwrap_or(rom_bytes);
-    let mut nes = Nes::from_rom(bytes)?;
-    configure(&mut nes);
-    let magic = [b'D', b'E', b'B', 0];
-    let mut started = false;
-    let mut frames = 0u64;
-    while frames < max_frames {
+/// Step `nes` a frame at a time until the `$6000` protocol gives a final result,
+/// pressing Reset whenever the ROM asks for it (`$81`).
+///
+/// The `apu_reset` and `cpu_reset` ROMs report `$81` ("Press RESET"), expect
+/// the host to soft-reset the machine at least 100 ms later, and then check the
+/// state after the reset.
+fn follow_protocol(nes: &mut Nes, max_frames: u64) -> (Outcome, u64) {
+    let mut protocol = Protocol::new(6, 1);
+    for frame in 1..=max_frames {
         nes.run_frame();
-        frames += 1;
-        let m = {
-            let bus = nes.bus_mut();
-            [
-                bus.peek_cpu(0x6001),
-                bus.peek_cpu(0x6002),
-                bus.peek_cpu(0x6003),
-            ]
-        };
-        if !started {
-            if m == magic[..3] {
-                started = true;
-            } else {
-                continue;
-            }
+        let status = [0x6000, 0x6001, 0x6002, 0x6003].map(|a| nes.bus_mut().peek_cpu(a));
+        match protocol.observe(frame, status) {
+            Step::Run => {}
+            Step::PressReset => nes.reset(),
+            Step::Done(outcome) => return (outcome, frame),
         }
-        let status = nes.bus_mut().peek_cpu(0x6000);
-        match status {
-            0x80 => {}
-            0x81 => {
-                for _ in 0..6 {
-                    nes.run_frame();
-                    frames += 1;
-                }
-                nes.reset();
-            }
-            code => {
-                let cycles = nes.cycle();
-                let message = read_message(&mut nes);
-                return Ok(NesTestResult {
-                    status: code,
-                    message,
-                    cycles,
-                    frames,
-                });
-            }
+        if nes.cpu().is_jammed() {
+            return (protocol.jammed(), frame);
         }
     }
-    let cycles = nes.cycle();
-    let status = nes.bus_mut().peek_cpu(0x6000);
-    let message = read_message(&mut nes);
-    Ok(NesTestResult {
-        status,
-        message,
-        cycles,
-        frames,
-    })
-}
-
-/// Run a blargg ROM that uses the **`0x81` "needs reset" protocol** with the
-/// canonical magic signature `$DE $B0 $61` at `$6001..$6003`.
-///
-/// The blargg APU-reset suite (`apu_reset/*.nes`) reports `$6000 = 0x81`
-/// ("Press RESET") at a precise cycle, expects the host to soft-reset the
-/// machine, and then validates the post-reset register state. Detecting the
-/// `0x81` transition and issuing [`Nes::reset`] is essential — without it the
-/// ROM sits at `0x81` forever. This runner watches for the canonical magic
-/// (the [`run_nes_blargg`] runner predates the magic fix and never trips
-/// `started`, so its `0x81` path is dead — it is kept byte-compatible for the
-/// existing terminal-`0x00` corpora rather than changed here).
-///
-/// A bounded number of soft resets are honoured; a runaway reset loop
-/// terminates with the last observed status so a regression surfaces loudly.
-///
-/// # Errors
-///
-/// Returns the underlying [`RomError`] if the bytes don't parse.
-pub fn run_nes_blargg_reset(rom_bytes: &[u8], max_frames: u64) -> Result<NesTestResult, RomError> {
-    /// Canonical blargg test-ROM magic signature at `$6001..$6003`.
-    const MAGIC: [u8; 3] = [0xDE, 0xB0, 0x61];
-    /// Guard against a pathological reset loop (the `apu_reset` ROMs request
-    /// at most two resets: one at power, one at reset).
-    const MAX_RESETS: u32 = 8;
-
-    let mut nes = Nes::from_rom(rom_bytes)?;
-    let mut started = false;
-    let mut resets = 0u32;
-    let mut frames = 0u64;
-    // Stale-status guard (v2.0.0 beta.3): the `$6000` status byte and the
-    // `$6001-$6003` magic live in WRAM, which SURVIVES a soft reset — so for
-    // the first frames after `nes.reset()` they still read the PRE-reset
-    // `$81` until the ROM's post-reset path reaches `std_reset` and rewrites
-    // them. Re-detecting that stale `$81` immediately re-resets the ROM
-    // mid-measurement every ~7 frames (observed wedging `4017_timing` at
-    // MAX_RESETS once the A4 reset sequence lengthened the second-pass
-    // measurement window). After a reset, ignore `$81` until the status has
-    // read something else at least once — a genuine new prompt always
-    // rewrites a fresh `$81` after a `$80` running phase.
-    let mut stale_after_reset = false;
-    while frames < max_frames {
-        nes.run_frame();
-        frames += 1;
-        let m = {
-            let bus = nes.bus_mut();
-            [
-                bus.peek_cpu(0x6001),
-                bus.peek_cpu(0x6002),
-                bus.peek_cpu(0x6003),
-            ]
-        };
-        if !started {
-            if m == MAGIC {
-                started = true;
-            } else {
-                continue;
-            }
-        }
-        let status = nes.bus_mut().peek_cpu(0x6000);
-        if stale_after_reset {
-            if status == 0x81 {
-                continue;
-            }
-            stale_after_reset = false;
-        }
-        match status {
-            0x80 => {}
-            0x81 => {
-                // Hold "RESET pressed" briefly, then issue the soft reset the
-                // ROM is waiting on. blargg's protocol expects the reset to
-                // land after a short delay (it polls `$6000` post-reset).
-                for _ in 0..6 {
-                    nes.run_frame();
-                    frames += 1;
-                }
-                nes.reset();
-                started = false; // re-detect magic after the reset re-inits it
-                stale_after_reset = true;
-                resets += 1;
-                if resets > MAX_RESETS {
-                    break;
-                }
-            }
-            code => {
-                let cycles = nes.cycle();
-                let message = read_message(&mut nes);
-                return Ok(NesTestResult {
-                    status: code,
-                    message,
-                    cycles,
-                    frames,
-                });
-            }
-        }
-    }
-    let cycles = nes.cycle();
-    let status = nes.bus_mut().peek_cpu(0x6000);
-    let message = read_message(&mut nes);
-    Ok(NesTestResult {
-        status,
-        message,
-        cycles,
-        frames,
-    })
+    (protocol.out_of_time(), max_frames)
 }
 
 /// Verdict decoded from a blargg **numeric result-code** ROM.
@@ -480,10 +407,8 @@ pub enum CodeVerdict {
     /// The screen settled on `$NN` with `NN != 1`. The corpus's `tests.txt`
     /// names the failure per ROM and per code.
     Failed(u8),
-    /// No result code settled within the frame budget. Never a pass: it means
-    /// the ROM hung, never rendered, or the decode missed — three things that
-    /// must not be reported as agreement.
-    Unresolved,
+    /// No result code settled. Never a pass.
+    Missing(NoVerdict),
 }
 
 /// Outcome of running a blargg numeric-result-code ROM.
@@ -526,10 +451,10 @@ fn parse_result_code(text: &str) -> Option<u8> {
 
 /// Run a blargg **numeric-result-code** test ROM and decode its on-screen code.
 ///
-/// The code must be **stable across two consecutive frames** before it is
-/// accepted. blargg's text engine renders a line over several writes, so a
-/// single-frame read can catch a half-drawn value; requiring it twice costs one
-/// frame and removes that class of false verdict.
+/// The **last** code on screen counts, because a title may legitimately contain a
+/// `$`. A ROM with such a title and no code of its own would still be misread; none
+/// of the ROMs run through here has a title. The screen must have stood still
+/// first (`SETTLED_FRAMES`), like for every runner that reads it.
 ///
 /// # Errors
 ///
@@ -537,58 +462,328 @@ fn parse_result_code(text: &str) -> Option<u8> {
 pub fn run_nes_result_code(
     rom_bytes: &[u8],
     max_frames: u64,
-    force_pal: bool,
+    configure: &dyn Fn(&mut Nes),
 ) -> Result<CodeTestResult, RomError> {
-    let owned = force_pal.then(|| pal_forced_copy(rom_bytes)).flatten();
-    let bytes: &[u8] = owned.as_deref().unwrap_or(rom_bytes);
-    let mut nes = Nes::from_rom(bytes)?;
-    let mut frames = 0u64;
-    let mut text = String::new();
-    let mut prev: Option<u8> = None;
-    // The screen as it stands after the first rendered frame. A code is only
-    // accepted once the screen has CHANGED from this.
-    //
-    // Without that guard the runner latches whatever `$NN` is on screen first,
-    // and `parse_result_code` deliberately takes the LAST `$NN` because a title
-    // may legitimately contain one — so a titled ROM would report its title's
-    // hex value as the verdict at frame 2, before the test had run. The ROMs in
-    // `blargg_apu_2005.07.30` carry no title and settle at frames 11-26, so this
-    // never bit here; the guard is for the next corpus, and for the case the
-    // comment on `parse_result_code` already described.
-    let mut initial: Option<String> = None;
-    while frames < max_frames {
-        nes.run_frame();
-        frames += 1;
-        decode_screen_text_into(&nes, &mut text);
-        if initial.is_none() {
-            initial = Some(text.clone());
-            continue;
-        }
-        if initial.as_deref() == Some(text.as_str()) {
-            prev = None;
-            continue;
-        }
-        let cur = parse_result_code(&text);
-        if let Some(code) = cur
-            && prev == Some(code)
-        {
-            let verdict = if code == 1 {
-                CodeVerdict::Passed
-            } else {
-                CodeVerdict::Failed(code)
-            };
-            return Ok(CodeTestResult {
-                verdict,
-                text,
-                frames,
-            });
-        }
-        prev = cur;
-    }
-    decode_screen_text_into(&nes, &mut text);
+    let mut nes = Nes::from_rom(rom_bytes)?;
+    configure(&mut nes);
+    let (verdict, text, frames) = follow_screen(&mut nes, max_frames, parse_result_code);
     Ok(CodeTestResult {
-        verdict: CodeVerdict::Unresolved,
+        verdict: match verdict {
+            Ok(1) => CodeVerdict::Passed,
+            Ok(code) => CodeVerdict::Failed(code),
+            Err(why) => CodeVerdict::Missing(why),
+        },
         text,
         frames,
     })
+}
+
+/// Outcome of running a ROM that prints values and their CRC-32.
+#[derive(Debug, Clone)]
+pub struct CrcTestResult {
+    /// The CRC-32 the ROM printed under its values, or why there is none. It is
+    /// not a verdict: the caller compares it with the values the ROM's own
+    /// source gives as correct.
+    pub crc: Result<u32, NoVerdict>,
+    /// The trimmed nametable text, with the values the CRC covers.
+    pub text: String,
+    /// Frames run until the CRC settled (or the budget was exhausted).
+    pub frames: u64,
+}
+
+/// Run a ROM that ends by printing the CRC-32 of the values it printed.
+///
+/// The CRC is a line of exactly eight hexadecimal digits. ROMs do this when the
+/// correct output depends on the console's power-on alignment, so that they
+/// cannot judge it themselves.
+///
+/// # Errors
+///
+/// Returns the underlying [`RomError`] if the bytes don't parse.
+pub fn run_nes_screen_crc(rom_bytes: &[u8], max_frames: u64) -> Result<CrcTestResult, RomError> {
+    let mut nes = Nes::from_rom(rom_bytes)?;
+    let (crc, text, frames) = follow_screen(&mut nes, max_frames, parse_crc_line);
+    Ok(CrcTestResult { crc, text, frames })
+}
+
+/// The last line that is exactly eight upper-case hexadecimal digits.
+fn parse_crc_line(text: &str) -> Option<u32> {
+    let is_crc = |l: &&str| {
+        l.len() == 8
+            && l.bytes()
+                .all(|b| b.is_ascii_digit() || (b'A'..=b'F').contains(&b))
+    };
+    let line = text.lines().map(str::trim).rfind(is_crc)?;
+    u32::from_str_radix(line, 16).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    //! The negative controls: whatever a ROM does short of reporting a pass,
+    //! no runner may return one. Each ROM here is a few hand-assembled bytes.
+    use super::*;
+    use crate::run_blargg_until_complete;
+
+    const JAM: u8 = 0x02;
+    const RUNNING: [u8; 5] = [0xA9, 0x80, 0x8D, 0x00, 0x60];
+    const SIGN: [u8; 15] = [
+        0xA9, 0xDE, 0x8D, 0x01, 0x60, 0xA9, 0xB0, 0x8D, 0x02, 0x60, 0xA9, 0x61, 0x8D, 0x03, 0x60,
+    ];
+
+    /// An NROM image that runs `parts` in order from `$8000` and then spins.
+    fn rom(parts: &[&[u8]]) -> Vec<u8> {
+        let mut prg = vec![0u8; 0x8000];
+        let code = parts.concat();
+        prg[..code.len()].copy_from_slice(&code);
+        let [lo, hi] = u16::try_from(0x8000 + code.len()).unwrap().to_le_bytes();
+        prg[code.len()..code.len() + 3].copy_from_slice(&[0x4C, lo, hi]);
+        prg[0x7FFA..].copy_from_slice(&[0, 0x80, 0, 0x80, 0, 0x80]);
+        let mut image = b"NES\x1a\x02\x01\0\0\0\0\0\0\0\0\0\0".to_vec();
+        image.extend(prg);
+        image.extend([0u8; 0x2000]);
+        image
+    }
+
+    /// `STA $6000` that the CPU jumps over, so that the image passes the byte
+    /// check and the run has to notice that nothing was reported.
+    const SKIPPED_STORE: [u8; 6] = [0x4C, 0x06, 0x80, 0x8D, 0x00, 0x60];
+
+    /// Write `text` to the first nametable, two PPU warm-up vblanks after
+    /// power-on, as a test ROM's console does.
+    fn draw(text: &[u8]) -> Vec<u8> {
+        let mut code = vec![0x2C, 0x02, 0x20, 0x10, 0xFB, 0x2C, 0x02, 0x20, 0x10, 0xFB];
+        for b in [0x20, 0x40] {
+            code.extend([0xA9, b, 0x8D, 0x06, 0x20]);
+        }
+        for &b in text {
+            code.extend([0xA9, b, 0x8D, 0x07, 0x20]);
+        }
+        code
+    }
+
+    /// Wait for X more vblanks, so that what follows is drawn X frames later.
+    const NEXT_VBLANK: [u8; 8] = [0x2C, 0x02, 0x20, 0x10, 0xFB, 0xCA, 0xD0, 0xF8];
+
+    /// Go on writing where `draw` stopped.
+    fn more(text: &[u8]) -> Vec<u8> {
+        text.iter()
+            .flat_map(|&b| [0xA9, b, 0x8D, 0x07, 0x20])
+            .collect()
+    }
+
+    /// Both `$6000` runners on one image.
+    fn both(image: &[u8]) -> [Outcome; 2] {
+        [
+            run_nes_blargg(image, 60).unwrap().outcome,
+            run_blargg_until_complete(image, 1_800_000).unwrap().outcome,
+        ]
+    }
+
+    #[test]
+    fn a_rom_that_never_starts_is_not_a_pass() {
+        assert_eq!(both(&rom(&[&SKIPPED_STORE])), [Outcome::NeverStarted; 2]);
+    }
+
+    #[test]
+    fn a_rom_without_a_store_to_6000_is_refused_unrun() {
+        assert_eq!(both(&rom(&[&[0xEA]])), [Outcome::NotThisProtocol; 2]);
+    }
+
+    #[test]
+    fn a_rom_that_starts_and_never_ends_is_not_a_pass() {
+        assert_eq!(both(&rom(&[&RUNNING, &SIGN])), [Outcome::TimedOut; 2]);
+    }
+
+    #[test]
+    fn a_rom_that_jams_is_not_a_pass() {
+        // Before it starts, and after.
+        assert_eq!(both(&rom(&[&SKIPPED_STORE, &[JAM]])), [Outcome::Jammed; 2]);
+        assert_eq!(both(&rom(&[&RUNNING, &SIGN, &[JAM]])), [Outcome::Jammed; 2]);
+    }
+
+    #[test]
+    fn a_pass_without_the_signature_is_not_a_pass() {
+        let zero = [0xA9, 0x00, 0x8D, 0x00, 0x60];
+        assert_eq!(both(&rom(&[&zero])), [Outcome::NeverStarted; 2]);
+        // The letters `DEB`, which the runners looked for until v3.8.3.
+        let deb = [
+            0xA9, b'D', 0x8D, 0x01, 0x60, 0xA9, b'E', 0x8D, 0x02, 0x60, 0xA9, b'B', 0x8D, 0x03,
+            0x60,
+        ];
+        assert_eq!(both(&rom(&[&zero, &deb])), [Outcome::NeverStarted; 2]);
+    }
+
+    #[test]
+    fn a_result_is_read_when_it_is_there() {
+        for (code, want) in [(0, Outcome::PASS), (3, Outcome::Finished(3))] {
+            let result = [0xA9, code, 0x8D, 0x00, 0x60];
+            assert_eq!(both(&rom(&[&RUNNING, &SIGN, &result])), [want; 2]);
+        }
+        assert_eq!(Outcome::PASS.failure_code(), None);
+        assert_eq!(Outcome::Finished(3).failure_code(), Some(3));
+        assert_eq!(Outcome::NeverStarted.failure_code(), None);
+    }
+
+    /// The same image on an MMC3 board, whose `$A001` switches PRG-RAM off.
+    fn on_mmc3(mut image: Vec<u8>) -> Vec<u8> {
+        image[6] = 0x40;
+        image
+    }
+    const RAM_ON: [u8; 5] = [0xA9, 0x80, 0x8D, 0x01, 0xA0];
+    const RAM_OFF: [u8; 5] = [0xA9, 0x00, 0x8D, 0x01, 0xA0];
+    const ASK: [u8; 5] = [0xA9, 0x81, 0x8D, 0x00, 0x60];
+    /// About eleven frames.
+    const DELAY: [u8; 10] = [0xA0, 0x00, 0xA2, 0x00, 0xCA, 0xD0, 0xFD, 0x88, 0xD0, 0xFA];
+    /// `STA $6000` to `STA $6003` with 0.
+    const WIPE: [u8; 14] = [
+        0xA9, 0x00, 0x8D, 0x00, 0x60, 0x8D, 0x01, 0x60, 0x8D, 0x02, 0x60, 0x8D, 0x03, 0x60,
+    ];
+
+    #[test]
+    fn a_status_whose_signature_is_gone_is_not_a_result() {
+        // PRG-RAM switched off after the signature: `$6000` reads 0.
+        let off = on_mmc3(rom(&[&RAM_ON, &RUNNING, &SIGN, &DELAY, &RAM_OFF]));
+        assert_eq!(run_nes_blargg(&off, 60).unwrap().outcome, Outcome::TimedOut);
+        // Work RAM cleared from the bottom, status first.
+        assert_eq!(
+            both(&rom(&[&RUNNING, &SIGN, &DELAY, &WIPE])),
+            [Outcome::TimedOut; 2]
+        );
+    }
+
+    #[test]
+    fn a_reset_that_loses_the_signature_is_not_a_result() {
+        // First pass: ask for a reset. Second pass, told apart by `$10`: lose
+        // the signature and hang.
+        let two_passes = |second: &[u8]| {
+            let first = [&RAM_ON[..], &RUNNING, &SIGN, &ASK, &[0xE6, 0x10]].concat();
+            let spin = u16::try_from(0x8000 + 4 + first.len())
+                .unwrap()
+                .to_le_bytes();
+            let mut code = vec![0xA5, 0x10, 0xD0, u8::try_from(first.len() + 3).unwrap()];
+            code.extend(&first);
+            code.extend([0x4C, spin[0], spin[1]]);
+            code.extend(second);
+            code
+        };
+        let off = on_mmc3(rom(&[&two_passes(&RAM_OFF)]));
+        assert_eq!(run_nes_blargg(&off, 60).unwrap().outcome, Outcome::TimedOut);
+        assert_eq!(both(&rom(&[&two_passes(&WIPE)])), [Outcome::TimedOut; 2]);
+    }
+
+    #[test]
+    fn the_request_from_before_a_reset_is_not_a_second_one() {
+        // The second pass takes eleven frames before it touches `$6000`. A runner that takes the old `$81` for a new
+        // request resets it for ever.
+        let first = [&RUNNING[..], &SIGN, &ASK, &[0xE6, 0x10]].concat();
+        let spin = u16::try_from(0x8000 + 4 + first.len())
+            .unwrap()
+            .to_le_bytes();
+        let mut code = vec![0xA5, 0x10, 0xD0, u8::try_from(first.len() + 3).unwrap()];
+        code.extend(&first);
+        code.extend([0x4C, spin[0], spin[1]]);
+        code.extend(DELAY);
+        code.extend(RUNNING);
+        code.extend([0xA9, 0x00, 0x8D, 0x00, 0x60]);
+        assert_eq!(both(&rom(&[&code])), [Outcome::PASS; 2]);
+    }
+
+    #[test]
+    fn a_jam_while_waiting_to_press_reset_is_a_jam() {
+        assert_eq!(
+            both(&rom(&[&RUNNING, &SIGN, &ASK, &[JAM]])),
+            [Outcome::Jammed; 2]
+        );
+        // And the wait stays inside the budget.
+        let r = run_nes_blargg(&rom(&[&RUNNING, &SIGN, &ASK]), 4).unwrap();
+        assert_eq!((r.outcome, r.frames), (Outcome::TimedOut, 4));
+    }
+
+    #[test]
+    fn a_requested_reset_is_pressed() {
+        // First pass: ask for a reset. RAM `$10` survives it, so the second
+        // pass branches to the pass. A ROM that never gets its reset stays at
+        // `$81`, which must be a time-out.
+        let ask = [0xA9, 0x81, 0x8D, 0x00, 0x60, 0xE6, 0x10, 0x4C, 0x3A, 0x80];
+        let mut code = vec![0xA5, 0x10, 0xD0, 0x1E];
+        code.extend(RUNNING);
+        code.extend(SIGN);
+        code.extend(ask); // ends at $8022 = 4 + 5 + 15 + 10
+        code.extend(RUNNING);
+        code.extend([0xA9, 0x00, 0x8D, 0x00, 0x60]);
+        code.resize(0x3A, 0xEA);
+        assert_eq!(both(&rom(&[&code])), [Outcome::PASS; 2]);
+        assert_eq!(
+            both(&rom(&[&RUNNING, &SIGN, &[0xA9, 0x81, 0x8D, 0x00, 0x60]])),
+            [Outcome::TimedOut; 2]
+        );
+    }
+
+    #[test]
+    fn the_screen_runners_never_invent_a_verdict() {
+        let missing = |image: &[u8], want| {
+            let screen = run_nes_screen(image, 60, false).unwrap().verdict;
+            assert_eq!(screen, ScreenVerdict::Missing(want));
+            let code = run_nes_result_code(image, 60, &|_| {}).unwrap().verdict;
+            assert_eq!(code, CodeVerdict::Missing(want));
+            assert_eq!(run_nes_screen_crc(image, 60).unwrap().crc, Err(want));
+        };
+        missing(&rom(&[]), NoVerdict::NeverStarted);
+        missing(&rom(&[&draw(b"TESTING")]), NoVerdict::TimedOut);
+        missing(&rom(&[&draw(b"TESTING"), &[JAM]]), NoVerdict::Jammed);
+    }
+
+    #[test]
+    fn a_failure_is_read_from_its_own_line() {
+        let read = |text| classify_screen(text);
+        let failed = |n| Some(ScreenVerdict::Failed(n));
+        assert_eq!(read("TITLE\nFAILED: #12\n"), failed(12));
+        assert_eq!(read("some text\n6-MMC6\nFailed #3\n"), failed(3));
+        // The number may stand elsewhere on the screen, but not every `#` is it.
+        assert_eq!(read("Failed\nError 4\n"), failed(4));
+        assert_eq!(read("Error 4\nFailed\n"), failed(4));
+        assert_eq!(read("FAILED\nTRACK #9\n"), failed(1));
+        assert_eq!(read("Failed\nPassed\n"), failed(1));
+        assert_eq!(read("Errors: 61/1000\n"), None);
+        assert_eq!(read("Error\n"), None);
+    }
+
+    #[test]
+    fn the_screen_runners_read_what_is_shown() {
+        let screen = |text: &[u8]| {
+            run_nes_screen(&rom(&[&draw(text)]), 60, false)
+                .unwrap()
+                .verdict
+        };
+        assert_eq!(screen(b"PASSED"), ScreenVerdict::Passed);
+        assert_eq!(screen(b"Passed"), ScreenVerdict::Passed);
+        assert_eq!(screen(b"FAILED: #7"), ScreenVerdict::Failed(7));
+        assert_eq!(screen(b"Failed"), ScreenVerdict::Failed(1));
+        assert_eq!(screen(b"Error 12"), ScreenVerdict::Failed(12));
+
+        // A line drawn over several frames is read when it is complete.
+        for (head, tail) in [(b"Error 1", b"2"), (b"FAILED:", b" "), (b"PASSED ", b"-")] {
+            let slow = rom(&[&draw(head), &[0xA2, 0x03], &NEXT_VBLANK, &more(tail)]);
+            let want = match head {
+                b"Error 1" => ScreenVerdict::Failed(12),
+                b"FAILED:" => ScreenVerdict::Failed(1),
+                _ => ScreenVerdict::Passed,
+            };
+            let r = run_nes_screen(&slow, 60, false).unwrap();
+            assert_eq!(r.verdict, want);
+            assert!(r.text.len() > head.len() || tail == b" ", "{:?}", r.text);
+        }
+
+        let code = |text: &[u8]| {
+            run_nes_result_code(&rom(&[&draw(text)]), 60, &|_| {})
+                .unwrap()
+                .verdict
+        };
+        assert_eq!(code(b"$01"), CodeVerdict::Passed);
+        assert_eq!(code(b"$02"), CodeVerdict::Failed(2));
+
+        let crc = |text: &[u8]| run_nes_screen_crc(&rom(&[&draw(text)]), 60).unwrap().crc;
+        assert_eq!(crc(b"159A7A8F"), Ok(0x159A_7A8F));
+        assert_eq!(crc(b"159A7A8"), Err(NoVerdict::TimedOut));
+    }
 }
