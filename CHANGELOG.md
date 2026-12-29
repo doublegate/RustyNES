@@ -69,6 +69,11 @@ Each release section opens with a theme in its heading, and the longest ones wit
 
 ## [Unreleased]
 
+### Security
+
+- A damaged `config.toml` is no longer quoted on the terminal or in the system log. The faulty line
+  could be the one with the RetroAchievements login.
+
 ### Added
 
 - The Netplay window shows the time to the furthest player and back.
@@ -100,6 +105,9 @@ Each release section opens with a theme in its heading, and the longest ones wit
   Turbo settings are kept, and the shortcuts window shows the keys as they are bound.
 - Lua's `emu:setScreenBuffer` is shown on the desktop.
 - `rustynes nsf-rip` no longer calls a rip verified when it stops early or is silent.
+- **Quitting** holds the game from the last write of its save until the program has ended. If the
+  program is ended while a quit waits for an A/V recording, unsaved work is recovered.
+- `rustynes nsf-rip` finds an init routine that is called from an interrupt.
 
 ### Accuracy
 
