@@ -30,10 +30,11 @@ class Reading(unittest.TestCase):
         text = (
             "      - run: one\n      - name: b\n        run: |\n          two\n\n          three\n"
             "      - run: >-\n          four\n          five\n        env:\n          A: b\n"
+            "      - run: |2-\n          six\n"
         )
         self.assertEqual(
             [s.split() for _, s in audit.run_blocks(text)],
-            [["one"], ["two", "three"], ["four", "five"]],
+            [["one"], ["two", "three"], ["four", "five"], ["six"]],
         )
 
 
@@ -73,7 +74,10 @@ class LostFailures(unittest.TestCase):
         for call, want in (
             ("{ build 1; } | check a 0 x", 1),
             ("build 1 |\\\n  check a 0 x", 1),
+            ("build 1 |& check a 0 x", 1),
             ("check a 0 x < <(build 1)", 0),
+            ("false || check a 0 x", 0),
+            ("build 1 | grep x || check a 0 x", 0),
             ("# build 1 | check a", 0),
         ):
             self.assertEqual(len(audit.lost_failures("s", f"check() {{\n  fail=1\n}}\n{call}\n")), want, call)
@@ -140,8 +144,22 @@ class CompiledInputs(unittest.TestCase):
             ('include_bytes!(\n    "../../../docs/x.txt"\n)', "docs/x.txt"),
             ('include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/x.txt"))', "docs/x.txt"),
             ('include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/b", ".txt",))', "crates/a/b.txt"),
+            ('include_str!(/* not "x" ) */ "../b.txt" // nor "y"\n)', "crates/a/b.txt"),
+            ("const Q: char = '\"'; const B: &str = include_str!(\"../b.txt\");", "crates/a/b.txt"),
+            ("fn a<'x>() {} const B: &str = include_str!(\"../b.txt\");", "crates/a/b.txt"),
+            ('/* a /* b */ include_str!("no") */ const B: &str = include_str!("../b.txt");', "crates/a/b.txt"),
         ):
             self.assertEqual(self.files(source), {want}, source)
+
+    def test_an_example_is_no_file(self) -> None:
+        for source in (
+            'pub const E: &str = r#"include_str!("not-a-file")"#;',
+            'pub const E: &str = "include_str!(\\"not-a-file\\")";',
+            '/* include_str!("not-a-file") */',
+            'fn a() {} // include_str!("not-a-file")',
+            '/// include_str!("not-a-file")',
+        ):
+            self.assertEqual(self.files(source), set(), source)
 
     def test_one_that_cannot_be_read_is_an_error_and_not_a_gap(self) -> None:
         with self.assertRaisesRegex(ValueError, "cannot tell"):

@@ -213,16 +213,25 @@ def tracked_files(root: Path) -> list[str]:
 STARS = ("//", "")
 
 
-def inline_comment(line: str, ext: str) -> tuple[str, bool] | None:
-    """The first `/* ... */` behind code on a line, and whether it ends there. Not one inside a
-    string, such as the glob "src/**/*.ts": the quotes before it are paired. (In Rust and Kotlin a
-    single quote is also a lifetime or a character, so it says nothing there.)"""
+def inline_comments(line: str, ext: str) -> tuple[list[str], str | None]:
+    """The comments behind code on a line that has a `/*`: the whole ones, a `//` at the end
+    included, and the start of one that goes on over the next lines. Not what a string holds, such
+    as the glob "src/**/*.ts" or the address "https://x"."""
+    # In Rust, Kotlin and Swift a single quote is a lifetime or a character, and opens no string.
     quotes = '"`' if ext in (".rs", ".kt", ".kts", ".swift") else "\"`'"
-    for m in re.finditer(r"/\*+(.*?)(?:\*/|$)", line):
-        before = line[: m.start()]
-        if before.strip() and not re.search(r"(?:^|\s)//", before) and not any(before.count(q) % 2 for q in quotes):
-            return m[1].strip("* "), m[0].endswith("*/") and len(m[0]) > 3
-    return None
+    strings = "|".join(rf"{q}(?:[^{q}\\]|\\.)*(?:{q}|$)" for q in quotes)
+    # A `//` needs white space or the end of a comment before it, to be told from an address.
+    slashes = r"|(?:(?<=\s)|(?<=\*/))//[/!#-]*(?P<rest>.*)" if LINE_COMMENT[ext] == "//" else ""
+    whole: list[str] = []
+    for m in re.finditer(rf"/\*(?P<text>.*?)(?P<end>\*/|$){slashes}|{strings}", line):
+        found = m.groupdict()
+        if found.get("rest") is not None:
+            whole.append(found["rest"].strip())
+        elif found["text"] is not None:
+            if not found["end"]:
+                return whole, found["text"].strip("* ")
+            whole.append(found["text"].strip("* "))
+    return whole, None
 
 
 def uncomment(line: str) -> str:
@@ -275,12 +284,11 @@ def blocks(path: str, text: str) -> list[tuple[int, str]]:
             elif ext == ".py" and re.match(r'[rRbBfF]?"""', line):
                 piece = line.replace('"""', " ").strip()
                 in_doc = line.count('"""') == 1
-            elif mark in STARS and (inline := inline_comment(line, ext)):
-                # Behind code; it can go on over the next lines.
+            elif mark in STARS and "/*" in line and any(inline := inline_comments(line, ext)):
                 flush()
-                piece, closed = inline
-                if closed:
-                    out.append((n, piece))
+                whole, piece = inline
+                out.extend((n, text) for text in whole if text)
+                if piece is None:
                     continue
                 in_star = True
             elif ext not in DATA_EXT and mark and (

@@ -31,6 +31,7 @@ by actionlint. A shape that is not recognised is an error, never "nothing found"
 from __future__ import annotations
 
 import os
+import posixpath
 import re
 import shlex
 import subprocess
@@ -62,9 +63,9 @@ def run_blocks(text: str) -> list[tuple[int, str]]:
         ):
             body.append(lines[at])
             at += 1
-        if re.match(r"^\|[+-]?\d*\s*(#.*)?$", head):
+        if re.match(r"^\|[+-]?\d*[+-]?\s*(#.*)?$", head):
             script = "\n".join(body)
-        elif re.match(r"^>[+-]?\d*\s*(#.*)?$", head):
+        elif re.match(r"^>[+-]?\d*[+-]?\s*(#.*)?$", head):
             script = " ".join(line.strip() for line in body)
         else:
             script = plain_scalar(" ".join([head, *(line.strip() for line in body)]).strip())
@@ -224,6 +225,38 @@ LEFT_TO_PROSE = {
 }
 
 
+# What decides where Rust text is code: comments, strings of every kind, character literals.
+RUST_TOKEN = re.compile(
+    r"""//[^\n]*|(?P<block>/\*)"""
+    r"""|\b(?:b|c)?r(?P<hashes>\#*)"(?P<raw>.*?)"(?P=hashes)"""
+    r"""|"(?P<string>(?:[^"\\]|\\.)*)\""""
+    r"""|'(?:[^'\\\n]|\\[^\n][^'\n]*)'"""
+    r"""|(?P<call>\binclude(?:_str|_bytes)?!\s*\()|[()]""",
+    re.DOTALL,
+)
+
+
+def after_token(text: str, token: re.Match[str]) -> int:
+    """Where the text goes on behind a token; Rust's block comments nest."""
+    if not token["block"]:
+        return token.end()
+    depth, at = 1, token.end()
+    while depth and (m := re.compile(r"/\*|\*/").search(text, at)):
+        depth += 1 if m[0] == "/*" else -1
+        at = m.end()
+    return len(text) if depth else at
+
+
+def include_calls(text: str) -> list[tuple[str, int]]:
+    """Each include*!( of the code, not of a comment or a string, and where its argument begins."""
+    calls, at = [], 0
+    while token := RUST_TOKEN.search(text, at):
+        at = after_token(text, token)
+        if token["call"]:
+            calls.append((token["call"], at))
+    return calls
+
+
 def included_files(root: Path) -> set[str]:
     """Every tracked file that a Rust source compiles in with include*!()."""
     listed = subprocess.run(
@@ -233,18 +266,16 @@ def included_files(root: Path) -> set[str]:
     found = {p for p in tracked if re.search(r"(^|/)proptest-regressions/.*\.txt$", p)}
     for source in sorted(p for p in tracked if p.endswith(".rs")):
         text = (root / source).read_text(encoding="utf-8", errors="replace")
-        text = re.sub(r"(?m)^\s*//.*$", "", text)
-        for m in re.finditer(r"\binclude(?:_str|_bytes)?!\s*\(", text):
-            if re.match(r'\s*concat!\(\s*env!\(\s*"OUT_DIR"', text[m.end() :]):
+        for call, end in include_calls(text):
+            if re.match(r'\s*concat!\(\s*env!\(\s*"OUT_DIR"', text[end:]):
                 continue  # written by a build script
             # The strings up to the parenthesis that closes the macro.
-            parts, depth = [], 1
-            for token in re.finditer(r'"([^"]*)"|[()]', text[m.end() :]):
+            parts, depth, at = [], 1, end
+            while depth and (token := RUST_TOKEN.search(text, at)):
+                at = after_token(text, token)
                 depth += {"(": 1, ")": -1}.get(token[0], 0)
-                if not depth:
-                    break
-                if token[1] is not None:
-                    parts.append(token[1])
+                if token["string"] is not None:
+                    parts.append(token["string"])
             if any("$" in p for p in parts) or not parts:
                 continue  # inside a macro of ours, whose caller gives the name
             base = os.path.dirname(source)
@@ -252,10 +283,10 @@ def included_files(root: Path) -> set[str]:
                 parts.remove("CARGO_MANIFEST_DIR")
                 while base and f"{base}/Cargo.toml" not in tracked:
                     base = os.path.dirname(base)
-            path = os.path.normpath(os.path.join(base, "".join(parts).lstrip("/")))
+            path = posixpath.normpath(posixpath.join(base, "".join(parts).lstrip("/")))
             if path not in tracked:
                 # Read wrongly, it would be missed without a word.
-                raise ValueError(f"{source}: cannot tell which file {m[0]}{parts} takes in")
+                raise ValueError(f"{source}: cannot tell which file {call}{parts} takes in")
             found.add(path)
     return found
 
@@ -388,7 +419,8 @@ def lost_failures(name: str, text: str) -> list[str]:
         f"lost-failure: {name}: `{line.strip()[:60]}` runs `check` in a subshell; give it its "
         "input with `< <(...)`"
         for line in joined_lines(text)
-        if re.search(r"\|\s*check\s", line)
+        # One `|`, or `|&`. What follows `||` runs in the same shell.
+        if re.search(r"(?<!\|)\|&?\s*check\s", line)
     ]
 
 

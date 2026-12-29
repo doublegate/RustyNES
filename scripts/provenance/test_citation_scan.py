@@ -156,6 +156,12 @@ class Scan(unittest.TestCase):
             ("css", "a { color: red } /* ported from Mesen2 */\n"),
             ("js", "const u = 'https://x.example/'; /* ported from Mesen2 */\n"),
             ("rs", "fn a<'x>() {} /* ported from Mesen2 */\n"),
+            ("rs", "fn a() {} /* note */ // Ported from Mesen2.\n"),
+            ("rs", "fn a() {} /* note */// Ported from Mesen2.\n"),
+            ("rs", "fn a() {} /* note */ fn b() {} /* ported from Mesen2 */\n"),
+            ("c", "int a; /* note */ int b; /* ported\n * from Mesen2 */\n"),
+            ("js", 'const s = "don\'t"; /* ported from Mesen2 */\n'),
+            ("js", 'const s = "a \\" b"; /* ported from Mesen2 */\n'),
         )):  # fmt: skip
             name = f"crates/x/web/t{n}.{ext}"
             self.put(name, text)
@@ -166,6 +172,8 @@ class Scan(unittest.TestCase):
             ("ts", 'const g = "src/**/*.ts, ported from Mesen2 */";\n'),
             ("css", "a { background: url(https://x.example/ported from Mesen2) }\n"),
             ("c", "int a; /* one */ int ported_from_Mesen2;\n"),
+            ("js", "const s = 'it\\'s /* ported from Mesen2 */';\n"),
+            ("js", 'f(/* one */ "a // ported from Mesen2");\n'),
         )):  # fmt: skip
             self.put(f"crates/x/web/u{n}.{ext}", text)
         self.assertEqual(self.found(), set())

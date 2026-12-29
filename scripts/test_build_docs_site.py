@@ -430,6 +430,9 @@ class ThirdPartyAssets(unittest.TestCase):
             '@import "https://x.example/f.css";',
             "@import url(//x.example/f.css);",
             '@import/* the font */"https://x.example/f.css";',
+            '@import /**/ /* a */ /* b */ "https://x.example/f.css";',
+            'a{background:url( "https://x.example/f.png" /* c */ )}',
+            "a{background:url(https://x.example/f.png )}",
             "a{background:url(data:,/*)} b{background:url(https://x.example/b.png)} /* */",
             "a::before{content:'/*'} b{background:url(https://x.example/b.png)} /* */",
             "@font-face{src:url( 'https://x.example/f.woff2' )}",
@@ -440,6 +443,10 @@ class ThirdPartyAssets(unittest.TestCase):
             "/* url(https://x.example/a.png) */",
             'a::before{content:"/* url(https://x.example/x.png) */"}',
             "a::before{content:'@import \"https://x.example/f.css\"'}",
+            # As a browser reads it: an unquoted address with a quote in it, which is none.
+            'a{background:url(/* c */ "https://x.example/f.png")}',
+            # 2^40 ways to cut the comments would never end.
+            "@import" + "/**/" * 40 + "url(local.css);",
             "a{background:url(../x.png)}",
             "a{background:url('data:image/svg+xml,%3Csvg xmlns=\"http://www.w3.org/2000/svg\"/%3E')}",
         ):

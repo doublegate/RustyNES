@@ -287,18 +287,18 @@ _FETCHING_RELS = frozenset(
     "dns-prefetch".split()
 )
 _REMOTE_HOST = re.compile(r"\s*(?:https?:)?//([^/?#\s\"'),]+)", re.IGNORECASE)
-# A comment, or a string or an unquoted `url()`, in which `/*` opens none (a data: URL may hold it).
-_CSS_COMMENT = re.compile(
-    r"""/\*.*?\*/|("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|url\(\s*[^"'\s)][^)]*\))""",
-    re.DOTALL | re.IGNORECASE,
-)
 # `url(x)` with or without quotes, `@import "x"`, and what only looks like them: a comment, and a
 # string that stands anywhere else (`content: "url(...)"` fetches nothing).
+# A comment can stand behind the string in `url("x" /* c */)`; before it, `url(/* c */ "x")`, it is
+# the start of an unquoted address, which the quote then spoils: a browser fetches nothing.
 _CSS_STRING = r"""(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)')"""
+# To the FIRST `*/`, whatever follows: with `.*?` a run of comments can be cut in 2^n ways.
+_CSS_COMMENT = r"/\*(?:[^*]|\*(?!/))*\*/"
+_CSS_GAP = rf"(?:\s|{_CSS_COMMENT})*"
 _CSS_URL = re.compile(
-    rf"url\(\s*(?:{_CSS_STRING}|([^\"')\s]+))\s*\)"
-    rf"|@import(?:\s|/\*.*?\*/)*{_CSS_STRING}"
-    rf"|/\*.*?\*/|{_CSS_STRING.replace('((', '(?:(')}",
+    rf"url\(\s*(?:{_CSS_STRING}{_CSS_GAP}|([^\"')\s]+)\s*)\)"
+    rf"|@import{_CSS_GAP}{_CSS_STRING}"
+    rf"|{_CSS_COMMENT}|{_CSS_STRING.replace('((', '(?:(')}",
     re.IGNORECASE | re.DOTALL,
 )
 
