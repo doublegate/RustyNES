@@ -106,6 +106,8 @@ Each release section opens with a theme in its heading, and the longest ones wit
 - **The citation scan** reads every program in the repository, and asks again when a file gains or
   loses a citation.
 - **The macOS bundle's** oldest system version is checked for every architecture.
+- **`tests/framework/` is gone.** Three validators of the first phase that nothing built or ran
+  since December 2025; the test harness does their work.
 - **Architecture, security and tooling pages** are corrected, with a test for what can be counted.
 - Every dependency at its newest compatible release: Rust 1.101.0 (also the minimum), lz4_flex 1.0
   (no `unsafe` left in it), wasm-bindgen 0.2.131, rmcp 3.17.1 and about 35 smaller crates; wrangler

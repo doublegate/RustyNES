@@ -64,7 +64,6 @@ path = [
   "services/**",
   "to-dos/**",
   "tests/*",
-  "tests/framework/**",
   "ref-docs/**/*.md",
 ]
 SPDX-FileCopyrightText = "2025-2026 DoubleGate"

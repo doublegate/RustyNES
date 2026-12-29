@@ -202,8 +202,6 @@ scripts/gg/nes20db.xml
 *.golden
 test-output/
 /tests/captures/
-/tests/framework/enhanced-validator/target/
-/tests/framework/test_rom_validator
 
 # --- Coverage / profiling ---
 *.gcno

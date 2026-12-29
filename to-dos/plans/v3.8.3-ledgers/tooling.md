@@ -51,6 +51,7 @@ the emulated console moves in any row.
 | `CX+tooling 1`: the runners' looking changes the machine they look at | the report says high; measured, no verdict moved | real: a poll left its byte on the data bus and its address behind | They look without a trace | `watching_a_rom_leaves_no_trace_in_it` |
 | Eight points of the last review of #855: a jam between a cleared status and its signature, a clock that goes back, "Passed" as a word, `Error #n`, titles that hold `$NN`, the image's magic, the source scan without its feature, one way to set a run up | low to medium | real | Fixed | `outcome.rs`, `nes_runner.rs`, `status_protocol_audit.rs` |
 | `CX-TO-08`: the check that no BestEffort board stands for accuracy never asks which board runs | medium | real: one kept picture was of a BestEffort board, 176 submapper 2, standing for mapper 30, and of a dump that stops in its first frames | The two suites ask the console that was built, after the database's corrections. Mapper 30 has a picture of a dump that runs on it | `a_board_without_an_oracle_is_refused_whatever_its_folder_says` |
+| `tests/framework/`, a manifest without a target and three programs of the first phase | low | Not built or run since December 2025, by its own README; the harness does the work | Removed (maintainer, 2026-12-29) | none |
 | `mmc3_r1r2_phase_probe.rs` | low | It asserts failures that have passed since v3.0.0, behind a feature no job turns on | Removed with its feature and counters; ADR 0002 has a note | none |
 
 ## Reviewing and merging
