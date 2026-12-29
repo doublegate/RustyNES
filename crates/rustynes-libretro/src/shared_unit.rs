@@ -6,26 +6,30 @@
 //! `.srm` goes on holding the whole save.
 //!
 //! The frontend fills the buffer after `retro_load_game`, so the two are put together when
-//! the console is first run, or first given a state, whichever comes first: a state brings
-//! the memory of the machine it is from, and must not be written over.
+//! the console is first run, or first gives or is given a state, whichever comes first: a
+//! state brings the memory of the machine it is from, and must not be written over.
 
 use std::io;
 use std::path::{Path, PathBuf};
 
 use rustynes_core::Nes;
-use rustynes_core::shared_save::{DATACH_MAIN_UNIT, join};
+use rustynes_gamedb::shared_save::{Share, give_out, settle};
 
 /// Frames between two looks at the memory.
 const PERIOD: u32 = 60;
 
 /// One session's share in the adapter's memory.
 pub struct SharedUnit {
-    path: PathBuf,
-    /// Where a game's own save is kept from before it shared: `.srm` contents.
-    kept: PathBuf,
-    /// The shared bytes as the file has them; `None` until [`Self::put_together`].
-    stored: Option<Vec<u8>>,
+    /// Where the game's own save would be, had the core written it: the names of the
+    /// files beside it come from this.
+    own: PathBuf,
+    /// `None` until [`Self::put_together`].
+    share: Option<Share>,
+    /// The shared bytes as the file has them.
+    stored: Vec<u8>,
     frames: u32,
+    /// The last write failed, and that has been said.
+    failing: bool,
 }
 
 impl SharedUnit {
@@ -35,22 +39,23 @@ impl SharedUnit {
         let dir = save_dir
             .filter(|_| nes.shared_save_len() > 0)?
             .join("RustyNES");
-        let mut kept = String::new();
+        let mut name = String::new();
         for byte in nes.rom_sha256() {
-            let _ = write!(kept, "{byte:02x}");
+            let _ = write!(name, "{byte:02x}");
         }
-        kept.push_str(".srm.before-shared");
+        name.push_str(".srm");
         Some(Self {
-            path: dir.join(format!("{DATACH_MAIN_UNIT}.sav")),
-            kept: dir.join(kept),
-            stored: None,
+            own: dir.join(name),
+            share: None,
+            stored: Vec::new(),
             frames: 0,
+            failing: false,
         })
     }
 
     /// Whether the game's save and the shared memory are still apart.
     pub const fn waits(&self) -> bool {
-        self.stored.is_none()
+        self.share.is_none()
     }
 
     /// Give `nes` the shared memory, or make its copy the shared one if it is the first.
@@ -65,33 +70,17 @@ impl SharedUnit {
         write: impl Fn(&Path, &[u8]) -> io::Result<()>,
     ) -> io::Result<()> {
         let len = nes.shared_save_len();
-        let shared = match std::fs::metadata(&self.path) {
-            Ok(meta) if meta.len() == len as u64 => Some(std::fs::read(&self.path)?),
-            Ok(meta) => {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    format!("{} is {} bytes, not {len}", self.path.display(), meta.len()),
-                ));
-            }
-            Err(e) if e.kind() == io::ErrorKind::NotFound => None,
-            Err(e) => return Err(e),
-        };
-        let own = nes.save_data().to_vec();
-        let joined = join(Some(&own), shared.as_deref(), len);
-        if joined.set_aside && !self.kept.try_exists()? {
-            write(&self.kept, &own)?;
-        }
-        if joined.found {
-            write(&self.path, &own[..len])?;
-        }
-        if let Some(image) = joined.image {
+        let (image, share) = settle(&self.own, Some(nes.save_data()), len, write)?;
+        if let Some(image) = image {
             nes.load_save_data(&image);
         }
-        self.stored = Some(nes.save_data()[..len].to_vec());
+        self.share = Some(share);
+        self.stored = nes.save_data()[..len].to_vec();
         Ok(())
     }
 
-    /// Once a frame: [`Self::store`] a second after the last look.
+    /// Once a frame: [`Self::store`] a second after the last look. An error is the first
+    /// of a run of them; the tries that follow say nothing until one succeeds.
     ///
     /// # Errors
     ///
@@ -106,7 +95,9 @@ impl SharedUnit {
             return Ok(());
         }
         self.frames = 0;
-        self.store(nes, write)
+        let stored = self.store(nes, write);
+        let said = std::mem::replace(&mut self.failing, stored.is_err());
+        if said { Ok(()) } else { stored }
     }
 
     /// Write the shared memory if the game changed it.
@@ -119,13 +110,13 @@ impl SharedUnit {
         nes: &Nes,
         write: impl Fn(&Path, &[u8]) -> io::Result<()>,
     ) -> io::Result<()> {
-        let Some(stored) = &mut self.stored else {
+        let Some(share) = self.share else {
             return Ok(());
         };
-        let live = &nes.save_data()[..stored.len()];
-        if live != stored.as_slice() {
-            write(&self.path, live)?;
-            stored.copy_from_slice(live);
+        let live = &nes.save_data()[..self.stored.len()];
+        if live != self.stored.as_slice() {
+            give_out(&self.own, live, share, write)?;
+            self.stored.copy_from_slice(live);
         }
         Ok(())
     }
@@ -134,6 +125,7 @@ impl SharedUnit {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rustynes_gamedb::shared_save::{set_aside_path, shared_path};
 
     /// A directory of this test's own, gone with it.
     struct Dir(PathBuf);
@@ -162,24 +154,26 @@ mod tests {
         Nes::from_rom(&rom).expect("mapper 157")
     }
 
+    fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
+        std::fs::create_dir_all(path.parent().unwrap())?;
+        std::fs::write(path, bytes)
+    }
+
     #[test]
     fn the_second_game_finds_what_the_first_left() {
         let dir = Dir::new("datach-core");
-        let write = |path: &Path, bytes: &[u8]| {
-            std::fs::create_dir_all(path.parent().unwrap())?;
-            std::fs::write(path, bytes)
-        };
         assert!(SharedUnit::new(None, &game(1)).is_none(), "no directory");
         let mut first = game(1);
         let mut unit = SharedUnit::new(Some(&dir.0), &first).expect("a Datach game");
+        let path = shared_path(&unit.own);
         assert!(unit.waits());
         unit.put_together(&mut first, write).unwrap();
-        assert!(!unit.path.exists(), "a blank chip founds nothing");
+        assert!(!path.exists(), "a blank chip founds nothing");
         first.save_data_mut()[..256].fill(0x11);
         for _ in 0..PERIOD {
             unit.tick(&first, write).unwrap();
         }
-        assert_eq!(std::fs::read(&unit.path).unwrap(), [0x11; 256]);
+        assert_eq!(std::fs::read(&path).unwrap(), [0x11; 256]);
 
         // Its `.srm` had something else.
         let mut second = game(2);
@@ -187,19 +181,58 @@ mod tests {
         let mut unit = SharedUnit::new(Some(&dir.0), &second).unwrap();
         unit.put_together(&mut second, write).unwrap();
         assert_eq!(second.save_data()[..256], [0x11; 256]);
-        assert_eq!(std::fs::read(&unit.kept).unwrap()[..256], [0x33; 256]);
-        // A failed write is tried again.
+        let kept = std::fs::read(set_aside_path(&unit.own, 0)).unwrap();
+        assert_eq!(kept[..256], [0x33; 256]);
+        // A failed write is said once and tried again.
         second.save_data_mut()[0] = 0x99;
         let full = |_: &Path, _: &[u8]| Err(io::Error::other("full"));
-        assert!(unit.store(&second, full).is_err());
+        let said = (0..PERIOD * 3).filter(|_| unit.tick(&second, full).is_err());
+        assert_eq!(said.count(), 1);
         unit.store(&second, write).unwrap();
-        assert_eq!(std::fs::read(&unit.path).unwrap()[0], 0x99);
+        assert_eq!(std::fs::read(&path).unwrap()[0], 0x99);
         assert!(unit.store(&second, full).is_ok(), "nothing left to write");
+    }
 
-        std::fs::write(&unit.path, [0; 3]).unwrap();
-        let mut third = game(3);
-        let mut unit = SharedUnit::new(Some(&dir.0), &third).unwrap();
-        assert!(unit.put_together(&mut third, write).is_err());
-        assert_eq!(std::fs::read(&unit.path).unwrap(), [0; 3], "left alone");
+    /// The table in `docs/mappers.md` ("What each state of the two files leads to"), for
+    /// the column this host has: the frontend answers for the `.srm` itself.
+    #[test]
+    fn every_state_of_the_shared_file() {
+        for own in [None, Some(0x11)] {
+            for shared in [None, Some(256), Some(100), Some(300), Some(0)] {
+                let case = format!("own {own:?}, shared {shared:?}");
+                let dir = Dir::new("datach-table");
+                let mut nes = game(1);
+                if let Some(byte) = own {
+                    nes.save_data_mut()[..256].fill(byte);
+                }
+                let before = nes.save_data().to_vec();
+                let mut unit = SharedUnit::new(Some(&dir.0), &nes).unwrap();
+                let (path, kept) = (shared_path(&unit.own), set_aside_path(&unit.own, 0));
+                match shared {
+                    None => {}
+                    // One that cannot be read.
+                    Some(0) => std::fs::create_dir_all(&path).unwrap(),
+                    Some(n) => write(&path, &vec![0x22; n]).unwrap(),
+                }
+                let joined = unit.put_together(&mut nes, write);
+                if !matches!(shared, None | Some(256)) {
+                    assert!(joined.is_err(), "{case}");
+                    assert_eq!(nes.save_data(), before, "{case}");
+                    assert!(!kept.exists() && unit.waits(), "{case}");
+                    nes.save_data_mut()[0] = 0x77;
+                    unit.store(&nes, write).unwrap();
+                    let bytes = shared.filter(|&n| n > 0).map(|n| vec![0x22; n]);
+                    assert_eq!(std::fs::read(&path).ok(), bytes, "{case}: left alone");
+                    continue;
+                }
+                let gets = if shared.is_some() { 0x22 } else { before[0] };
+                assert_eq!(nes.save_data()[..256], [gets; 256], "{case}");
+                assert_eq!(kept.exists(), own.is_some() && shared.is_some(), "{case}");
+                assert_eq!(path.exists(), own.is_some() || shared.is_some(), "{case}");
+                nes.save_data_mut()[0] = 0x77;
+                unit.store(&nes, write).unwrap();
+                assert_eq!(std::fs::read(&path).unwrap()[0], 0x77, "{case}");
+            }
+        }
     }
 }

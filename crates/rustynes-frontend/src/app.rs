@@ -11774,10 +11774,19 @@ impl App {
     #[cfg(target_arch = "wasm32")]
     fn spawn_web_battery_restore(&self, sha: [u8; 32], said: Option<&'static str>) {
         let emu = self.emu.clone();
-        let shared = emu.lock().nes.as_ref().map_or(0, Nes::shared_save_len);
+        let sharing = emu.lock().nes.as_ref().map(crate::web_battery::Sharing::of);
         wasm_bindgen_futures::spawn_local(async move {
-            let stored = crate::wasm_idb::get_battery(sha, shared).await;
-            let notice = emu.lock().restore_web_battery(sha, stored);
+            let read = crate::wasm_idb::get_battery(sha, sharing.unwrap_or_default()).await;
+            let (stored, trouble) = match read {
+                Ok((stored, trouble)) => (Ok(stored), trouble),
+                Err(why) => (Err(why), None),
+            };
+            let notice = {
+                let mut emu = emu.lock();
+                // Nothing to say if another game is there by now.
+                let trouble = trouble.filter(|_| emu.web_battery.do_not_share(sha));
+                emu.restore_web_battery(sha, stored).or(trouble)
+            };
             if let Some(notice) = notice {
                 crate::wasm_io::log(&notice);
                 crate::wasm_idb::push_battery_notice(notice);

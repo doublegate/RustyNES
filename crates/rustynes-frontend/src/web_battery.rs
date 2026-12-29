@@ -53,6 +53,7 @@
 use std::time::Duration;
 
 use rustynes_core::Nes;
+use rustynes_core::shared_save::{Copy, join, place_for};
 use web_time::Instant;
 
 use crate::battery_policy::{BatteryPolicy, persists};
@@ -88,10 +89,120 @@ pub fn localstorage_battery_key(rom_sha256: &[u8; 32]) -> String {
 /// those begin with a hash.
 pub const SHARED_KEY: &str = "datach-main-unit:battery";
 
-/// The key a game's record is kept under from before it shared that memory.
-#[must_use]
-pub fn set_aside_key(own: &str) -> String {
-    format!("{own}:before-shared")
+/// One of the records a Datach game has to do with, beside those of the save states.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Record {
+    /// The game's own save, whole.
+    Own,
+    /// The memory all of them share.
+    Shared,
+    /// The shared bytes this game last had, which tell an old version of them in its own
+    /// save from anything else.
+    Had,
+    /// A save of the game's own that was set aside: the `n`th, from 0.
+    SetAside(usize),
+}
+
+impl Record {
+    /// The keys in `IndexedDB` and in `localStorage`.
+    #[must_use]
+    pub fn keys(self, rom_sha256: &[u8; 32]) -> (String, String) {
+        let suffix = match self {
+            Self::Shared => return (SHARED_KEY.into(), SHARED_KEY.into()),
+            Self::Own => String::new(),
+            Self::Had => ":shared".into(),
+            Self::SetAside(0) => ":before-shared".into(),
+            Self::SetAside(n) => format!(":before-shared.{}", n + 1),
+        };
+        (
+            battery_key(rom_sha256) + &suffix,
+            localstorage_battery_key(rom_sha256) + &suffix,
+        )
+    }
+}
+
+/// What [`Sharing::settle`] has decided.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Settled {
+    /// The save to start with.
+    pub image: Option<Vec<u8>>,
+    /// What to store first, all of it or nothing.
+    pub store: Vec<(Record, Vec<u8>)>,
+}
+
+/// What a cartridge shares and which save lengths it takes, copied out of the console so
+/// that the browser can be asked with the emulator released.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Sharing {
+    len: usize,
+    accepted: Vec<usize>,
+}
+
+impl Sharing {
+    /// `nes`'s; nothing for all but a Datach game.
+    #[must_use]
+    pub fn of(nes: &Nes) -> Self {
+        let len = nes.shared_save_len();
+        let longest = if len == 0 { 0 } else { nes.save_data().len() };
+        Self {
+            len,
+            accepted: (1..=longest).filter(|&n| nes.accepts_save_len(n)).collect(),
+        }
+    }
+
+    /// Whether `own`'s other records are to be read. Not for a game that shares nothing,
+    /// nor beside a save the board does not take: it founds nothing, and is not made into
+    /// one that it does (review on #859).
+    #[must_use]
+    pub fn applies(&self, own: Option<&[u8]>) -> bool {
+        self.len > 0 && own.is_none_or(|own| self.accepted.contains(&own.len()))
+    }
+
+    /// Put the game's own record and the shared one together, by the table in
+    /// `docs/mappers.md`: the save to start with, and what to store first, all of it or
+    /// nothing. `set_aside` are the names of [`Record::SetAside`] in order.
+    ///
+    /// # Errors
+    ///
+    /// The shared record has another size, or a save has no place left to be kept in. The
+    /// game goes on with its own, and does not share.
+    pub fn settle(
+        &self,
+        own: Option<&[u8]>,
+        shared: Option<&[u8]>,
+        had: Option<&[u8]>,
+        set_aside: impl IntoIterator<Item = Option<Vec<u8>>>,
+    ) -> Result<Settled, String> {
+        if shared.is_some_and(|s| s.len() != self.len) {
+            return Err("the shared record has another size".into());
+        }
+        let joined = join(own, shared, had, self.len);
+        let mut store = Vec::new();
+        let (Some(own), Some(image)) = (own, &joined.image) else {
+            let image = joined.image;
+            return Ok(Settled { image, store });
+        };
+        if joined.set_aside {
+            let names = set_aside
+                .into_iter()
+                .map(|c| c.map_or(Copy::Free, Copy::Of));
+            if let Some(n) = place_for(own, names)? {
+                store.push((Record::SetAside(n), own.to_vec()));
+            }
+        }
+        let unit = &image[..self.len];
+        if joined.found {
+            store.push((Record::Shared, unit.to_vec()));
+        }
+        if own != image.as_slice() {
+            store.push((Record::Own, image.clone()));
+        }
+        if (joined.found || shared.is_some()) && had != Some(unit) {
+            store.push((Record::Had, unit.to_vec()));
+        }
+        let image = joined.image;
+        Ok(Settled { image, store })
+    }
 }
 
 /// A battery write taken by [`WebBattery::due`]: the ROM it belongs to and a
@@ -100,7 +211,7 @@ pub fn set_aside_key(own: &str) -> String {
 pub struct WebBatteryWrite {
     sha: [u8; 32],
     bytes: Vec<u8>,
-    /// See [`Self::shared`].
+    /// How many bytes at the start are shared, see [`Self::records`].
     shared: usize,
 }
 
@@ -117,17 +228,13 @@ impl WebBatteryWrite {
         &self.bytes
     }
 
-    /// The bytes that belong to an adapter its games share (the Datach's, v3.8.3) and go
-    /// into [`SHARED_KEY`]'s record as well; `None` for every other game.
-    #[must_use]
-    pub fn shared(&self) -> Option<&[u8]> {
-        self.bytes.get(..self.shared).filter(|s| !s.is_empty())
-    }
-
-    /// The `IndexedDB` key to store them under ([`battery_key`]).
-    #[must_use]
-    pub fn key(&self) -> String {
-        battery_key(&self.sha)
+    /// What to store, all of it or nothing: the save, and the bytes at its start that
+    /// belong to an adapter its games share (the Datach's, v3.8.3).
+    pub fn records(&self) -> impl Iterator<Item = (Record, &[u8])> {
+        let shared = self.bytes.get(..self.shared).filter(|s| !s.is_empty());
+        core::iter::once((Record::Own, self.bytes.as_slice()))
+            .chain(shared.map(|s| (Record::Shared, s)))
+            .chain(shared.map(|s| (Record::Had, s)))
     }
 }
 
@@ -187,7 +294,10 @@ enum State {
         sha: [u8; 32],
         /// This game's last save, if the browser has not said that it stored it:
         /// newer than what the read brings.
-        newest: Option<Vec<u8>>,
+        newest: Option<Unstored>,
+        /// The shared bytes at the start of the newest such save of any game (v3.8.3),
+        /// which the record that is being read may not have either.
+        unit: Option<Vec<u8>>,
     },
     /// Saving is armed.
     Armed {
@@ -205,7 +315,8 @@ enum State {
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct WebBattery {
     state: State,
-    /// The bound cartridge's [`Nes::shared_save_len`].
+    /// The bound cartridge's [`Nes::shared_save_len`], 0 for a session that leaves the
+    /// shared record alone.
     shared: usize,
     /// Last saves of games that are gone, or whose save RAM a session has, and
     /// that the browser has not said it stored. Written again until it does, and
@@ -223,6 +334,17 @@ struct Unstored {
     in_flight: bool,
     /// The player has been told that it was refused.
     said: bool,
+    /// A later session has taken over the shared bytes: they are not stored from here any
+    /// more, only the game's own record is.
+    superseded: bool,
+}
+
+impl Unstored {
+    /// The shared bytes that are this save's to store.
+    fn unit(&self) -> Option<&[u8]> {
+        let shared = self.write.bytes.get(..self.write.shared);
+        shared.filter(|s| !s.is_empty() && !self.superseded)
+    }
 }
 
 /// How many games' saves are held for another try. More would mean a browser that
@@ -301,13 +423,28 @@ impl WebBattery {
             self.shared = nes.shared_save_len();
             let sha = *nes.rom_sha256();
             let mine = self.unstored.iter().position(|u| u.write.sha == sha);
-            let newest = mine.map(|i| self.unstored.remove(i).write.bytes);
-            self.state = State::Pending { sha, newest };
+            let unit = (self.shared > 0)
+                .then(|| self.unstored.iter().rev().find_map(Unstored::unit))
+                .flatten()
+                .map(<[u8]>::to_vec);
+            let newest = mine.map(|i| self.unstored.remove(i));
+            self.state = State::Pending { sha, newest, unit };
             Some(sha)
         } else {
             self.state = State::Off;
             None
         }
+    }
+
+    /// The game that waits for its record leaves the shared one alone, because it could
+    /// not be used (v3.8.3). Call before [`Self::restore`]. Returns whether `sha` is
+    /// that game.
+    pub fn do_not_share(&mut self, sha: [u8; 32]) -> bool {
+        let waits = matches!(self.state, State::Pending { sha: s, .. } if s == sha);
+        if waits {
+            self.shared = 0;
+        }
+        waits
     }
 
     /// Whether a stored save is still being read. Emulation must not produce
@@ -333,7 +470,7 @@ impl WebBattery {
         match &self.state {
             State::Armed {
                 policy, in_flight, ..
-            } => in_flight.is_none() && policy.baseline() == nes.save_data(),
+            } => in_flight.is_none() && !policy.is_owed() && policy.baseline() == nes.save_data(),
             State::Off => true,
             State::Pending { .. } => false,
         }
@@ -379,13 +516,26 @@ impl WebBattery {
                 // The last save did not get there, so the game goes on from that,
                 // and not from the older one. It differs from the baseline, so it
                 // is written again.
-                if let State::Pending {
-                    newest: Some(newest),
-                    ..
-                } = &self.state
-                    && nes.load_save_data(newest)
-                {
-                    policy.distrust_clean();
+                if let State::Pending { newest, unit, .. } = &self.state {
+                    let shared = self.shared;
+                    // As the store has them: newer than this game's, if another one has
+                    // played since.
+                    let stored = nes.save_data()[..shared].to_vec();
+                    let mine = newest.as_ref();
+                    if mine.is_some_and(|n| nes.load_save_data(&n.write.bytes)) {
+                        policy.distrust_clean();
+                    }
+                    let unit = unit.as_ref().unwrap_or(&stored);
+                    if shared > 0 && nes.save_data()[..shared] != **unit {
+                        nes.save_data_mut()[..shared].copy_from_slice(unit);
+                        policy.distrust_clean();
+                    }
+                }
+                // From here on this session has the shared bytes.
+                if self.shared > 0 {
+                    for save in &mut self.unstored {
+                        save.superseded = true;
+                    }
                 }
                 nes.clear_save_data_dirty();
                 State::Armed {
@@ -431,7 +581,7 @@ impl WebBattery {
         Some(WebBatteryWrite {
             sha: *sha,
             bytes,
-            shared: nes.shared_save_len(),
+            shared: self.shared,
         })
     }
 
@@ -495,27 +645,28 @@ impl WebBattery {
     /// Unbind, and hold on to a save that is not known to be stored.
     fn let_go(&mut self) {
         let shared = self.shared;
-        let (write, in_flight) = match core::mem::take(&mut self.state) {
+        let save = match core::mem::take(&mut self.state) {
             State::Armed {
                 sha,
                 in_flight: Some(bytes),
                 ..
-            } => (WebBatteryWrite { sha, bytes, shared }, true),
+            } => Unstored {
+                write: WebBatteryWrite { sha, bytes, shared },
+                in_flight: true,
+                said: false,
+                superseded: false,
+            },
             State::Pending {
-                sha,
-                newest: Some(bytes),
-            } => (WebBatteryWrite { sha, bytes, shared }, false),
+                newest: Some(newest),
+                ..
+            } => newest,
             _ => return,
         };
-        self.unstored.retain(|u| u.write.sha != write.sha);
+        self.unstored.retain(|u| u.write.sha != save.write.sha);
         if self.unstored.len() == MAX_UNSTORED {
             self.unstored.remove(0);
         }
-        self.unstored.push(Unstored {
-            write,
-            in_flight,
-            said: false,
-        });
+        self.unstored.push(save);
     }
 
     /// A save to write again for a game that is not there any more, if the browser
@@ -529,6 +680,9 @@ impl WebBattery {
         self.retry_calls = 0;
         let next = self.unstored.iter_mut().find(|u| !u.in_flight)?;
         next.in_flight = true;
+        if next.superseded {
+            next.write.shared = 0;
+        }
         Some(next.write.clone())
     }
 
@@ -798,7 +952,8 @@ pub(crate) mod tests {
             nes.run_frame();
             if let Some(w) = b.due(&mut nes, false) {
                 writes += 1;
-                assert_eq!(w.key(), battery_key(nes.rom_sha256()));
+                let own = (Record::Own, nes.save_data());
+                assert!(w.records().eq([own]), "one record for all but the Datach");
                 assert!(!b.written(w, true));
             }
         }
@@ -936,5 +1091,160 @@ pub(crate) mod tests {
                 expected: 384
             })
         ));
+    }
+
+    /// A browser's records, by key.
+    type Store = std::collections::BTreeMap<String, Vec<u8>>;
+
+    /// What `wasm_idb` does with a store, less the waiting: read a game's save.
+    fn read(store: &mut Store, nes: &Nes) -> (Option<Vec<u8>>, Option<String>) {
+        let sharing = Sharing::of(nes);
+        let key = |r: Record| r.keys(nes.rom_sha256()).0;
+        let get = |store: &Store, r| store.get(&key(r)).cloned();
+        let own = get(store, Record::Own);
+        if !sharing.applies(own.as_deref()) {
+            return (own, None);
+        }
+        let names: Vec<_> = (0..rustynes_core::shared_save::COPIES)
+            .map(|n| get(store, Record::SetAside(n)))
+            .collect();
+        let (shared, had) = (get(store, Record::Shared), get(store, Record::Had));
+        match sharing.settle(own.as_deref(), shared.as_deref(), had.as_deref(), names) {
+            Ok(Settled { image, store: puts }) => {
+                store.extend(puts.into_iter().map(|(r, bytes)| (key(r), bytes)));
+                (image, None)
+            }
+            Err(why) => (own, Some(why)),
+        }
+    }
+
+    fn write(store: &mut Store, write: &WebBatteryWrite) {
+        store.extend(
+            write
+                .records()
+                .map(|(r, bytes)| (r.keys(write.rom_sha256()).0, bytes.to_vec())),
+        );
+    }
+
+    /// Another Datach game with each `n`.
+    fn datach(n: u8) -> Nes {
+        let mut rom = datach_rom();
+        *rom.last_mut().unwrap() = n;
+        Nes::from_rom(&rom).unwrap()
+    }
+
+    /// The table in `docs/mappers.md` ("What each state of the two files leads to"), on
+    /// the browser's path.
+    #[test]
+    fn every_state_of_the_two_datach_records() {
+        for own in [
+            None,
+            Some(384),
+            Some(256),
+            Some(0),
+            Some(100),
+            Some(300),
+            Some(385),
+        ] {
+            for shared in [None, Some(256), Some(100), Some(300)] {
+                let case = format!("own {own:?}, shared {shared:?}");
+                let mut nes = datach(1);
+                let sha = *nes.rom_sha256();
+                let [own_key, unit_key, kept] =
+                    [Record::Own, Record::Shared, Record::SetAside(0)].map(|r| r.keys(&sha).0);
+                let mut store = Store::new();
+                store.extend(own.map(|n| (own_key.clone(), vec![0x11; n])));
+                store.extend(shared.map(|n| (unit_key.clone(), vec![0x22; n])));
+                let before = store.clone();
+                let mut b = WebBattery::new();
+                b.begin(&nes).unwrap();
+                let (image, trouble) = read(&mut store, &nes);
+                let own_ok = matches!(own, None | Some(256 | 384));
+                let shared_ok = matches!(shared, None | Some(256));
+                assert_eq!(trouble.is_some(), own_ok && !shared_ok, "{case}: told");
+                if trouble.is_some() {
+                    assert!(b.do_not_share(sha));
+                }
+                let restored = b.restore(&mut nes, sha, Ok(image));
+                assert_eq!(b.is_armed(), own_ok, "{case}: {restored:?}");
+                if !own_ok {
+                    assert_eq!(store, before, "{case}: untouched");
+                    continue;
+                }
+                let gets = match (own, shared) {
+                    (_, Some(256)) => 0x22,
+                    (None, _) => 0xFF,
+                    _ => 0x11,
+                };
+                assert!(nes.save_data()[..256].iter().all(|&b| b == gets), "{case}");
+                let replaced = own.is_some() && shared == Some(256);
+                assert_eq!(store.contains_key(&kept), replaced, "{case}");
+                assert!(b.due(&mut nes, true).is_none(), "{case}: nothing to write");
+                nes.save_data_mut()[0] = 0x77;
+                let w = b.due(&mut nes, true).expect("a change");
+                write(&mut store, &w);
+                assert!(!b.written(w, true));
+                assert_eq!(store[&own_key][0], 0x77, "{case}");
+                if shared_ok {
+                    assert_eq!(store[&unit_key][0], 0x77, "{case}");
+                    // Its own record is an old version of the shared one now.
+                    store.insert(unit_key, vec![0x44; 256]);
+                    store.remove(&kept);
+                    read(&mut store, &nes);
+                    assert!(!store.contains_key(&kept), "{case}: no copy is due");
+                } else {
+                    assert_eq!(store.get(&unit_key), before.get(&unit_key), "{case}");
+                }
+            }
+        }
+    }
+
+    /// The last save of one game is refused, and the next one reads the shared record
+    /// before it is stored: it gets the newer bytes, and the first one's retries leave
+    /// them alone from then on (review on #859).
+    #[test]
+    fn a_refused_datach_save_neither_hides_from_nor_undoes_the_next_game() {
+        let mut store = Store::new();
+        let mut b = WebBattery::new();
+        let open = |b: &mut WebBattery, store: &mut Store, nes: &mut Nes| {
+            let sha = b.begin(nes).unwrap();
+            let (image, trouble) = read(store, nes);
+            assert_eq!(trouble, None);
+            b.restore(nes, sha, Ok(image));
+        };
+        let unit = |store: &Store| store.get(SHARED_KEY).map(|u| u[0]);
+        let (mut first, mut second) = (datach(1), datach(2));
+        open(&mut b, &mut store, &mut first);
+        first.save_data_mut()[0] = 1;
+        first.save_data_mut()[300] = 0x55;
+        let refused = b.detach(Some(&mut first)).expect("unsaved progress");
+        open(&mut b, &mut store, &mut second);
+        assert_eq!(second.save_data()[0], 1, "handed over");
+        assert!(b.written(refused, false));
+        assert!(!b.is_stored(&second));
+        let w = b.due(&mut second, true).expect("stored from here");
+        write(&mut store, &w);
+        b.written(w, true);
+        second.save_data_mut()[0] = 2;
+        let w = b.due(&mut second, true).unwrap();
+        write(&mut store, &w);
+        b.written(w, true);
+        assert_eq!(unit(&store), Some(2));
+        let retry = b
+            .retry(true)
+            .expect("the first one's own record is still owed");
+        write(&mut store, &retry);
+        assert_eq!(unit(&store), Some(2), "not undone");
+        assert_eq!(
+            store[&retry.records().next().unwrap().0.keys(&retry.sha).0][300],
+            0x55
+        );
+        // It is loaded again with that still not reported: its own part is the newest,
+        // the shared one the second game's.
+        assert!(b.detach(Some(&mut second)).is_none());
+        b.written(retry, false);
+        let mut again = datach(1);
+        open(&mut b, &mut store, &mut again);
+        assert_eq!((again.save_data()[0], again.save_data()[300]), (2, 0x55));
     }
 }

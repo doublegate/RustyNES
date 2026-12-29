@@ -1951,7 +1951,7 @@ impl RustyNesLibretro {
         }
     }
 
-    /// Before a Datach game first runs or takes a state: the adapter's memory, shared
+    /// Before a Datach game first runs, or takes or gives a state: the adapter's memory, shared
     /// with the other games, and the game's own save become one ([`shared_unit`]).
     fn put_shared_unit_together(&mut self) {
         let (Some(unit), Some(nes)) = (self.shared_unit.as_mut(), self.nes.as_mut()) else {
@@ -3480,6 +3480,9 @@ impl Core for RustyNesLibretro {
             if slice.len() < core.serialize_size {
                 return false;
             }
+            // Before the first state too: one made of the game's own save would put that
+            // back over the shared memory (review on #859).
+            core.put_shared_unit_together();
             // Generates the deterministic binary blob representing the console hardware
             // state. Single console → `snapshot_core_into`; a Vs. DualSystem cabinet →
             // `VsDualSystem::snapshot_into` (a self-describing blob of BOTH consoles,

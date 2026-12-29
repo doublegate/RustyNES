@@ -188,21 +188,38 @@ pub fn equalizer_band_frequencies() -> Vec<f32> {
     crate::eq::EQ20_FREQS.to_vec()
 }
 
-/// v3.8.3 — after the host wrote `ram` to the `.sav` at `path`: store the first `len`
-/// bytes, what `NesController::take_in_shared_save` returned, where the other games find
-/// them. True for 0. `false` if it could not be written; the host tries again with its next
-/// write. A free function, because a host writes on a thread of its own.
+/// v3.8.3 — a game's share in the Datach's memory, from
+/// `NesController::take_in_shared_save`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, uniffi::Record)]
+pub struct SharedSave {
+    /// How many bytes at the start of the save are shared; 0 for a game that shares none.
+    pub len: u32,
+    /// Which session this is: a later one's bytes are not written over.
+    pub session: u64,
+    /// Why a Datach game does not share, for the player.
+    pub trouble: Option<String>,
+}
+
+/// v3.8.3 — after the host wrote `ram` to the `.sav` at `path`: store the shared bytes at
+/// its start where the other games find them. Returns why that failed; the host then writes
+/// both again, even if the game takes its change back. A free function, because a host
+/// writes on a thread of its own.
 #[uniffi::export]
 #[must_use]
-pub fn give_out_shared_save(path: String, ram: Vec<u8>, len: u32) -> bool {
-    len == 0
-        || rustynes_gamedb::shared_save::give_out(
-            std::path::Path::new(&path),
-            &ram,
-            len as usize,
-            rustynes_gamedb::shared_save::write,
-        )
-        .is_ok()
+pub fn give_out_shared_save(path: String, ram: Vec<u8>, share: SharedSave) -> Option<String> {
+    if share.len == 0 {
+        return None;
+    }
+    let result = rustynes_gamedb::shared_save::give_out(
+        std::path::Path::new(&path),
+        &ram,
+        rustynes_gamedb::shared_save::Share {
+            len: share.len as usize,
+            session: share.session,
+        },
+        rustynes_gamedb::shared_save::write,
+    );
+    result.err().map(|e| e.to_string())
 }
 
 /// The database entry for a Game Genie code the player typed, if the catalog

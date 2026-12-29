@@ -1169,17 +1169,43 @@ every power-off (it was kept only in save states).
   libretro core's `RustyNES` save directory, `datach-main-unit:battery` in a browser.
 - **A game's own file stays whole**, both chips, so an older RustyNES and another
   emulator read it as before.
-- **Which copy wins the first time.** Until v3.8.3 each game had a copy, and they may
-  differ. The first game opened whose copy was ever used founds the shared record; from
-  then on every game gets the shared one. A game that comes to it with another, used copy
-  has its whole save kept first, once and never overwritten: `<its .sav>.before-shared`
-  (`<hash>.srm.before-shared` for libretro). To go back to that copy, put it in the
-  shared file's place. If a file cannot be read or written, the session goes on with the
-  game's own copy and leaves the shared one alone; a browser, which could not say so in
-  time, does not save.
-- **libretro** joins the two before the game's first frame, or before the first state it is
-  given: the frontend fills the save buffer after `retro_load_game`, and a state brings the
-  memory of the machine it is from.
+- **Which copy wins.** Until v3.8.3 each game had a copy, and they may differ. The first
+  game opened whose copy was ever used founds the shared record; from then on every game
+  gets the shared one, and its own part behind it. Beside its own save a game keeps the
+  shared bytes it last had (`<its .sav>.shared`), so a host can tell an old version of the
+  shared memory, which is replaced, from anything else (a v3.8.2 save, a file the player
+  put there, progress of a session that could not share), which is copied first. A copy
+  is the whole save: `<its .sav>.before-shared`, then `.before-shared.2` to `.9`, and the
+  same bytes once. An all-zero or all-`$FF` chip was never used and is not copied.
+- **What each state of the two files leads to**, the same on every host:
+
+  | the game's own save | the shared one | the session | the files |
+  |---|---|---|---|
+  | none | none | starts erased, shares | none is made before a change |
+  | none | right | gets the shared bytes | the own one is made |
+  | right, used | none | keeps its bytes, shares | the shared one is made from it |
+  | right, never used | none | keeps its bytes, shares | unchanged |
+  | right | right, the same | shares | unchanged |
+  | right | right, other bytes | gets the shared ones | the own one is replaced, after a copy where the bullet above asks for one |
+  | none, or right | short, odd, too long, unreadable | plays and saves with its own copy; the player is told | the shared one is never written, and the own one only by the game |
+  | short, odd, too long, unreadable | any | plays without a save, and saves nothing; the player is told | both unchanged, no copy, nothing founded |
+  | right | right, but a copy is due and cannot be written (or all nine names are taken) | as with an unusable shared one | both unchanged |
+
+  "Right" is a length the board takes: 256, or 384 on *Battle Rush*, which takes 256 as
+  well. libretro has no file for the first column: the frontend reads the `.srm` into the
+  buffer and answers for its length. A shared file that turns bad during a session is not
+  written over either.
+- **Two games one after the other.** The game that leaves may still have a write to make
+  when the next one is open. A session that began later and has written counts as the
+  newer: what an older one still has goes into its own file only. Android hands the bytes
+  over when the games change places, unless the new one resumes a state, which brings its
+  own; a browser gives the next game the bytes that a refused write still holds.
+- **To go back to a copy**, close the game. Put the copy in the place of the game's own
+  save, and its first 256 bytes in the place of the shared file, which has to have exactly
+  that length: `head -c 256 <its .sav>.before-shared > datach-main-unit.sav`.
+- **libretro** joins the two before the game's first frame, or before the first state it
+  is given or asked for: the frontend fills the save buffer after `retro_load_game`, and a
+  state brings the memory of the machine it is from.
 - **Movies and netplay start from erased chips.** A power-on movie and a netplay
   session clear the save data (`clear_save_data`). Every chip of mappers 16, 157
   and 159 clears to `$FF`, the contents of a board nobody has saved to, so such a

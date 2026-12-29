@@ -1032,6 +1032,11 @@ private fun publishRom(
     // made later on an I/O thread left a window in which a close or a pause
     // was refused, and two quick switches could finish out of order.
     FdsSaves.transfer(outgoingSha, outgoingCtrl, prepared.sha, prepared.ctrl)
+    // Two Datach games: the running one may have written the adapter's memory since the
+    // new one read it. A resumed state brings the memory of its own moment instead.
+    if (outgoingCtrl != null && prepared.resume != AutoResume.LOAD) {
+        prepared.ctrl.followInSharedSave(outgoingCtrl)
+    }
     emulator.controller = prepared.ctrl
     emulator.romSha = prepared.sha
     emulator.romBytes = prepared.bytes
@@ -1091,7 +1096,11 @@ private fun attachBattery(
     val file = BatteryStore.file(context, sha)
     // v3.8.3: a Datach game finds what the adapter holds, and leaves it there.
     val shared = ctrl.takeInSharedSave(file.path)
-    val saver = BatterySaver(file) { ram -> uniffi.rustynes_mobile.giveOutSharedSave(file.path, ram, shared) }
+    val saver = BatterySaver(file) { ram ->
+        val why = uniffi.rustynes_mobile.giveOutSharedSave(file.path, ram, shared)
+        if (why != null) android.util.Log.w("RustyNES", "the Datach's shared memory was not saved: $why")
+        why == null
+    }
     // v3.4.0: the bridge names the sizes the cartridge takes (a board whose
     // save grew still loads its earlier file).
     val notice = when (
@@ -1106,7 +1115,7 @@ private fun attachBattery(
         SavedBattery.None -> null
     }
     saver.baseline(ctrl.batteryRam())
-    return saver to notice
+    return saver to (notice ?: shared.trouble)
 }
 
 /** Resolve a SAF document's human-readable display name for the recents list. */

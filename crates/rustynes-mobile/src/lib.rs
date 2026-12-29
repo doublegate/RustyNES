@@ -77,7 +77,8 @@ mod extras;
 #[path = "../../rustynes-frontend/src/genie_db.rs"]
 mod genie_db;
 pub use extras::{
-    CheatDbEntry, box_art_candidate_urls, cheat_database_lookup, equalizer_band_frequencies,
+    CheatDbEntry, SharedSave, box_art_candidate_urls, cheat_database_lookup,
+    equalizer_band_frequencies,
 };
 
 /// NES visible framebuffer width in pixels.
@@ -1118,6 +1119,9 @@ struct Inner {
     /// save (Copilot on #561; the desktop's `EmuCore::start_sandboxed_session` is
     /// the same rule).
     battery_held: Option<Vec<u8>>,
+    /// v3.8.3 — how many bytes of the save this session shares with the Datach's other
+    /// games: 0 until [`NesController::take_in_shared_save`] has done it.
+    shares: usize,
     /// v3.8.2 — the same for an FDS game, whose save is its disk: what
     /// [`NesController::disk_image_bytes`], `disk_is_dirty` and
     /// `clear_disk_dirty` answer from while a session has the console. Until
@@ -1512,6 +1516,7 @@ impl NesController {
                 playback: None,
                 playback_player_options: None,
                 battery_held: None,
+                shares: 0,
                 disk_held: None,
                 hd_pack: None,
                 script: None,
@@ -1575,6 +1580,7 @@ impl NesController {
         g.playback = None;
         g.playback_player_options = None;
         g.battery_held = None;
+        g.shares = 0;
         g.disk_held = None;
         g.hd_pack = None;
         g.script = None;
@@ -1880,28 +1886,61 @@ impl NesController {
 
     /// v3.8.3 (`T-DATACH-SHARED-MAIN-UNIT`) — make the `.sav` at `path` what this game
     /// should find, before the host reads it. Only a Datach game has anything to do: the
-    /// adapter's memory lies in one file for all of them beside their own, and a copy of
-    /// its own that a game still had is kept as `<path>.before-shared`. Returns how many
-    /// bytes the session shares, for `extras::give_out_shared_save`: 0 for every other game, and
-    /// when a file could not be read or written, in which case the game's own is untouched
-    /// and it saves as it always did.
-    pub fn take_in_shared_save(&self, path: String) -> u32 {
-        let (len, max) = {
-            let g = self.lock();
-            (g.nes.shared_save_len(), g.nes.save_data().len())
+    /// adapter's memory lies in one file for all of them beside their own (the whole
+    /// table is in `docs/mappers.md`). The answer is for `extras::give_out_shared_save`,
+    /// and its `trouble` for the player: when a file could not be read or written, the
+    /// game's own is untouched, and it saves as it always did. A `.sav` of a length the
+    /// cartridge does not take is left alone too; the host refuses that itself.
+    pub fn take_in_shared_save(&self, path: String) -> SharedSave {
+        let (len, accepted) = {
+            let mut g = self.lock();
+            g.shares = 0;
+            let (len, nes) = (g.nes.shared_save_len(), &g.nes);
+            let longest = if len > 0 { nes.save_data().len() } else { 0 };
+            let accepted: Vec<_> = (1..=longest).filter(|&n| nes.accepts_save_len(n)).collect();
+            drop(g);
+            (len, accepted)
         };
-        let taken = len > 0
-            && rustynes_gamedb::shared_save::take_in(
-                std::path::Path::new(&path),
-                len,
-                max,
-                rustynes_gamedb::shared_save::write,
-            )
-            .is_ok();
-        if taken {
-            u32::try_from(len).unwrap_or(0)
-        } else {
-            0
+        let Some(&max) = accepted.last() else {
+            return SharedSave::default();
+        };
+        // With the console released: it plays on while the files are written.
+        match rustynes_gamedb::shared_save::take_in(
+            std::path::Path::new(&path),
+            len,
+            max,
+            |n| accepted.contains(&n),
+            rustynes_gamedb::shared_save::write,
+        ) {
+            Ok(None) => SharedSave::default(),
+            Ok(Some(share)) => {
+                self.lock().shares = share.len;
+                SharedSave {
+                    len: u32::try_from(share.len).unwrap_or(0),
+                    session: share.session,
+                    trouble: None,
+                }
+            }
+            Err(e) => SharedSave {
+                trouble: Some(rustynes_gamedb::shared_save::trouble(&e)),
+                ..SharedSave::default()
+            },
+        }
+    }
+
+    /// v3.8.3 — this game follows `outgoing` in the same adapter: it gets the shared bytes
+    /// as they are now, which are newer than the file when `outgoing` played on after
+    /// [`Self::take_in_shared_save`]. Nothing for two games of which one does not share.
+    /// Not after a state was loaded, which brings the memory of the machine it is from.
+    pub fn follow_in_shared_save(&self, outgoing: Arc<Self>) {
+        let shares = outgoing.lock().shares;
+        let unit = outgoing.battery_ram();
+        let mut g = self.lock();
+        if shares > 0
+            && g.shares == shares
+            && let Some(unit) = unit.get(..shares)
+        {
+            g.nes.save_data_mut()[..shares].copy_from_slice(unit);
         }
     }
 
@@ -4432,6 +4471,7 @@ mod fake_server;
 
 #[cfg(test)]
 mod tests {
+    use super::extras::give_out_shared_save;
     use super::fake_server::{FakeServer, Login};
     use super::*;
 
@@ -7433,5 +7473,145 @@ mod tests {
             assert_eq!(nat.signaling_url, "wss://h.dev/signal");
             assert!(nat.turn.is_none());
         }
+    }
+
+    /// A directory of a test's own, gone with it.
+    struct Dir(std::path::PathBuf);
+    impl Dir {
+        fn new(name: &str) -> Self {
+            let dir = std::env::temp_dir().join(format!("rustynes-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            Self(dir)
+        }
+    }
+    impl Drop for Dir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// A Datach image; `n` makes it another game.
+    fn datach(n: u8) -> Vec<u8> {
+        let mut rom = b"NES\x1A".to_vec();
+        rom.extend_from_slice(&[2, 0, 0xD2, 0x98, 0, 0, 0x10, 0x07]);
+        rom.resize(16, 0);
+        rom.resize(16 + 0x8000, 0xEA);
+        for at in [0x7FFA, 0x7FFC, 0x7FFE] {
+            (rom[16 + at], rom[17 + at]) = (0x00, 0xC0);
+        }
+        rom[16] = n;
+        rom
+    }
+
+    /// The table in `docs/mappers.md` ("What each state of the two files leads to"), by the
+    /// calls the Android and iOS hosts make, in their order.
+    #[test]
+    fn every_state_of_the_two_datach_files() {
+        // `None`: no file. 0: something that cannot be read.
+        let put = |path: &std::path::Path, len: Option<usize>, byte: u8| match len {
+            None => {}
+            Some(0) => std::fs::create_dir_all(path).unwrap(),
+            Some(n) => std::fs::write(path, vec![byte; n]).unwrap(),
+        };
+        let is = |path: &std::path::Path, len: Option<usize>, byte: u8| match len {
+            None => !path.exists(),
+            Some(0) => path.is_dir(),
+            Some(n) => std::fs::read(path).is_ok_and(|b| b == vec![byte; n]),
+        };
+        for own in [
+            None,
+            Some(384),
+            Some(256),
+            Some(100),
+            Some(300),
+            Some(385),
+            Some(0),
+        ] {
+            for shared in [None, Some(256), Some(100), Some(300), Some(0)] {
+                let case = format!("own {own:?}, shared {shared:?}");
+                let dir = Dir::new("datach-table");
+                let (path, unit) = (dir.0.join("a.sav"), dir.0.join("datach-main-unit.sav"));
+                put(&path, own, 0x11);
+                put(&unit, shared, 0x22);
+                let ctrl = NesController::new(datach(1), 48_000).unwrap();
+                let name = path.to_str().unwrap().to_string();
+                let share = ctrl.take_in_shared_save(name.clone());
+                let own_ok = matches!(own, None | Some(256 | 384));
+                let shared_ok = matches!(shared, None | Some(256));
+                // The host reads the save, and refuses one of another length itself.
+                let found = std::fs::read(&path).ok();
+                let taken = found
+                    .as_ref()
+                    .is_none_or(|b| ctrl.accepts_battery_ram_len(b.len() as u64));
+                assert_eq!(taken && !path.is_dir(), own_ok, "{case}");
+                // One that cannot be read is said by both.
+                let told = share.trouble.is_some();
+                assert_eq!(told, own == Some(0) || own_ok && !shared_ok, "{case}: told");
+                assert_eq!(share.len > 0, own_ok && shared_ok, "{case}");
+                if !own_ok {
+                    assert!(is(&path, own, 0x11) && is(&unit, shared, 0x22), "{case}");
+                    continue;
+                }
+                if let Some(found) = found {
+                    ctrl.load_battery_ram(found).unwrap();
+                }
+                let gets = match (own, shared) {
+                    (_, Some(256)) => 0x22,
+                    (None, _) => 0xFF,
+                    _ => 0x11,
+                };
+                let mut ram = ctrl.battery_ram();
+                assert_eq!(ram[..256], [gets; 256], "{case}");
+                let kept = dir.0.join("a.sav.before-shared");
+                assert_eq!(
+                    kept.exists(),
+                    own.is_some() && shared == Some(256),
+                    "{case}"
+                );
+                ram[0] = 0x77;
+                std::fs::write(&path, &ram).unwrap();
+                assert_eq!(give_out_shared_save(name, ram, share), None, "{case}");
+                if shared_ok {
+                    assert_eq!(std::fs::read(&unit).unwrap()[0], 0x77, "{case}");
+                } else {
+                    assert!(is(&unit, shared, 0x22), "{case}: not ours to write");
+                }
+            }
+        }
+    }
+
+    /// Android has the next game ready while the running one plays on, and writes the
+    /// latter's last save after the swap.
+    #[test]
+    fn a_datach_game_follows_the_one_that_plays_on() {
+        let dir = Dir::new("datach-follow");
+        let path = |n: &str| dir.0.join(n).to_str().unwrap().to_string();
+        let a = NesController::new(datach(1), 48_000).unwrap();
+        let share = a.take_in_shared_save(path("a.sav"));
+        let b = NesController::new(datach(2), 48_000).unwrap();
+        let next = b.take_in_shared_save(path("b.sav"));
+        a.lock().nes.save_data_mut()[0] = 0x31;
+        b.follow_in_shared_save(a.clone());
+        assert_eq!(b.battery_ram()[0], 0x31);
+        // The new game's write is there first.
+        b.lock().nes.save_data_mut()[0] = 0x32;
+        let save = |c: &NesController, name, share| {
+            assert_eq!(give_out_shared_save(name, c.battery_ram(), share), None);
+        };
+        save(&b, path("b.sav"), next.clone());
+        save(&a, path("a.sav"), share);
+        let unit = std::path::PathBuf::from(path("datach-main-unit.sav"));
+        assert_eq!(std::fs::read(&unit).unwrap()[0], 0x32);
+        // One that could not share keeps what it has.
+        std::fs::write(&unit, [0]).unwrap();
+        let c = NesController::new(datach(3), 48_000).unwrap();
+        assert!(c.take_in_shared_save(path("c.sav")).trouble.is_some());
+        c.follow_in_shared_save(a);
+        assert_eq!(c.battery_ram()[0], 0xFF);
+        assert!(
+            give_out_shared_save(path("a.sav"), vec![9; 384], next).is_some(),
+            "said"
+        );
     }
 }

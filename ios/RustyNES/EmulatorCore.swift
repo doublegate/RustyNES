@@ -560,7 +560,7 @@ final class EmulatorCore {
     func batteryRam() -> Data { controller.batteryRam() }
 
     /// v3.8.3: see the bridge's `take_in_shared_save`.
-    func takeInSharedSave(_ path: String) -> UInt32 { controller.takeInSharedSave(path: path) }
+    func takeInSharedSave(_ path: String) -> SharedSave { controller.takeInSharedSave(path: path) }
 
     /// v3.4.0 — whether a `.sav` of `len` bytes is one `loadBatteryRam` takes:
     /// the save size, or an earlier layout the board still reads (the

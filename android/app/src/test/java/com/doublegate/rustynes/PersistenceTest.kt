@@ -53,6 +53,24 @@ class PersistenceTest {
 
     private fun saver() = BatterySaver(tmp.root.resolve("battery/rom.sav"))
 
+    /**
+     * The shared part of a Datach save cannot be written, and the game takes its change
+     * back: this file has the change, so it is written again until both agree.
+     */
+    @Test
+    fun a_half_written_shared_save_is_written_again() {
+        val file = tmp.root.resolve("battery/rom.sav")
+        var works = true
+        val s = BatterySaver(file) { works }
+        s.baseline(byteArrayOf(1))
+        works = false
+        assertTrue(s.flushIfChanged { byteArrayOf(2) })
+        works = true
+        assertTrue(s.flushIfChanged { byteArrayOf(1) })
+        assertArrayEquals(byteArrayOf(1), file.readBytes())
+        assertFalse(s.flushIfChanged { byteArrayOf(1) })
+    }
+
     /** No file: nothing to load, and the first change is written. */
     @Test
     fun a_new_battery_save_is_written_on_the_first_change() {

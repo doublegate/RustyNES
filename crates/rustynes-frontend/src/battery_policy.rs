@@ -77,6 +77,10 @@ pub struct BatteryPolicy {
     /// the store is stale, and only a byte comparison finds the difference.
     /// The next successful write restores it.
     trust_clean: bool,
+    /// The last write failed, perhaps after a part of it: a Datach save is two records,
+    /// and the first can hold what the second does not (review on #859). So the next
+    /// comparison asks for a write whatever the live bytes are, until one succeeds.
+    owed: bool,
 }
 
 impl BatteryPolicy {
@@ -91,6 +95,7 @@ impl BatteryPolicy {
             frames: 0,
             failing: false,
             trust_clean: true,
+            owed: false,
         }
     }
 
@@ -108,10 +113,13 @@ impl BatteryPolicy {
         true
     }
 
-    /// Whether `live` differs from the last successful write.
+    /// Whether `live` has to be written: it differs from the last successful write, or
+    /// the last write failed.
     #[must_use]
     pub fn differs(&self, live: &[u8], is_dirty: Option<bool>) -> bool {
-        if is_dirty == Some(false) && self.trust_clean {
+        if self.owed {
+            true
+        } else if is_dirty == Some(false) && self.trust_clean {
             false
         } else {
             live != self.last.as_slice()
@@ -128,12 +136,13 @@ impl BatteryPolicy {
 
     /// Record the outcome of writing `bytes`: on success they become the
     /// baseline and the failure latch clears; on failure the baseline stays,
-    /// so the next comparison retries.
+    /// so the next comparison retries, even if the live bytes are the baseline again.
     ///
     /// Returns `true` only for the first failure after a success (or after
     /// the policy was created), so the caller can tell the player once.
     pub fn written(&mut self, bytes: Vec<u8>, ok: bool) -> bool {
         self.trust_clean = ok;
+        self.owed = !ok;
         if ok {
             self.last = bytes;
             self.failing = false;
@@ -171,6 +180,12 @@ impl BatteryPolicy {
             nes.clear_save_data_dirty();
         }
         write
+    }
+
+    /// Whether a failed write is still to be made good.
+    #[must_use]
+    pub const fn is_owed(&self) -> bool {
+        self.owed
     }
 
     /// The bytes last written (or read). The value a stored save is
@@ -296,6 +311,8 @@ mod tests {
         let bytes = p.due(&[5, 6], None, true).unwrap();
         assert!(p.written(bytes.clone(), false), "first failure: report");
         assert_eq!(p.baseline(), &[0, 0], "baseline kept, so it retries");
+        let back = p.due(&[0, 0], None, true);
+        assert_eq!(back, Some(vec![0, 0]), "even with the old bytes back");
         assert!(!p.written(bytes.clone(), false), "second failure: quiet");
         assert!(!p.written(bytes, true), "success reports nothing");
         assert_eq!(p.baseline(), &[5, 6]);

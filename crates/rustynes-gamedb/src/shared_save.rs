@@ -1,13 +1,45 @@
-//! The file half of [`rustynes_core::shared_save`], for the hosts that keep one `.sav` a game
-//! in one directory: the desktop and the phones (v3.8.3).
+//! The file half of [`rustynes_core::shared_save`], for the hosts that keep a game's `.sav`
+//! in a directory of their own: the desktop, the phones and the libretro core (v3.8.3).
 //!
 //! It works on the files alone, around the host's own reading and writing of the game's
 //! `.sav`: [`take_in`] before the host reads it, [`give_out`] after the host has written it.
+//!
+//! One lock is held over each of them. A game that is being left can still have a write to
+//! make when the next one is open, on another thread, and both files' temporary names are
+//! fixed. Which of the two is the newer is told by [`Share`].
 
+use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use rustynes_core::shared_save::{DATACH_MAIN_UNIT, join};
+use rustynes_core::shared_save::{COPIES, Copy as Kept, DATACH_MAIN_UNIT, join, place_for};
+
+/// A session's right to write the shared file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Share {
+    /// How many bytes at the start of the save are shared.
+    pub len: usize,
+    /// Sessions are numbered as they begin.
+    pub session: u64,
+}
+
+#[derive(Default)]
+struct Sessions {
+    begun: u64,
+    /// The newest session that has written each shared file.
+    wrote: BTreeMap<PathBuf, u64>,
+}
+
+static SESSIONS: Mutex<Sessions> = Mutex::new(Sessions {
+    begun: 0,
+    wrote: BTreeMap::new(),
+});
+
+fn sessions() -> MutexGuard<'static, Sessions> {
+    // Two numbers and no invariant between them that a panic could break.
+    SESSIONS.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 /// The shared file beside a game's `.sav`.
 #[must_use]
@@ -15,12 +47,25 @@ pub fn shared_path(own: &Path) -> PathBuf {
     own.with_file_name(format!("{DATACH_MAIN_UNIT}.sav"))
 }
 
-/// Where a game's own `.sav` is kept from before it shared the main unit.
-#[must_use]
-pub fn set_aside_path(own: &Path) -> PathBuf {
+fn beside(own: &Path, suffix: &str) -> PathBuf {
     let mut name = own.as_os_str().to_owned();
-    name.push(".before-shared");
+    name.push(suffix);
     name.into()
+}
+
+/// Where a game's own `.sav` is kept from before it shared the main unit: the `n`th
+/// copy, from 0.
+#[must_use]
+pub fn set_aside_path(own: &Path, n: usize) -> PathBuf {
+    match n {
+        0 => beside(own, ".before-shared"),
+        n => beside(own, &format!(".before-shared.{}", n + 1)),
+    }
+}
+
+/// The shared bytes a game last had.
+fn had_path(own: &Path) -> PathBuf {
+    beside(own, ".shared")
 }
 
 /// Replace a file whole or not at all: a temporary one beside it, synced and renamed. For
@@ -45,23 +90,25 @@ pub fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
         })
 }
 
-/// The file's bytes, `None` if there is none. At most `max` are read.
+/// The file's bytes, `None` if there is none. At most one more than `max` is read, which
+/// shows that there are too many.
 fn read(path: &Path, max: usize) -> io::Result<Option<Vec<u8>>> {
     use io::Read as _;
     let file = match std::fs::File::open(path) {
         Ok(file) => file,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(e),
+        Err(e) => return Err(named(path, &e)),
     };
     let mut bytes = Vec::new();
-    file.take(max as u64 + 1).read_to_end(&mut bytes)?;
-    if bytes.len() > max {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            format!("{} is longer than {max} bytes", path.display()),
-        ));
-    }
+    file.take(max as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| named(path, &e))?;
     Ok(Some(bytes))
+}
+
+/// `e` with the file it is about, which the player has to find.
+fn named(path: &Path, e: &io::Error) -> io::Error {
+    io::Error::new(e.kind(), format!("{}: {e}", path.display()))
 }
 
 fn read_shared(own: &Path, len: usize) -> io::Result<Option<Vec<u8>>> {
@@ -75,8 +122,73 @@ fn read_shared(own: &Path, len: usize) -> io::Result<Option<Vec<u8>>> {
     }
 }
 
-/// Before a game whose first `len` save bytes are shared reads its `.sav`, `max` bytes at
-/// the most: make that file what the game should find.
+/// Note the shared bytes `own` holds. If it cannot be done the game's next start sets a
+/// copy aside that need not be; nothing is lost.
+fn note(own: &Path, shared: &[u8], write: &impl Fn(&Path, &[u8]) -> io::Result<()>) {
+    let path = had_path(own);
+    if read(&path, shared.len()).ok().flatten().as_deref() != Some(shared) {
+        let _ = write(&path, shared);
+    }
+}
+
+/// What a game whose own save is `mine` starts with, and its session's share.
+///
+/// A copy that has to be set aside is there, and a shared file that this save founds, when
+/// it returns. `own` is where the save is or would be; it is not touched.
+///
+/// # Errors
+///
+/// The shared file could not be read or made, or is not `len` bytes; or a copy could not be
+/// set aside. The session keeps `mine` and does not share.
+pub fn settle(
+    own: &Path,
+    mine: Option<&[u8]>,
+    len: usize,
+    write: impl Fn(&Path, &[u8]) -> io::Result<()>,
+) -> io::Result<(Option<Vec<u8>>, Share)> {
+    let mut sessions = sessions();
+    let settled = settle_locked(own, mine, len, &write)?;
+    sessions.begun += 1;
+    let session = sessions.begun;
+    drop(sessions);
+    Ok((settled, Share { len, session }))
+}
+
+fn settle_locked(
+    own: &Path,
+    mine: Option<&[u8]>,
+    len: usize,
+    write: &impl Fn(&Path, &[u8]) -> io::Result<()>,
+) -> io::Result<Option<Vec<u8>>> {
+    let shared = read_shared(own, len)?;
+    let had = read(&had_path(own), len).ok().flatten();
+    let joined = join(mine, shared.as_deref(), had.as_deref(), len);
+    let Some(mine) = mine else {
+        return Ok(joined.image);
+    };
+    if joined.set_aside {
+        let names = (0..COPIES).map(|n| match read(&set_aside_path(own, n), mine.len()) {
+            Ok(None) => Kept::Free,
+            Ok(Some(bytes)) => Kept::Of(bytes),
+            Err(_) => Kept::Unknown,
+        });
+        if let Some(n) = place_for(mine, names).map_err(io::Error::other)? {
+            write(&set_aside_path(own, n), mine)?;
+        }
+    }
+    if joined.found {
+        write(&shared_path(own), &mine[..len])?;
+        note(own, &mine[..len], write);
+    }
+    Ok(joined.image)
+}
+
+/// Before a game whose first `len` save bytes are shared reads its `.sav`: make that file
+/// what the game should find. `max` is the longest save the board has, and `accepts` says
+/// which lengths it takes.
+///
+/// `Ok(None)`: the file has a length the board does not take. Nothing was changed; the host
+/// refuses it and says so.
 ///
 /// `write` replaces a file whole or not at all. The copy set aside is written before the
 /// file it is a copy of is touched, so a crash in between loses nothing.
@@ -84,57 +196,70 @@ fn read_shared(own: &Path, len: usize) -> io::Result<Option<Vec<u8>>> {
 /// # Errors
 ///
 /// A file could not be read or written, or the shared one has another size. The game's file
-/// is then as it was, and the session must not [`give_out`].
+/// is then as it was, and the session has no [`Share`]: it saves its own file alone. The
+/// player is to be told.
 pub fn take_in(
     own: &Path,
     len: usize,
     max: usize,
+    accepts: impl Fn(usize) -> bool,
     write: impl Fn(&Path, &[u8]) -> io::Result<()>,
-) -> io::Result<()> {
-    // One that is too long is not this game's; the host refuses it and says so.
-    let mine = match read(own, max) {
-        Err(e) if e.kind() == io::ErrorKind::InvalidData => return Ok(()),
-        mine => mine?,
-    };
-    let joined = join(mine.as_deref(), read_shared(own, len)?.as_deref(), len);
-    if joined.set_aside
-        && let Some(mine) = &mine
+) -> io::Result<Option<Share>> {
+    // Before anything else is looked at: a save the board does not take founds nothing,
+    // and is not made into one that it does (review on #859).
+    let mine = read(own, max)?;
+    if mine.as_ref().is_some_and(|mine| !accepts(mine.len())) {
+        return Ok(None);
+    }
+    let (image, share) = settle(own, mine.as_deref(), len, &write)?;
+    if let Some(image) = &image
+        && mine.as_ref() != Some(image)
     {
-        let kept = set_aside_path(own);
-        if !kept.try_exists()? {
-            write(&kept, mine)?;
-        }
+        write(own, image)?;
+        note(own, &image[..len], &write);
     }
-    if joined.found
-        && let Some(mine) = &mine
-    {
-        write(&shared_path(own), &mine[..len])?;
-    }
-    match joined.image {
-        Some(image) if mine.as_ref() != Some(&image) => write(own, &image),
-        _ => Ok(()),
-    }
+    Ok(Some(share))
 }
 
-/// After the game's `.sav` was written with `image`: the shared file gets its first `len`
-/// bytes, if it holds others.
+/// What a player is told of a failed [`take_in`].
+#[must_use]
+pub fn trouble(why: &io::Error) -> String {
+    format!("The Datach's shared memory is not used; the game saves its own copy only: {why}")
+}
+
+/// After the game's `.sav` at `own` was written with `image`: store the shared bytes.
+///
+/// Not if a session that began later has written them. What this one still had is then in
+/// the game's own file, and is set aside when that is replaced.
 ///
 /// # Errors
 ///
-/// The shared file could not be written.
+/// The shared file could not be written, or is no longer one of ours to write over.
 pub fn give_out(
     own: &Path,
     image: &[u8],
-    len: usize,
+    share: Share,
     write: impl Fn(&Path, &[u8]) -> io::Result<()>,
 ) -> io::Result<()> {
-    let Some(shared) = image.get(..len) else {
+    let Some(shared) = image.get(..share.len) else {
         return Ok(());
     };
-    if read_shared(own, len).ok().flatten().as_deref() == Some(shared) {
+    let path = shared_path(own);
+    let mut sessions = sessions();
+    if sessions
+        .wrote
+        .get(&path)
+        .is_some_and(|&n| n > share.session)
+    {
         return Ok(());
     }
-    write(&shared_path(own), shared)
+    if read_shared(own, share.len)?.as_deref() != Some(shared) {
+        write(&path, shared)?;
+    }
+    sessions.wrote.insert(path, share.session);
+    note(own, shared, &write);
+    drop(sessions);
+    Ok(())
 }
 
 #[cfg(test)]
@@ -159,36 +284,91 @@ mod tests {
         }
     }
 
+    fn file(path: &Path) -> Option<Vec<u8>> {
+        std::fs::read(path).ok()
+    }
+
+    /// A board that takes four bytes, or the two shared ones alone.
+    fn open(own: &Path) -> io::Result<Option<Share>> {
+        take_in(own, 2, 4, |n| n == 2 || n == 4, put)
+    }
+
+    /// The game writes its save, as a host does.
+    fn save(own: &Path, image: &[u8], share: Share) {
+        std::fs::write(own, image).unwrap();
+        give_out(own, image, share, put).unwrap();
+    }
+
     /// Two games with a different copy each, opened in turn: the first founds the shared
-    /// memory, the second gets it and its own file is kept, once, and what either writes
-    /// the other finds.
+    /// memory, the second gets it and its own file is kept, and what either writes the
+    /// other finds.
     #[test]
     fn two_games_share_the_unit_and_neither_loses_its_copy() {
         let dir = Dir::new("datach-two");
         let (a, b) = (dir.0.join("a.sav"), dir.0.join("b.sav"));
         std::fs::write(&a, [1, 1, 7, 7]).unwrap();
         std::fs::write(&b, [2, 2, 8, 8]).unwrap();
-        let file = |p: &Path| std::fs::read(p).ok();
-        take_in(&a, 2, 4, put).unwrap();
+        open(&a).unwrap().unwrap();
         assert_eq!(file(&shared_path(&a)), Some(vec![1, 1]));
         assert_eq!(file(&a), Some(vec![1, 1, 7, 7]));
-        assert_eq!(file(&set_aside_path(&a)), None);
-        take_in(&b, 2, 4, put).unwrap();
+        assert_eq!(file(&set_aside_path(&a, 0)), None);
+        let session = open(&b).unwrap().unwrap();
         assert_eq!(file(&b), Some(vec![1, 1, 8, 8]));
-        assert_eq!(file(&set_aside_path(&b)), Some(vec![2, 2, 8, 8]));
+        assert_eq!(file(&set_aside_path(&b, 0)), Some(vec![2, 2, 8, 8]));
         // B plays; A finds it, and is not set aside: its own copy is what it shared.
-        std::fs::write(&b, [5, 5, 8, 9]).unwrap();
-        give_out(&b, &[5, 5, 8, 9], 2, put).unwrap();
-        take_in(&a, 2, 4, put).unwrap();
+        save(&b, &[5, 5, 8, 9], session);
+        let session = open(&a).unwrap().unwrap();
         assert_eq!(file(&a), Some(vec![5, 5, 7, 7]));
-        // B's first file stays the one kept, whatever came after.
-        std::fs::write(shared_path(&b), [6, 6]).unwrap();
-        take_in(&b, 2, 4, put).unwrap();
-        assert_eq!(file(&set_aside_path(&b)), Some(vec![2, 2, 8, 8]));
+        assert_eq!(file(&set_aside_path(&a, 0)), None);
+        // Nor is B's, this time.
+        save(&a, &[6, 6, 7, 7], session);
+        open(&b).unwrap().unwrap();
+        assert_eq!(file(&b), Some(vec![6, 6, 8, 9]));
+        assert_eq!(file(&set_aside_path(&b, 1)), None);
         // A game never played before starts with the shared memory.
         let new = dir.0.join("new.sav");
-        take_in(&new, 2, 4, put).unwrap();
+        open(&new).unwrap().unwrap();
         assert_eq!(file(&new), Some(vec![6, 6]));
+        // The player puts a save of their own in B's place, twice, and once more the same.
+        for (theirs, copies) in [([3, 3, 1, 1], 2), ([4, 4, 1, 1], 3), ([3, 3, 1, 1], 3)] {
+            std::fs::write(&b, theirs).unwrap();
+            open(&b).unwrap().unwrap();
+            let kept: Vec<_> = (0..COPIES)
+                .filter_map(|n| file(&set_aside_path(&b, n)))
+                .collect();
+            assert_eq!(kept.len(), copies);
+            assert!(kept.contains(&theirs.to_vec()));
+        }
+        // With no name left the save is not replaced.
+        for n in 3..COPIES {
+            std::fs::write(set_aside_path(&b, n), [0]).unwrap();
+        }
+        std::fs::write(&b, [9, 9, 1, 1]).unwrap();
+        assert!(open(&b).is_err());
+        assert_eq!(file(&b), Some(vec![9, 9, 1, 1]));
+    }
+
+    /// The game that is left writes once more when the next one is open.
+    #[test]
+    fn a_late_write_does_not_undo_a_later_session() {
+        let dir = Dir::new("datach-late");
+        let (a, b) = (dir.0.join("a.sav"), dir.0.join("b.sav"));
+        let first = open(&a).unwrap().unwrap();
+        save(&a, &[1, 1, 7, 7], first);
+        let second = open(&b).unwrap().unwrap();
+        save(&a, &[2, 2, 7, 7], first);
+        assert_eq!(
+            file(&shared_path(&a)),
+            Some(vec![2, 2]),
+            "nothing newer yet"
+        );
+        save(&b, &[3, 3, 8, 8], second);
+        save(&a, &[4, 4, 7, 7], first);
+        assert_eq!(file(&shared_path(&a)), Some(vec![3, 3]));
+        // What it still had is not thrown away with its file.
+        open(&a).unwrap().unwrap();
+        assert_eq!(file(&a), Some(vec![3, 3, 7, 7]));
+        assert_eq!(file(&set_aside_path(&a, 0)), Some(vec![4, 4, 7, 7]));
     }
 
     /// Nothing is changed on the way to a failure.
@@ -200,16 +380,26 @@ mod tests {
         let shared = shared_path(&own);
         for bad in [&[9u8][..], &[9; 3]] {
             std::fs::write(&shared, bad).unwrap();
-            assert!(take_in(&own, 2, 4, put).is_err());
-            assert_eq!(std::fs::read(&shared).unwrap(), bad, "kept for the user");
+            let why = open(&own).unwrap_err().to_string();
+            assert!(why.contains(DATACH_MAIN_UNIT), "{why}");
+            assert_eq!(file(&shared).unwrap(), bad, "kept for the user");
         }
         std::fs::write(&shared, [9, 9]).unwrap();
         let no = |_: &Path, _: &[u8]| Err(io::Error::other("the disk is full"));
-        assert!(take_in(&own, 2, 4, no).is_err());
-        assert_eq!(std::fs::read(&own).unwrap(), [1, 1, 7, 7]);
+        assert!(take_in(&own, 2, 4, |_| true, no).is_err());
+        assert_eq!(file(&own).unwrap(), [1, 1, 7, 7]);
+        // It turns bad while a game runs.
+        let session = open(&own).unwrap().unwrap();
+        std::fs::write(&shared, [9]).unwrap();
+        assert!(give_out(&own, &[2, 2, 7, 7], session, put).is_err());
+        assert_eq!(file(&shared).unwrap(), [9]);
         // A file that is no save of this game is the host's to refuse.
-        std::fs::write(&own, [0; 9]).unwrap();
-        take_in(&own, 2, 4, put).unwrap();
-        assert_eq!(std::fs::read(&own).unwrap(), [0; 9]);
+        std::fs::remove_file(&shared).unwrap();
+        for bad in [0usize, 1, 3, 9] {
+            std::fs::write(&own, vec![5; bad]).unwrap();
+            assert_eq!(open(&own).unwrap(), None);
+            assert_eq!(file(&own).unwrap(), vec![5; bad]);
+            assert_eq!(file(&shared), None, "and founds nothing");
+        }
     }
 }

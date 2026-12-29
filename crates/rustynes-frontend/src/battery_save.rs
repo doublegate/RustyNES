@@ -65,7 +65,7 @@ use std::path::{Path, PathBuf};
 use rustynes_core::Nes;
 
 use crate::battery_policy::BatteryPolicy;
-use rustynes_gamedb::shared_save;
+use rustynes_gamedb::shared_save::{self, Share};
 
 /// How often, in produced frames, the periodic flush compares the live save
 /// RAM with the last write. Re-exported from [`crate::battery_policy`], which
@@ -123,8 +123,8 @@ impl core::fmt::Display for AttachError {
 pub struct BatteryWrite {
     path: PathBuf,
     bytes: Vec<u8>,
-    /// How many bytes at the start go to the shared file as well; 0 for none.
-    shared: usize,
+    /// Its start goes to the shared file as well.
+    share: Option<Share>,
 }
 
 impl BatteryWrite {
@@ -139,8 +139,8 @@ impl BatteryWrite {
         }
         let write = crate::atomic_write::write_atomic;
         write(&self.path, &self.bytes)?;
-        if self.shared > 0 {
-            shared_save::give_out(&self.path, &self.bytes, self.shared, write)?;
+        if let Some(share) = self.share {
+            shared_save::give_out(&self.path, &self.bytes, share, write)?;
         }
         Ok(())
     }
@@ -166,9 +166,11 @@ fn read_at_most(path: &Path, limit: u64) -> io::Result<Vec<u8>> {
 #[derive(Debug)]
 pub struct BatterySave {
     path: PathBuf,
-    /// How much of the save an adapter shares among its games (the Datach), 0 for
-    /// none, or for a session that must leave the shared file alone.
-    shared: usize,
+    /// The part of the save an adapter shares among its games (the Datach). `None` for
+    /// every other game, and for a session that must leave the shared file alone.
+    share: Option<Share>,
+    /// Why this session does not share, to be told once.
+    trouble: Option<String>,
     /// The shared write policy: the baseline (the bytes last written to, or
     /// read from, `path`), the period counter and the failure latch.
     policy: BatteryPolicy,
@@ -202,13 +204,18 @@ impl BatterySave {
         // accepted length is at most `expected`, the current layout's.
         // v3.8.3: a Datach game's file is first made what the adapter holds. If that
         // cannot be done, the game runs and saves with its own copy, as before.
-        let mut shared = nes.shared_save_len();
-        if shared > 0
-            && let Err(e) =
-                shared_save::take_in(&path, shared, expected, crate::atomic_write::write_atomic)
-        {
-            eprintln!("rustynes: the Datach's shared memory is not used this session: {e}");
-            shared = 0;
+        let (mut share, mut trouble) = (None, None);
+        if nes.shared_save_len() > 0 {
+            match shared_save::take_in(
+                &path,
+                nes.shared_save_len(),
+                expected,
+                |len| nes.accepts_save_len(len),
+                crate::atomic_write::write_atomic,
+            ) {
+                Ok(taken) => share = taken,
+                Err(e) => trouble = Some(shared_save::trouble(&e)),
+            }
         }
         let accepted = |len: u64| usize::try_from(len).is_ok_and(|n| nes.accepts_save_len(n));
         match std::fs::metadata(&path) {
@@ -245,9 +252,15 @@ impl BatterySave {
         nes.clear_save_data_dirty();
         Ok(Some(Self {
             path,
-            shared,
+            share,
+            trouble,
             policy: BatteryPolicy::new(nes.save_data().to_vec()),
         }))
+    }
+
+    /// Why this Datach game does not share the adapter's memory, if it does not.
+    pub const fn take_trouble(&mut self) -> Option<String> {
+        self.trouble.take()
     }
 
     /// The save as the file holds it: the bytes last written or read.
@@ -278,7 +291,7 @@ impl BatterySave {
         Some(BatteryWrite {
             path: self.path.clone(),
             bytes,
-            shared: self.shared,
+            share: self.share,
         })
     }
 
@@ -641,7 +654,7 @@ mod tests {
         assert!(nes.save_data()[..256].iter().all(|&b| b == 0x11), "shared");
         assert!(nes.save_data()[256..].iter().all(|&b| b == 0x44), "its own");
         assert_eq!(
-            std::fs::read(shared_save::set_aside_path(&old.0)).unwrap(),
+            std::fs::read(shared_save::set_aside_path(&old.0, 0)).unwrap(),
             old.1,
             "kept"
         );
@@ -652,6 +665,104 @@ mod tests {
         BatterySave::attach(&mut nes, dir.path()).unwrap().unwrap();
         assert_eq!(nes.save_data()[0], 0x99, "and back");
         assert!(nes.save_data()[256..].iter().all(|&b| b == 0x22));
+    }
+
+    /// The table in `docs/mappers.md` ("What each state of the two files leads to"), on
+    /// the desktop's own path: a file that cannot be used is never written, and neither
+    /// is the other one because of it.
+    #[test]
+    fn every_state_of_the_two_datach_files() {
+        #[derive(Clone, Copy, Debug, PartialEq)]
+        enum File {
+            None,
+            Len(usize),
+            /// Something that opens and cannot be read.
+            Unreadable,
+        }
+        use File::{Len, None as Absent, Unreadable};
+        let put = |path: &Path, file: File, byte: u8| match file {
+            Absent => {}
+            Len(n) => std::fs::write(path, vec![byte; n]).unwrap(),
+            Unreadable => std::fs::create_dir_all(path).unwrap(),
+        };
+        let is = |path: &Path, file: File, byte: u8| match file {
+            Absent => !path.exists(),
+            Len(n) => std::fs::read(path).is_ok_and(|b| b == vec![byte; n]),
+            Unreadable => path.is_dir(),
+        };
+        for own in [
+            Absent,
+            Len(384),
+            Len(256),
+            Len(100),
+            Len(300),
+            Len(385),
+            Unreadable,
+        ] {
+            for shared in [Absent, Len(256), Len(100), Len(300), Unreadable] {
+                let case = format!("own {own:?}, shared {shared:?}");
+                let dir = tempfile::tempdir().unwrap();
+                let mut nes = Nes::from_rom(&crate::web_battery::tests::datach_rom()).unwrap();
+                let path = sav_path(dir.path(), nes.rom_sha256());
+                let unit = shared_save::shared_path(&path);
+                let kept = shared_save::set_aside_path(&path, 0);
+                std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                put(&path, own, 0x11);
+                put(&unit, shared, 0x22);
+                let own_ok = matches!(own, Absent | Len(256 | 384));
+                let shared_ok = matches!(shared, Absent | Len(256));
+                let attached = BatterySave::attach(&mut nes, dir.path());
+                assert_eq!(attached.is_ok(), own_ok, "{case}");
+                let Ok(save) = attached else {
+                    assert!(is(&path, own, 0x11), "{case}: own");
+                    assert!(is(&unit, shared, 0x22), "{case}: shared");
+                    assert!(!kept.exists(), "{case}");
+                    continue;
+                };
+                let mut save = save.unwrap();
+                assert_eq!(save.take_trouble().is_none(), shared_ok, "{case}: told");
+                let gets = match (own, shared) {
+                    (_, Len(256)) => 0x22,
+                    (Absent, _) => 0xFF,
+                    _ => 0x11,
+                };
+                assert!(nes.save_data()[..256].iter().all(|&b| b == gets), "{case}");
+                assert_eq!(kept.exists(), own != Absent && shared == Len(256), "{case}");
+                if own == Len(384) {
+                    assert!(nes.save_data()[256..].iter().all(|&b| b == 0x11), "{case}");
+                }
+                // What the game saves goes where the session may write.
+                nes.save_data_mut()[0] = 0x77;
+                assert!(save.flush(&mut nes, true).unwrap(), "{case}");
+                assert_eq!(std::fs::read(&path).unwrap()[0], 0x77, "{case}");
+                if shared_ok {
+                    assert_eq!(std::fs::read(&unit).unwrap()[0], 0x77, "{case}");
+                } else {
+                    assert!(is(&unit, shared, 0x22), "{case}: not ours to write");
+                }
+            }
+        }
+    }
+
+    /// The shared file cannot be written, and the game takes its change back: the file
+    /// that has it must not stay as it is.
+    #[test]
+    fn a_half_written_datach_save_is_written_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut nes = Nes::from_rom(&crate::web_battery::tests::datach_rom()).unwrap();
+        let mut save = BatterySave::attach(&mut nes, dir.path()).unwrap().unwrap();
+        nes.save_data_mut()[0] = 1;
+        assert!(save.flush(&mut nes, true).unwrap());
+        let unit = shared_save::shared_path(save.path());
+        std::fs::remove_file(&unit).unwrap();
+        std::fs::create_dir(&unit).unwrap();
+        nes.save_data_mut()[0] = 2;
+        assert!(save.flush(&mut nes, true).is_err());
+        nes.save_data_mut()[0] = 1;
+        std::fs::remove_dir(&unit).unwrap();
+        assert!(save.flush(&mut nes, true).unwrap());
+        assert_eq!(std::fs::read(save.path()).unwrap()[0], 1);
+        assert_eq!(std::fs::read(&unit).unwrap()[0], 1);
     }
 
     /// A v3.3.0 `.sav` of the same game is the 24C02's 256 bytes. It loads

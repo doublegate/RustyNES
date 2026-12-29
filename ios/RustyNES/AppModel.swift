@@ -1134,8 +1134,9 @@ final class AppModel: ObservableObject {
         guard core.hasBattery else { return nil }
         let url = BatterySaver.url(forSha: sha)
         // v3.8.3: a Datach game finds what the adapter holds, and leaves it there.
-        let saver = BatterySaver(url: url, shared: core.takeInSharedSave(url.path))
-        var notice: String?
+        let shared = core.takeInSharedSave(url.path)
+        let saver = BatterySaver(url: url, shared: shared)
+        var notice = shared.trouble
         // v3.4.0: the bridge names the sizes the cartridge takes (a board
         // whose save grew still loads its earlier file).
         switch saver.read(expected: core.batteryRam().count, accepts: { core.acceptsBatteryRamLen($0) }) {

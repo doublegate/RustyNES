@@ -3472,7 +3472,8 @@ impl EmuCore {
     /// A Vs. `DualSystem` cabinet is not persisted (it installs through
     /// [`Self::set_dual`], and the four `DualSystem` boards carry no battery).
     ///
-    /// Returns the reason when an existing `.sav` could not be used, so the
+    /// Returns the reason when an existing `.sav` could not be used (or, v3.8.3, the
+    /// Datach's shared one: that session saves, but its own file only), so the
     /// caller can show it: that session's save is not written, and a player
     /// who only finds out from stderr loses progress without knowing why
     /// (review on #551).
@@ -3485,10 +3486,14 @@ impl EmuCore {
             return None;
         };
         match crate::battery_save::BatterySave::attach(nes, dir) {
-            Ok(Some(save)) => {
+            Ok(Some(mut save)) => {
                 eprintln!("rustynes: battery save -> {}", save.path().display());
+                let trouble = save.take_trouble();
+                if let Some(trouble) = &trouble {
+                    eprintln!("rustynes: {trouble}");
+                }
                 self.battery = Some(save);
-                None
+                trouble
             }
             Ok(None) => None,
             Err(e) => {

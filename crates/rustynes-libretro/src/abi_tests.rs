@@ -3175,3 +3175,34 @@ fn a_state_carries_the_four_screens() {
     );
     unload();
 }
+
+/// v3.8.3 (review on #859): a frontend that takes a state before the first frame, and gives
+/// it back, must not have the game's own save go over the Datach's shared memory.
+#[test]
+fn a_state_before_the_first_frame_has_the_shared_memory() {
+    static DATACH: [u8; 16 + 0x8000] = {
+        let mut rom = [0xEA; 16 + 0x8000];
+        let header = [
+            b'N', b'E', b'S', 0x1A, 2, 0, 0xD2, 0x98, 0, 0, 0x10, 7, 0, 0, 0, 0,
+        ];
+        let mut i = 0;
+        while i < 16 {
+            rom[i] = header[i];
+            i += 1;
+        }
+        (rom[16 + 0x7FFC], rom[16 + 0x7FFD]) = (0x00, 0xC0);
+        rom
+    };
+    let _frontend = frontend();
+    let dir = std::path::Path::new(dirs().save.to_str().unwrap()).join("RustyNES");
+    std::fs::create_dir_all(&dir).unwrap();
+    let unit = dir.join("datach-main-unit.sav");
+    std::fs::write(&unit, [0x22; 256]).unwrap();
+    assert!(load(&DATACH, false));
+    let mut state = vec![0_u8; serialize_size()];
+    assert!(serialize(&mut state));
+    assert!(unserialize(&state));
+    unload();
+    assert_eq!(std::fs::read(&unit).unwrap(), [0x22; 256]);
+    std::fs::remove_file(&unit).unwrap();
+}
