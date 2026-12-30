@@ -54,7 +54,7 @@ internal fun NoticeCard(notices: Notices, running: String?, modifier: Modifier =
             .padding(8.dp)
             .widthIn(max = 560.dp)
             .clip(RoundedCornerShape(8.dp))
-            .background(Color(0xE0202020))
+            .background(Color(0xFF202020))
             // The controller's buttons stay the game's.
             .focusProperties { canFocus = false }
             .clickable { notices.done(notice) }

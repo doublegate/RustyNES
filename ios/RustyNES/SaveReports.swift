@@ -21,9 +21,9 @@ final class SaveReports: @unchecked Sendable {
 
         var notWritten: String {
             switch self {
-            case .battery: return String(localized: "The game's save could not be written")
-            case .disk: return String(localized: "The disk's save could not be written")
-            case .progress: return String(localized: "The progress of the achievements could not be kept")
+            case .battery: return String(localized: "Your save could not be written")
+            case .disk: return String(localized: "The disk save could not be written")
+            case .progress: return String(localized: "Your achievement progress could not be kept")
             }
         }
     }
@@ -53,10 +53,10 @@ final class SaveReports: @unchecked Sendable {
         guard changed else { return }
         if let error {
             let why = Self.isStorageFull(error)
-                ? String(localized: "the storage is full, free some of it")
+                ? String(localized: "the storage is full, please free some space")
                 : error.localizedDescription
             let goesOn = String(
-                localized: "It is tried again while the game runs; closing the game loses what is new."
+                localized: "RustyNES keeps trying while the game runs. If you close it before that works, new progress is lost."
             )
             tell("\(title): \(thing.notWritten) (\(why)). \(goesOn)", true)
         } else if allWritten {

@@ -27,27 +27,27 @@
         "es" : { "stringUnit" : { "state" : "translated", "value" : "Diagnósticos" } }
       }
     },
-    "The game's save could not be written" : {
+    "Your save could not be written" : {
       "localizations" : {
         "es" : { "stringUnit" : { "state" : "translated", "value" : "No se pudo guardar la partida del juego" } }
       }
     },
-    "The disk's save could not be written" : {
+    "The disk save could not be written" : {
       "localizations" : {
         "es" : { "stringUnit" : { "state" : "translated", "value" : "No se pudo guardar el disco del juego" } }
       }
     },
-    "The progress of the achievements could not be kept" : {
+    "Your achievement progress could not be kept" : {
       "localizations" : {
         "es" : { "stringUnit" : { "state" : "translated", "value" : "No se pudo conservar el progreso de los logros" } }
       }
     },
-    "the storage is full, free some of it" : {
+    "the storage is full, please free some space" : {
       "localizations" : {
         "es" : { "stringUnit" : { "state" : "translated", "value" : "el almacenamiento está lleno, libera espacio" } }
       }
     },
-    "It is tried again while the game runs; closing the game loses what is new." : {
+    "RustyNES keeps trying while the game runs. If you close it before that works, new progress is lost." : {
       "localizations" : {
         "es" : { "stringUnit" : { "state" : "translated", "value" : "Se volverá a intentar mientras el juego siga; si lo cierras, se pierde lo nuevo." } }
       }
