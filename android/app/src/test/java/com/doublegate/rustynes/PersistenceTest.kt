@@ -71,7 +71,8 @@ class PersistenceTest {
         assertEquals("unchanged null", reports.last())
         // A later session of the game has the file: the older one's save is not in it.
         assertTrue(BatterySaver(file).flushIfChanged { byteArrayOf(3) })
-        old.flush({ throw AssertionError("not written, and not failed") }) { byteArrayOf(4) }
+        // Neither a new one nor the one it wrote last, which was there until then.
+        for (its in listOf(4, 2)) old.flush({ throw AssertionError("$its is not in the file") }) { byteArrayOf(its.toByte()) }
         assertArrayEquals(byteArrayOf(3), file.readBytes())
     }
 

@@ -213,6 +213,20 @@ class SaveReportsTest {
         assertEquals("not a BIOS, and none chosen", 2, answer.split("say(NoticeKind.FAILED,").size - 1)
     }
 
+    /** A slot's file work ends when another game may run: its result names the game it was for. */
+    @Test
+    fun a_slots_result_keeps_its_game() {
+        val sheet = File("src/main/java/com/doublegate/rustynes/States.kt").readText()
+        val works = sheet.split("scope.launch {")
+        assertEquals("save, load and delete", 4, works.size)
+        for (work in works.dropLast(1)) assertTrue("before it begins", "val game = emulator.noticeGame" in work.substringAfterLast("onClick = {"))
+        val told = Regex("""onStatus\(NoticeKind\.[^\n]*""").findAll(sheet).map { it.value }.toList()
+        assertEquals(5, told.size)
+        for (one in told) assertTrue(one, Regex("""^onStatus\(NoticeKind\.\w+, "[^"]*", game\)""").containsMatchIn(one))
+        val app = File("src/main/java/com/doublegate/rustynes/MainActivity.kt").readText()
+        assertTrue("onStatus = { kind, text, game -> say(kind, text, game) }," in app.substringAfter("StatesSheet("))
+    }
+
     /** The last frame of a closed game took the library's place (v3.8.3). */
     @Test
     fun a_closed_games_last_frame_is_not_shown() {
@@ -230,7 +244,9 @@ class SaveReportsTest {
         for (silent in listOf("battery save failed", "FDS disk save failed", "was not kept\", it")) assertFalse(silent, silent in app)
         val publish = app.substringAfter("private fun publishRom(").substringBefore("\n}\n")
         val order = listOf("outgoingSaves?.ending()", "keepProgress(outgoingCtrl", "outgoing?.keep(context)", "FdsSaves.finalFlush(", "outgoingSaves.ended()")
-        assertEquals(order.map(publish::indexOf).sorted(), order.map(publish::indexOf))
+        val at = order.map(publish::indexOf)
+        assertEquals("each is there", emptyList<String>(), order.filterIndexed { i, _ -> at[i] < 0 })
+        assertEquals(at.sorted(), at)
         val close = app.substringAfter("fun closeRom() {")
         assertTrue(close.indexOf("saves?.ending()") in 0..<close.indexOf("raSaveProgress()"))
         val release = app.substringAfter("fun releaseSaves(").substringBefore("\n    }\n")

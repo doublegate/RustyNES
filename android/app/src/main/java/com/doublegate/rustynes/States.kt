@@ -40,10 +40,10 @@ fun StatesSheet(
     context: Context,
     sha: String?,
     emulator: EmulatorHandle,
-    onStatus: (NoticeKind, String) -> Unit,
-    // v1.8.8 "Atlas" (Workstreams D+E): notified with the slot id after a successful
-    // user save, so the host can fire the "first save-state" PGS achievement and push
-    // the slot to the cloud (both no-ops behind their default-off gates).
+    // With the game it is about, which need not be the one that runs by then.
+    onStatus: (NoticeKind, String, NoticeGame?) -> Unit,
+    // v1.8.8 "Atlas" (Workstream E): notified after a successful user save, so the host can
+    // fire the "first save-state" PGS achievement (a no-op behind its default-off gate).
     onSlotSaved: () -> Unit = {},
     // v3.7.0 (MOB-08): the current 256x240 ARGB frame for the slot thumbnail, read
     // on the main thread when Save is pressed (null with no frame).
@@ -112,6 +112,7 @@ fun StatesSheet(
                         }
                         OutlinedButton(onClick = {
                             val ctrl = emulator.controller
+                            val game = emulator.noticeGame
                             if (ctrl != null) {
                                 // The frame is read here, on the main thread, where
                                 // the loop's bitmap lives; the encode runs below.
@@ -125,8 +126,8 @@ fun StatesSheet(
                                             }
                                         }
                                     }
-                                        .onSuccess { onStatus(NoticeKind.DONE, "Saved slot $slot"); refresh++; onSlotSaved() }
-                                        .onFailure { onStatus(NoticeKind.FAILED, "Save failed: ${it.message}") }
+                                        .onSuccess { onStatus(NoticeKind.DONE, "Saved slot $slot", game); refresh++; onSlotSaved() }
+                                        .onFailure { onStatus(NoticeKind.FAILED, "Save failed: ${it.message}", game) }
                                 }
                             }
                         }) { Text("Save") }
@@ -134,6 +135,7 @@ fun StatesSheet(
                             enabled = ts > 0L,
                             onClick = {
                                 val ctrl = emulator.controller
+                                val game = emulator.noticeGame
                                 // The read itself can throw (I/O error); keep it in
                                 // runCatching so a failure reports a status, not a crash.
                                 scope.launch {
@@ -145,20 +147,21 @@ fun StatesSheet(
                                         }
                                     }
                                         .onSuccess { ok ->
-                                            if (ok) { onStatus(NoticeKind.DONE, "Loaded slot $slot"); onDismiss() }
+                                            if (ok) { onStatus(NoticeKind.DONE, "Loaded slot $slot", game); onDismiss() }
                                         }
-                                        .onFailure { onStatus(NoticeKind.FAILED, "Load failed: ${it.message}") }
+                                        .onFailure { onStatus(NoticeKind.FAILED, "Load failed: ${it.message}", game) }
                                 }
                             },
                         ) { Text("Load") }
                         TextButton(
                             enabled = ts > 0L,
                             onClick = {
+                                val game = emulator.noticeGame
                                 scope.launch {
                                     withContext(Dispatchers.IO) {
                                         SaveStateStore.delete(context, sha, slot)
                                     }
-                                    onStatus(NoticeKind.DONE, "Deleted slot $slot"); refresh++
+                                    onStatus(NoticeKind.DONE, "Deleted slot $slot", game); refresh++
                                 }
                             },
                         ) { Text("Delete") }
