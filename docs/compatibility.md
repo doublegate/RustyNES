@@ -521,3 +521,8 @@ So 25 entries are not defects of the core: every row but the altered images and 
 open ones. The five altered images prove nothing either way. The 12 open ones
 need a trace each against documentation of their board. The two whole cabinets need no
 code: the player can write a header that says so in the header editor.
+
+**Correction (v3.8.3):** the five altered images did show a defect of ours. They bring a trainer, 512
+bytes that belong at `$7000`, and RustyNES skipped it. It is loaded since v3.8.3
+([`cartridge-format.md`](cartridge-format.md)), all five draw, and they are off the list. So 37 cartridge
+entries are left, and 25 of them are not defects of the core.
