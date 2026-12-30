@@ -333,6 +333,9 @@ races and netplay partners of v3.8.2 and earlier are refused, with the reason.
   reference file from before this emulator's epoch 16, and passes against the new one. The core is held to
   367 golden stems, 1,724 artifacts, and `VERIFY=1` made them again byte for byte. Two of v3.8.2's 345
   stems moved, both with the epoch, and 22 are new.
+- **Bitstreams**, build date 261230. Headline: Fitter seed 1, +0.387 / +0.115 ns setup / hold,
+  28,779 ALMs, 197 M10K, 52 DSP, md5 `ad15fea0aa32f2de54a16a964560cb34`. Lite: seed 8, +0.270 /
+  +0.109 ns, 24,841 ALMs, 476 M10K, 37 DSP, md5 `f283d2e60cf045ff7a8973914f5e4046`.
 
 ### Known issues
 

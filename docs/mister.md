@@ -64,9 +64,10 @@ the verification ladder, rungs 0 to 7, with rung 6, boots on hardware,
 highlighted as open. The title block reads v3.8.0 "Slipstream", 2026-12-20,
 release candidate, no hardware has run any bitstream.](images/mister/mister-blueprint.svg)
 
-*The v3.8.0 core at a glance. v3.8.1 and v3.8.2 changed none of its features; the seeds,
-margins and logic counts of today are under "The v3.8.2 pair" below, and the goldens are
-345 stems now. Drawn by agy from a fact sheet taken from the
+*The v3.8.0 core at a glance. v3.8.1 and v3.8.2 changed none of its features, and v3.8.3 adds
+three mapper numbers, 40 in all, and NSFe and NSF2 music; the seeds,
+margins and logic counts of today are under "The v3.8.3 pair" below, and the goldens are
+367 stems now. Drawn by agy from a fact sheet taken from the
 sibling's README, CHANGELOG and seed table
 ([`images/mister/src/`](images/mister/src/HOW-MADE.md) holds the sheet and how
 it was made); every label was read back against the sheet.*
@@ -159,46 +160,21 @@ channel one - and its price is that those properties have no evidence behind
 them until a board runs the file. The palette itself is gated (`palette-gate`
 compares `palette.sv`'s output entry for entry).
 
-### The v3.8.2 pair
+### The v3.8.3 pair
 
-> **Publication.** These are the figures of the pair built for v3.8.2. The two
-> files are named `RustyNES_MiSTer-v3.8.2.rbf` and `RustyNES_MiSTer-v3.8.2-lite.rbf`.
+> **Publication.** These are the figures of the pair built for v3.8.3. The two
+> files are named `RustyNES_MiSTer-v3.8.3.rbf` and `RustyNES_MiSTer-v3.8.3-lite.rbf`.
 > Neither has run on a board (ADR 0043).
 
 | Build | Fitter seed | `BUILD_DATE` | Setup / hold (ns, worst of four corners) | ALMs (of 41,910) | M10K (of 553) | DSP |
 |---|---|---|---|---|---|---|
-| `RustyNES` (off-die) | 8 | 261226 | +0.327 / +0.116 | 28,481 | 197 | 52 |
-| `RustyNES_Lite` (on-die) | 10 | 261226 | +0.279 / +0.117 | 24,274 | 476 | 37 |
+| `RustyNES` (off-die) | 1 | 261230 | +0.387 / +0.115 | 28,779 | 197 | 52 |
+| `RustyNES_Lite` (on-die) | 8 | 261230 | +0.270 / +0.109 | 24,841 | 476 | 37 |
 
-Their md5 sums are `60d72f1664d86e1f0085353b04250208` (off-die) and
-`d4d2ee21e508ff04690000309adf3229` (on-die). They are built from the sibling's RTL
-`666a843`, each twice to the same bytes. v3.8.1's pair was seed 1 on both, at
-+0.259 / +0.107 ns with 27,815 ALMs off the die and +0.326 / +0.102 ns with 24,334 on it
-(`BUILD_DATE` 261222).
-
-**What v3.8.2 changed in the core** is about saves, resets and loads. The Reset waits for a
-save state under way; a battery game waits for its save, and a file that cannot be read
-whole is never written over; every load starts with clean memory; a file cut short is
-refused; and the Reset button leaves the CPU and the APU as a console's does. The list is
-in this repository's `CHANGELOG.md` `[3.8.2]`, the detail in the sibling's. From epoch 15
-the core took the VRC4's RAM switch on every mapper 21 image, the EEPROM saves without a
-battery bit, and the 5B's start state. It has no game database, so the mapper 206 game with
-four screens needs its header bit there.
-
-**Save states of v3.8.0 and v3.8.1 load.** A load compares the layout's fingerprint, the
-chain's length, the memory's size and the region (the sibling's `rtl/savestate.sv`), and
-none of the first three has changed since v3.8.0: `B9721255` off the die, `62B9C798` on it
-(`rtl/ss_fingerprint.sv`).
-
-**Verification at v3.8.2:** ladders 412 passed, 0 failed, 2 expected failures on the
-die and 510, 0, 7 off it, no gate skipped, `fds-bios-save` among them with 16 runs on 15
-disks. All 550 rows of the 17 mutant tables are caught; three needed a change of the bench
-or the table first, none of the core. `VERIFY=1` against this repository's
-epoch 15 reproduced all 345 stems, 1,613 artifacts, byte for byte. The sibling's pin is the
-v3.8.2 release commit.
-Two of v3.8.1's 339 stems moved: `frame140mississippi221` (the sprite at x = 255, where the
-core had been right) and `mapper69s5btimed349` (the 5B's timing and noise). Both had been
-expected failures and are ordinary gates now.
+Their md5 sums are `ad15fea0aa32f2de54a16a964560cb34` (off-die) and
+`f283d2e60cf045ff7a8973914f5e4046` (on-die). They are built from the sibling's RTL
+`0e651f9`. v3.8.2's pair was seed 8 off the die at +0.327 / +0.116 ns with 28,481 ALMs, and
+seed 10 on it at +0.279 / +0.117 ns with 24,274 (`BUILD_DATE` 261226).
 
 **What v3.8.3 changes in the core** (the detail is in the sibling's `CHANGELOG.md`):
 
@@ -216,6 +192,21 @@ expected failures and are ordinary gates now.
   `dma_2007_read` fails on the headline build (`T-MISTER-OFFDIE-PD-DMA`). Vs. games with a
   protection chip (four, by the NES 2.0 header's types) load without it, and nothing says so
   (`T-MISTER-VS-PROTECTION`).
+
+**Save states of v3.8.0 to v3.8.2 load.** A load compares the layout's fingerprint, the
+chain's length, the memory's size and the region (the sibling's `rtl/savestate.sv`), and
+none of the first three has changed since v3.8.0: `B9721255` off the die, `62B9C798` on it
+(`rtl/ss_fingerprint.sv`).
+
+**Verification at v3.8.3:** ladders 424 passed, 0 failed, 2 expected failures on the
+die and 531, 0, 8 off it, no gate skipped, at the sibling's RTL `5669831`. One off-die gate
+failed in the run against a golden from before epoch 16 and passes against the new one. The four RTL
+files that changed afterwards are not in the ladder's console; the gates that build them ran again,
+`emu-hps-gate` among them (25 of 25 scenario runs on the die, 33 of 33 off it, and blargg's 8 reset
+ROMs on both). `VERIFY=1` against this repository's epoch 16, at `710274a9`, reproduced all 367
+stems, 1,724 artifacts, byte for byte.
+Two of v3.8.2's 345 stems moved, both by this repository's corrections: `mapper19n163437` (bit 7
+of the Namco 163's `$5800`) and `fdsenvelope542` (the sound under `$4083` bit 7). 22 are new.
 
 What the core gained in v3.8.0, in short (the sibling's `CHANGELOG.md` has the
 detail and the ledger rows):
@@ -249,20 +240,21 @@ framework has switched the file by then, so it is not built
 (`T-MISTER-KI1-WRITEBACK-FINISH`, closed by the maintainer on 2026-12-20). This
 comes from reading MiSTer's framework, not from a board.
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="images/mister/builds-dark.svg"><img src="images/mister/builds-light.svg" alt="Two groups of bars per resource, ALMs, M10K blocks and DSP blocks, for the off-die and the on-die (Lite) build, comparing v3.8.1 with v3.8.2. ALMs rise from 27,815 to 28,481 off the die and fall from 24,334 to 24,274 on it, against a device total of 41,910; M10K stays at 197 and 476, of 553; DSP stays at 52 and 37."></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/mister/builds-dark.svg"><img src="images/mister/builds-light.svg" alt="Two groups of bars per resource, ALMs, M10K blocks and DSP blocks, for the off-die and the on-die (Lite) build, comparing v3.8.2 with v3.8.3. ALMs rise from 28,481 to 28,779 off the die and from 24,274 to 24,841 on it, against a device total of 41,910; M10K stays at 197 and 476, of 553; DSP stays at 52 and 37."></picture>
 
-*The two builds' fitter resources, v3.8.1 against v3.8.2. Sources: the
-Fitter summaries of each release's two compiles, and the device totals in its `docs/rtl-subset-policy.md`. Drawn by
+*The two builds' fitter resources, v3.8.2 against v3.8.3. Sources: the
+Fitter summaries of each release's compiles, and the device totals in its `docs/rtl-subset-policy.md`. Drawn by
 [`images/mister/plots.py`](images/mister/plots.py).*
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="images/mister/seed-sweep-dark.svg"><img src="images/mister/seed-sweep-light.svg" alt="A scatter of worst setup slack against worst hold slack for each fitter seed tried. A shaded corner marks the release bar, at least +0.20 ns setup and +0.10 ns hold. Of the v3.8.2 sweep, on-die seeds 1 to 9 fall outside it, all of them short of the hold bar, and seed 10 (+0.279, +0.117) is inside and pinned; off-die seeds 1 to 7 fall outside and seed 8 (+0.327, +0.116) is inside and pinned. Hollow markers show an earlier eight-seed study of an older RTL, most of whose seeds miss one of the two bars."></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/mister/seed-sweep-dark.svg"><img src="images/mister/seed-sweep-light.svg" alt="A scatter of worst setup slack against worst hold slack for each fitter seed tried. A shaded corner marks the release bar, at least +0.20 ns setup and +0.10 ns hold. Of the v3.8.3 sweep, on-die seeds 10 and 16 fall outside it, both with negative setup slack, and seed 8 (+0.270, +0.109) is inside and pinned; off-die seeds 8, 10, 13, 14, 15 and 16 fall outside and seed 1 (+0.387, +0.115) is inside and pinned. Hollow markers show an earlier eight-seed study of an older RTL, most of whose seeds miss one of the two bars."></picture>
 
 *Why one seed per build: a compile on a new day is a new placement, and the
-margins move by tenths of a nanosecond from seed to seed. The sweep began with
-v3.8.1's seed 1, which missed on both builds. The first seed that met the bar is pinned.
-At every seed but the off-die 8 the tightest setup path is on `pll_hdmi`, in the
+margins move by tenths of a nanosecond from seed to seed. v3.8.2's seeds, 10 on
+the die and 8 off it, were among those tried again, and both missed. The first seed tried that
+met the bar is pinned.
+At every seed but the off-die 16 the tightest setup path is on `pll_hdmi`, in the
 framework's scaler, not in the console.
-Source: the sibling's `RustyNES.qsf` (v3.8.2 seed table and the superseded study of
+Source: the sibling's `RustyNES.qsf` (v3.8.3 seed table and the superseded study of
 RTL `3be4462`).*
 
 ## The firewall applies to HDL

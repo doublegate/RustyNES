@@ -58,45 +58,34 @@ MUTED = R["gray"][500]
 RULE = R["gray"][700]  # reference lines: gray-700 dashed
 
 # The release's bar: at least +0.20 ns setup and +0.10 ns hold on every clock,
-# worst of the four timing corners. Sibling RustyNES.qsf, v3.8.2 seed table.
+# worst of the four timing corners. Sibling RustyNES.qsf, v3.8.3 seed table.
 SETUP_BAR = 0.20
 HOLD_BAR = 0.10
 
-# The v3.8.2 release sweep, RTL 666a843, build date 261226, same source: seed 1,
-# which v3.8.1 pinned, and on upwards until a build met the bar.
+# The v3.8.3 release sweep, RTL 0e651f9, build date 261230, same source: the seeds
+# tried until each build met the bar.
 # (build, seed, setup ns, hold ns)
 RELEASE_SWEEP = [
-    ("on-die", 1, 0.155, 0.095),
-    ("on-die", 2, 0.315, 0.098),
-    ("on-die", 3, -0.231, 0.068),
-    ("on-die", 4, 0.025, 0.098),
-    ("on-die", 5, -0.094, 0.080),
-    ("on-die", 6, 0.328, 0.069),
-    ("on-die", 7, 0.419, 0.098),
-    ("on-die", 8, 0.230, 0.079),
-    ("on-die", 9, 0.022, 0.099),
-    ("on-die", 10, 0.279, 0.117),
-    ("off-die", 1, 0.009, 0.041),
-    ("off-die", 2, 0.280, 0.078),
-    ("off-die", 3, -0.019, 0.050),
-    ("off-die", 4, -0.094, 0.062),
-    ("off-die", 5, -0.270, 0.118),
-    ("off-die", 6, 0.001, 0.095),
-    ("off-die", 7, -0.478, 0.106),
-    ("off-die", 8, 0.327, 0.116),
+    ("on-die", 8, 0.270, 0.109),
+    ("on-die", 10, -0.210, 0.015),
+    ("on-die", 16, -0.275, 0.054),
+    ("off-die", 1, 0.387, 0.115),
+    ("off-die", 8, 0.173, 0.078),
+    ("off-die", 10, 0.201, 0.088),
+    ("off-die", 13, 0.042, 0.058),
+    ("off-die", 14, 0.120, 0.003),
+    ("off-die", 15, 0.040, 0.058),
+    ("off-die", 16, 0.061, 0.114),
 ]
-PINNED = {("on-die", 10), ("off-die", 8)}
+PINNED = {("on-die", 8), ("off-die", 1)}
 # Labels that would touch a point or another label: offset points, alignment.
 LABEL_OFFSET = {
-    ("on-die", 1): (0, 7, "center"),
-    ("on-die", 2): (0, -13, "center"),
-    ("on-die", 4): (-7, -10, "right"),
-    ("on-die", 5): (0, 7, "center"),
-    ("on-die", 7): (0, 7, "center"),
-    ("on-die", 8): (7, 3, "left"),
-    ("on-die", 9): (-7, 4, "right"),
-    ("off-die", 5): (7, -3, "left"),
-    ("off-die", 7): (0, 7, "center"),
+    ("off-die", 8): (-7, -10, "right"),
+    ("off-die", 10): (-7, 4, "right"),
+    ("off-die", 13): (0, -13, "center"),
+    ("off-die", 14): (-7, 4, "right"),
+    ("off-die", 15): (-7, -3, "right"),
+    ("off-die", 16): (0, 7, "center"),
 }
 # The earlier eight-seed study of RTL 3be4462 (v3.8.0 entry item E1, superseded),
 # seeds 1-8 in order, same source.
@@ -128,8 +117,8 @@ STUDY_OFF = [
 DEVICE = {"ALMs": 41910, "M10K blocks": 553}
 RESOURCES = {
     # build: {release: (ALMs, M10K, DSP)}
-    "RustyNES (off-die)": {"v3.8.1": (27815, 197, 52), "v3.8.2": (28481, 197, 52)},
-    "RustyNES_Lite (on-die)": {"v3.8.1": (24334, 476, 37), "v3.8.2": (24274, 476, 37)},
+    "RustyNES (off-die)": {"v3.8.2": (28481, 197, 52), "v3.8.3": (28779, 197, 52)},
+    "RustyNES_Lite (on-die)": {"v3.8.2": (24274, 476, 37), "v3.8.3": (24841, 476, 37)},
 }
 
 
@@ -234,7 +223,7 @@ def seed_sweep():
             mfc=CURRENT,
             mec=INK,
             mew=0.6,
-            label="v3.8.2 Release Sweep, RTL 666a843",
+            label="v3.8.3 Release Sweep, RTL 0e651f9",
         ),
         Line2D([], [], ls="", marker="o", ms=9, mfc=CURRENT, mec=INK, mew=1.5, label="Pinned Seed"),
         Line2D(
@@ -273,14 +262,14 @@ def builds():
     for ax, (name, idx) in zip(axes, metrics):
         key = {"M10K Blocks": "M10K blocks"}.get(name, name)
         top = DEVICE[key] * 1.16 if key in DEVICE else 64
-        for j, release in enumerate(("v3.8.1", "v3.8.2")):
+        for j, release in enumerate(("v3.8.2", "v3.8.3")):
             values = [RESOURCES[b][release][idx] for b in builds_]
             xs = [i + (j - 0.5) * width for i in range(len(builds_))]
             ax.bar(
                 xs,
                 values,
                 width,
-                color=PREVIOUS if release == "v3.8.1" else CURRENT,
+                color=PREVIOUS if release == "v3.8.2" else CURRENT,
                 edgecolor=INK,
                 linewidth=0.6,
                 label=release,
