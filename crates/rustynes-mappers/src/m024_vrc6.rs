@@ -852,6 +852,12 @@ impl Mapper for Vrc6 {
             (3, other) => return Err(MapperError::Invalid(format!("mirroring {other}"))),
             (_, style) => style,
         };
+        let irq_prescaler = i32::from_le_bytes([data[18], data[19], data[20], data[21]]);
+        // It is set to 341, loses 3 a cycle and gains 341 once it is 0 or less (v3.8.4: any
+        // value was taken, and the lowest ones overflow at the next cycle).
+        if !(1..=341).contains(&irq_prescaler) {
+            return Err(MapperError::Invalid(format!("prescaler {irq_prescaler}")));
+        }
         self.prg_16 = data[1];
         self.prg_8 = data[2];
         self.chr.copy_from_slice(&data[3..11]);
@@ -862,11 +868,7 @@ impl Mapper for Vrc6 {
         self.irq_enabled = data[15] != 0;
         self.irq_enable_after_ack = data[16] != 0;
         self.irq_mode_scanline = data[17] != 0;
-        self.irq_prescaler = i32::from_le_bytes(
-            data[18..22]
-                .try_into()
-                .map_err(|_| MapperError::Invalid("prescaler".into()))?,
-        );
+        self.irq_prescaler = irq_prescaler;
         self.irq_pending = data[22] != 0;
         self.vram.copy_from_slice(&data[23..23 + self.vram.len()]);
 
@@ -1189,5 +1191,28 @@ mod tests {
             .load_state(&blob[..blob.len() - 1])
             .expect_err("a truncated v3 blob must be rejected");
         assert!(matches!(err, MapperError::WrongLength { .. }), "{err:?}");
+    }
+
+    /// v3.8.4: a prescaler no console can hold is refused and nothing is changed; `i32::MIN`
+    /// overflowed on the next clocked cycle.
+    #[test]
+    fn vrc6_refuses_an_impossible_prescaler() {
+        let new = || Vrc6::new(synth(8), synth_chr(8), 24, Mirroring::Vertical).unwrap();
+        let good = new().save_state();
+        let mut target = new();
+        target.cpu_write(0x8000, 3);
+        let before = target.save_state();
+        for value in [i32::MIN, 0, 342, i32::MAX] {
+            let mut blob = good.clone();
+            blob[18..22].copy_from_slice(&value.to_le_bytes());
+            assert!(target.load_state(&blob).is_err(), "{value}");
+            assert_eq!(target.save_state(), before, "{value}");
+        }
+        for value in [1i32, 341] {
+            let mut blob = good.clone();
+            blob[18..22].copy_from_slice(&value.to_le_bytes());
+            target.load_state(&blob).unwrap();
+            target.notify_cpu_cycle();
+        }
     }
 }

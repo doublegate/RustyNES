@@ -2528,7 +2528,10 @@ One of a PAL tune is refused: it is a state of the NTSC console.
     (111) banks (an index panic), the BS-5 (286) DIP setting, which must be
     one of its four (a shift overflow in `1 << (dip + 4)`), and the FDS audio
     cycle prescaler, which must be 0-15 (an add overflow). Validate before
-    assigning, and return `MapperError::Invalid`. Do not clamp instead: the
+    assigning, and return `MapperError::Invalid`. Since v3.8.4
+    `tests/hostile_board_states.rs` sets one field at a time out of range in
+    every board's state and runs the board on; it added the IRQ prescalers of
+    VRC6, VRC7 and mapper 253 and the counters of 42 and 50. Do not clamp instead: the
     MMC5's v3.5.0 detector tail clamped its match and idle counts to 2 and 3
     and restored the scanline counter raw (a counter above 239 counts past
     the 240 reset and never leaves the frame). All three are refused since

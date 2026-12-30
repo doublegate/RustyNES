@@ -214,7 +214,7 @@ nightly-only because libFuzzer needs it):
 - **`cartridge_parser`**: arbitrary `&[u8]` → `parse()`. Must not panic; errors typed.
 - **`cpu_step`**: arbitrary RAM contents + opcode sequence → one instruction.
 - **`mapper_writes`**: arbitrary write sequences to mapper registers; bank indices
-  stay in range.
+  stay in range. Since v3.8.4 over every mapper number and with chips of odd sizes.
 - **`ppu_reg_io`** / **`apu_reg_io`**: arbitrary register reads and writes.
 - **`netplay_message`**: the netplay message and signalling parsers (untrusted
   network input).

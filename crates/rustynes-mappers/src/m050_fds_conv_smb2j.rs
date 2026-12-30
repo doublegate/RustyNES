@@ -190,7 +190,8 @@ impl Mapper for Mapper50 {
         if !self.irq_enabled {
             return;
         }
-        self.irq_counter += 1;
+        // Wrapping: enabling again without disabling lets the count run past its end.
+        self.irq_counter = self.irq_counter.wrapping_add(1);
         if self.irq_counter == 0x1000 {
             self.irq_pending = true;
             self.irq_enabled = false;

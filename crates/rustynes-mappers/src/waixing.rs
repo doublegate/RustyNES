@@ -897,6 +897,11 @@ impl Mapper for Waixing253 {
         if data[0] != SAVE_STATE_VERSION {
             return Err(MapperError::UnsupportedVersion(data[0]));
         }
+        // It counts to 113 and starts again; a higher one overflowed later (v3.8.4).
+        let irq_scaler = u16::from_le_bytes([data[23], data[24]]);
+        if irq_scaler >= 114 {
+            return Err(MapperError::Invalid(format!("IRQ scaler {irq_scaler}")));
+        }
         let mut c = 1;
         self.prg.copy_from_slice(&data[c..c + 2]);
         c += 2;
@@ -908,7 +913,7 @@ impl Mapper for Waixing253 {
         self.irq_reload = data[c + 1];
         self.irq_counter = data[c + 2];
         self.irq_enabled = data[c + 3] != 0;
-        self.irq_scaler = u16::from_le_bytes([data[c + 4], data[c + 5]]);
+        self.irq_scaler = irq_scaler;
         self.irq_pending = data[c + 6] != 0;
         self.mirroring = byte_to_mirroring(data[c + 7], self.mirroring);
         c += 8;
