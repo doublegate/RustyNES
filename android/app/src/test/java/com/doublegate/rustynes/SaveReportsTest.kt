@@ -104,6 +104,11 @@ class SaveReportsTest {
         quiet.wrote(DISK, null)
         quiet.ended()
         assertEquals(emptyList<SaveReport>(), taken())
+        // Ended without a notice before, as when the window goes.
+        val sudden = SaveReports(told::add)
+        sudden.ended()
+        sudden.said("late")
+        assertEquals(emptyList<SaveReport>(), taken())
     }
 
     @Test
@@ -149,6 +154,7 @@ class SaveReportsTest {
         fun shown() = generateSequence { notices.current?.also(notices::done)?.text }.toList()
         saves.tell(failed(BATTERY), "battery, goes on")
         saves.tell(failed(STATE), "state, goes on")
+        assertEquals("one failure does not take back another", listOf("battery, goes on", "state, goes on"), shown())
         saves.tell(lost(BATTERY, STATE), "both lost")
         assertEquals(listOf("both lost"), shown())
         // Also one that waits behind another failure.
