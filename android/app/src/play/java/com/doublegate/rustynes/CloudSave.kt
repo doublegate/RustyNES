@@ -5,7 +5,6 @@
 // `com.google.android.gms.games.*`.
 package com.doublegate.rustynes
 
-import android.content.Context
 import android.util.Log
 import com.google.android.gms.games.SnapshotsClient
 import com.google.android.gms.games.snapshot.Snapshot
@@ -14,23 +13,17 @@ import com.google.android.gms.games.snapshot.SnapshotMetadataChange
 /**
  * Play Games Services v2 cloud-save sync (v1.8.8 "Atlas", Workstream D).
  *
- * Syncs the existing per-ROM `.rns` save-states (the SHA-256-keyed
- * `states/<rom-sha256>/<slot>.rns` blobs written by [SaveStateStore]) to the cloud as
- * **PGS Snapshots**. The `.rns` format is platform-independent, so this also makes
- * desktop⇄Android save portability a first-class feature, not just a manual copy.
+ * Syncs the automatic state of each game (the SHA-256-keyed `states/<rom-sha256>/auto.rns`
+ * blob written by [SaveStateStore]) to the cloud as a **PGS Snapshot**. The numbered slots
+ * stay on the device.
  *
  * PREPPED BEHIND A DEFAULT-OFF FLAG. Nothing here touches the Snapshots SDK unless
  * [BuildConfig.PGS_ENABLED] is true AND the user is signed in to PGS
  * ([PlayGamesManager.isSignedIn]) AND the in-app "Cloud saves" toggle is on. With the
  * flag off, every method is a cheap no-op and local saves are untouched.
  *
- * ## The cloud-save model (the PGS "independently-updatable units" best practice)
- * We do NOT sync one monolithic blob. Each (ROM-SHA, slot) pair is its own Snapshot —
- * the documented "divide saves into independently-updatable units" pattern — so a
- * save to one slot only uploads that slot, minimizing IO and conflict surface. The
- * Snapshot's unique name is derived deterministically from the ROM-SHA + slot
- * ([snapshotName]); it is the same on every device, so the same logical save resolves
- * to the same Snapshot.
+ * The Snapshot's unique name is derived from the ROM-SHA ([snapshotName]); it is the same on
+ * every device, so the same game's state resolves to the same Snapshot.
  *
  * ## The automatic slot (v3.8.3)
  * What may be sent, taken or replaced is decided by [CloudSync]; this class only carries it
@@ -52,46 +45,36 @@ import com.google.android.gms.games.snapshot.SnapshotMetadataChange
 /** A divergent cloud-save conflict surfaced to the UI (Workstream D). The caller picks
  *  a side and the chosen bytes are committed back to resolve it. */
 class SaveConflict internal constructor(
-    val sha: String,
-    val slot: String,
     /** The locally-modified copy's bytes (this device). */
     val localBytes: ByteArray,
     /** The server copy's bytes (another device / a prior sync). */
     val cloudBytes: ByteArray,
     /** The two as Play Games handed them over, still open. */
     internal val copies: TwoCopies<Snapshot>,
-    /** What this device's slot held when the player was asked; null for the automatic slot. */
-    internal val slotBytes: ByteArray?,
 )
 
-class CloudSaveManager(
-    context: Context,
-    private val pgs: PlayGamesManager,
-) {
-    private val appContext = context.applicationContext
-
+class CloudSaveManager(private val pgs: PlayGamesManager) {
     /** Whether cloud sync should run: the build flag, PGS sign-in, and the user toggle
      *  must all be true. The user toggle lives in [AppSettings.cloudSavesEnabled]. */
     fun isActive(settings: AppSettings): Boolean =
         BuildConfig.PGS_ENABLED && pgs.isSignedIn && settings.cloudSavesEnabled
 
     /**
-     * The deterministic, cross-device Snapshot name for a (ROM-SHA, slot) unit.
+     * The deterministic, cross-device Snapshot name for a game's automatic state.
      *
      * PGS Snapshot names must be 1..100 chars of [a-zA-Z0-9._-]. A SHA-256 hex (64
-     * chars) + the short slot + a fixed prefix stays well under 100 and is already in
-     * the allowed character set, so it needs no further sanitizing. Same logical save
-     * => same name on every device => the same Snapshot.
+     * chars) + the slot + a fixed prefix stays well under 100 and is already in
+     * the allowed character set, so it needs no further sanitizing.
      */
-    private fun snapshotName(sha: String, slot: String): String = "rns.$sha.$slot"
+    private fun snapshotName(sha: String): String = "rns.$sha.${SaveStateStore.AUTO_SLOT}"
 
-    /** Open a slot, as it is: what Play Games says, and never a choice of its own. */
-    private fun open(client: SnapshotsClient, sha: String, slot: String, create: Boolean, then: (Opened<Snapshot>) -> Unit) {
-        client.open(snapshotName(sha, slot), create, SnapshotsClient.RESOLUTION_POLICY_MANUAL)
+    /** Open the state of a game, as it is: what Play Games says, and never a choice of its own. */
+    private fun open(client: SnapshotsClient, sha: String, create: Boolean, then: (Opened<Snapshot>) -> Unit) {
+        client.open(snapshotName(sha), create, SnapshotsClient.RESOLUTION_POLICY_MANUAL)
             .addOnSuccessListener { then(opened(client, it)) }
             .addOnFailureListener {
-                // Without [create], a slot that is not there comes back as this.
-                if (create) Log.w("RustyNES", "Cloud open failed for $sha/$slot", it)
+                // Without [create], one that is not there comes back as this.
+                if (create) Log.w("RustyNES", "Cloud open failed for $sha", it)
                 then(Opened.None)
             }
     }
@@ -135,78 +118,51 @@ class CloudSaveManager(
         runCatching { client.discardAndClose(snapshot) }
     }
 
-    private fun ask(sha: String, slot: String, two: Opened.Two<Snapshot>, slotBytes: ByteArray? = null) = SaveConflict(
-        sha = sha,
-        slot = slot,
+    private fun ask(two: Opened.Two<Snapshot>) = SaveConflict(
         // Neither is null: such a pair is left alone ([settle]).
         localBytes = two.copies.mine ?: ByteArray(0),
         cloudBytes = two.copies.server ?: ByteArray(0),
         copies = two.copies,
-        slotBytes = slotBytes,
     )
 
     /**
-     * Push a local `.rns` slot to the cloud as its own Snapshot (one independently-
-     * updatable unit). No-op when inactive or the local slot is empty. [onDone] reports what
-     * became of it.
-     *
-     * With a [push] (the automatic slot, sent while the app leaves the screen) its bytes are
-     * sent, only over the copy it names, and two copies are left as they are: the next
-     * opening of the game settles them. Without, two different copies go to [onConflict].
+     * Send the automatic state, while the app leaves the screen: the bytes of [push], and only
+     * over a copy it names. Two copies are left as they are: the next opening of the game
+     * settles them. [onDone] reports what became of it.
      */
-    fun pushSlot(
-        sha: String,
-        slot: String,
-        settings: AppSettings,
-        push: Push? = null,
-        onConflict: (SaveConflict) -> Unit = {},
-        onDone: (Sent) -> Unit = {},
-    ) {
-        if (!isActive(settings)) { onDone(Sent.FAILED); return }
-        val bytes = push?.bytes ?: SaveStateStore.load(appContext, sha, slot)
-        if (bytes == null || bytes.isEmpty()) { onDone(Sent.FAILED); return }
-        val client = pgs.snapshotsClientOrNull()
-        if (client == null) { onDone(Sent.FAILED); return }
-        fun write(opened: Opened<Snapshot>) {
+    fun pushSlot(sha: String, settings: AppSettings, push: Push, onDone: (Sent) -> Unit) {
+        val client = if (isActive(settings)) pgs.snapshotsClientOrNull() else null
+        if (client == null || push.bytes.isEmpty()) { onDone(Sent.FAILED); return }
+        open(client, sha, create = true) { opened ->
             when (opened) {
                 is Opened.Two -> {
-                    onConflict(ask(sha, slot, opened, bytes))
+                    opened.copies.leave()
                     onDone(Sent.REFUSED)
                 }
                 Opened.None, Opened.Unsettled -> onDone(Sent.FAILED)
                 is Opened.One -> {
                     val snapshot = opened.snapshot
-                    if (push != null) {
-                        // One that cannot be read is not known to be ours either.
-                        val there = read(snapshot)
-                        if (there == null || !push.mayReplace(there)) {
-                            close(client, snapshot)
-                            onDone(Sent.REFUSED)
-                            return
-                        }
+                    // One that cannot be read is not known to be ours either.
+                    val there = read(snapshot)
+                    if (there == null || !push.mayReplace(there)) {
+                        close(client, snapshot)
+                        onDone(Sent.REFUSED)
+                        return@open
                     }
-                    if (!snapshot.snapshotContents.writeBytes(bytes)) {
+                    if (!snapshot.snapshotContents.writeBytes(push.bytes)) {
                         // Committed now, the old content would count as this one.
                         close(client, snapshot)
                         onDone(Sent.FAILED)
-                        return
+                        return@open
                     }
                     client.commitAndClose(
                         snapshot,
                         SnapshotMetadataChange.Builder()
-                            .setDescription("RustyNES save · slot $slot")
+                            .setDescription("RustyNES save · slot ${SaveStateStore.AUTO_SLOT}")
                             .build(),
                     ).addOnSuccessListener { onDone(Sent.YES) }
                         .addOnFailureListener { onDone(Sent.FAILED) }
                 }
-            }
-        }
-        open(client, sha, slot, create = true) { opened ->
-            if (push != null && opened is Opened.Two) {
-                opened.copies.leave()
-                onDone(Sent.REFUSED)
-            } else {
-                settleAll(opened, emptyList(), done = ::write)
             }
         }
     }
@@ -217,7 +173,6 @@ class CloudSaveManager(
      */
     fun pullSlot(
         sha: String,
-        slot: String,
         settings: AppSettings,
         past: Collection<String>,
         onDone: (Pulled) -> Unit,
@@ -226,12 +181,12 @@ class CloudSaveManager(
         val client = pgs.snapshotsClientOrNull()
         if (client == null) { onDone(Pulled.Nothing); return }
         // create = false: a cloud save that is not there is just "nothing to do".
-        open(client, sha, slot, create = false) { opened ->
+        open(client, sha, create = false) { opened ->
             settleAll(opened, past) {
                 when (it) {
                     Opened.None -> onDone(Pulled.Nothing)
                     Opened.Unsettled -> onDone(Pulled.Unsettled)
-                    is Opened.Two -> onDone(Pulled.Conflict(ask(sha, slot, it)))
+                    is Opened.Two -> onDone(Pulled.Conflict(ask(it)))
                     is Opened.One -> {
                         val bytes = read(it.snapshot)
                         // Close the read-only open without committing a change.
@@ -258,49 +213,30 @@ class CloudSaveManager(
      * with two copies once more, that is a new question and goes to [onConflict]; it is done
      * only when the copy that is kept in the end is the chosen one ([settleChoice]).
      *
-     * The cloud's copy, if chosen, goes into a numbered slot too, but only over what was in it
-     * when the player was asked ([mayReplaceSlot]); this device's never does, for the one in the
-     * conflict can be older than the slot. Into the automatic slot neither goes here: a copy
-     * gets there through the game ([CloudSync]).
+     * Nothing is written on this device here: a copy gets there through the game ([CloudSync]).
      */
     fun resolveConflict(
         conflict: SaveConflict,
         keepLocal: Boolean,
         onConflict: (SaveConflict) -> Unit = {},
-        onDone: (Boolean) -> Unit = {},
+        onDone: (Chosen) -> Unit = {},
     ) {
         val client = pgs.snapshotsClientOrNull()
         if (!BuildConfig.PGS_ENABLED || !pgs.isSignedIn || client == null) {
             leaveConflict(conflict)
-            onDone(false)
-            return
-        }
-        // A numbered slot can have been saved since the question.
-        val manual = conflict.slot != SaveStateStore.AUTO_SLOT
-        fun mayWrite() = !keepLocal && mayReplaceSlot(
-            SaveStateStore.load(appContext, conflict.sha, conflict.slot),
-            conflict.slotBytes,
-        )
-        if (manual && !keepLocal && !mayWrite()) {
-            leaveConflict(conflict)
-            onDone(false)
+            onDone(Chosen.NOT_SETTLED)
             return
         }
         val chosen = if (keepLocal) conflict.localBytes else conflict.cloudBytes
         conflict.copies.keep(keepLocal) { opened ->
             settleChoice(opened, chosen, { kept -> read(kept).also { close(client, kept) } }) {
                 when (it) {
-                    is Opened.One -> {
-                        if (manual && mayWrite()) {
-                            SaveStateStore.save(appContext, conflict.sha, conflict.slot, chosen)
-                        }
-                        onDone(true)
-                    }
+                    is Opened.One -> onDone(Chosen.YES)
                     is Opened.Two -> {
-                        onConflict(ask(conflict.sha, conflict.slot, it, conflict.slotBytes))
-                        onDone(false)
+                        onConflict(ask(it))
+                        onDone(Chosen.NOT_SETTLED)
                     }
-                    Opened.None, Opened.Unsettled -> onDone(false)
+                    Opened.None, Opened.Unsettled -> onDone(Chosen.NOT_SETTLED)
                 }
             }
         }

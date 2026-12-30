@@ -35,15 +35,17 @@ struct ContentView: View {
             Color.clear.fileImporter(
                 isPresented: $model.needsFdsBios,
                 allowedContentTypes: [.data],
-                allowsMultipleSelection: false
-            ) { result in
-                switch result {
-                case .success(let urls):
-                    if let url = urls.first { Task { await model.installFdsBios(from: url) } }
-                case .failure(let error):
-                    model.errorMessage = error.localizedDescription
-                }
-            }
+                allowsMultipleSelection: false,
+                onCompletion: { result in
+                    switch result {
+                    case .success(let urls):
+                        if let url = urls.first { Task { await model.installFdsBios(from: url) } }
+                    case .failure(let error):
+                        model.errorMessage = error.localizedDescription
+                    }
+                },
+                onCancellation: { model.cancelFdsBios() }
+            )
         )
         // ROM import: .nes / .fds / .nsf plus zip archives (the same set the
         // Info.plist document types register). User-provided ROMs ONLY.

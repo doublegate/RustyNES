@@ -52,7 +52,7 @@ import uniffi.rustynes_mobile.NesController
 fun CheatsSheet(
     controller: NesController?,
     romSha: String?,
-    onStatus: (String) -> Unit,
+    onStatus: (NoticeKind, String) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -74,7 +74,7 @@ fun CheatsSheet(
         val changed = runCatching { if (on) c.cheatAddGenie(code) else c.cheatRemoveGenie(code) }
             .onFailure {
                 val said = if (on) R.string.cheats_refused else R.string.cheats_not_removed
-                onStatus(context.getString(said, it.message ?: code)) }
+                onStatus(NoticeKind.FAILED, context.getString(said, it.message ?: code)) }
         val store = CheatPicks.toStore(
             refused = changed.isFailure,
             // Not known counts as in force: then nothing is stored.

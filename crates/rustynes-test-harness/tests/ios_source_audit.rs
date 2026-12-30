@@ -256,16 +256,14 @@ fn the_fds_disk_is_checked_once_a_second_while_a_game_runs() {
         "\n    }\n",
     );
     assert!(
-        flush.contains(
-            "fdsSaver.flush(core, sha: sha, to: AppModel.fdsSaveUrl(forSha: sha), wait: wait)"
-        ),
+        flush.contains("core, sha: sha, to: AppModel.fdsSaveUrl(forSha: sha), wait: wait,"),
         "{flush}"
     );
 
     // The saver: the dirty flag is cleared BEFORE the image is copied, a session
     // ending waits for a queued write first, and a failure is retried.
     let saver = swift("FdsDiskSaver.swift");
-    let f = body(&saver, "func flush(_ core: EmulatorCore", "\n    }\n");
+    let f = body(&saver, "    func flush(\n", "\n    }\n");
     let drain = at(f, "if wait { queue.sync {} }", "FdsDiskSaver.flush");
     let check = at(
         f,
@@ -281,7 +279,7 @@ fn the_fds_disk_is_checked_once_a_second_while_a_game_runs() {
     );
     let w = body(&saver, "private func write(_ bytes: Data", "\n    }\n");
     assert!(
-        w.contains("if ok { retry.remove(sha) } else { retry.insert(sha) }"),
+        w.contains("if failure == nil { retry.remove(sha) } else { retry.insert(sha) }"),
         "{w}"
     );
 }
@@ -306,7 +304,7 @@ fn a_damaged_fds_save_is_copied_or_left_alone() {
     assert!(boot[copy..].contains(keep_out), "no copy: {boot}");
 
     let saver = swift("FdsDiskSaver.swift");
-    let flush = body(&saver, "func flush(_ core: EmulatorCore", "\n    }\n");
+    let flush = body(&saver, "    func flush(\n", "\n    }\n");
     let guard = at(flush, "guard !isKeptOut(sha)", "FdsDiskSaver.flush");
     assert!(
         guard < at(flush, "core.clearDiskDirty()", "flush"),

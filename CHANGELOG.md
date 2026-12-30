@@ -141,10 +141,22 @@ Each release section opens with a theme in its heading, and the longest ones wit
 - **iOS** waits for a disk save that is still being written when the app goes to the background, and
   a save from iCloud does not replace a newer one on the phone.
 - **RetroArch** keeps no disk write from frames that run-ahead, rewind or netplay took back.
+- **Messages on Android** are shown over a running game and on phones: that a ROM, a state, a movie or a
+  cloud copy could not be loaded or saved, and what was just done. Nearly all of them went into a line
+  that only the idle screen of a tablet shows.
+- **A save that Android cannot write is told**, once, with the reason and what you can do: the game's
+  save, its disk, the place where you are and the achievements' progress. Until now only the system's
+  log had it. When the storage has room again and the save is written, that is told too. On iOS the
+  alert tells it for the save, the disk and the achievements' progress, and an error no longer
+  replaces the one before it.
+- **Android shows the library again** when a game is closed. On a phone the game's last picture stayed.
+- **Datach games:** when neither of the two save files can be written, the message has both reasons.
+  In RetroArch a write that fails after a state was loaded is tried again in the next frame.
 - **Cloud saves on Android:** a copy from another device never gets into the running game by itself:
   you are asked which one to keep. It is stored here before it counts as taken, and nothing in the
   cloud is replaced that this device has not sent, taken or been told to replace. Two phones that both
   played offline no longer lose one of the two: Play Games used to keep the one with the later time.
+  Only the automatic state goes to the cloud; the numbered slots stay on the device.
 - **Android:** opening the running game again no longer loses the moment in between, and is refused
   while its save cannot be written.
 - **Phones:** loading a state restarts a game that an internal error had stopped, and no old sound is

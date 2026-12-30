@@ -40,11 +40,11 @@ fun StatesSheet(
     context: Context,
     sha: String?,
     emulator: EmulatorHandle,
-    onStatus: (String) -> Unit,
+    onStatus: (NoticeKind, String) -> Unit,
     // v1.8.8 "Atlas" (Workstreams D+E): notified with the slot id after a successful
     // user save, so the host can fire the "first save-state" PGS achievement and push
     // the slot to the cloud (both no-ops behind their default-off gates).
-    onSlotSaved: (String) -> Unit = {},
+    onSlotSaved: () -> Unit = {},
     // v3.7.0 (MOB-08): the current 256x240 ARGB frame for the slot thumbnail, read
     // on the main thread when Save is pressed (null with no frame).
     currentFrame: () -> IntArray? = { null },
@@ -125,8 +125,8 @@ fun StatesSheet(
                                             }
                                         }
                                     }
-                                        .onSuccess { onStatus("Saved slot $slot"); refresh++; onSlotSaved(slot) }
-                                        .onFailure { onStatus("Save failed: ${it.message}") }
+                                        .onSuccess { onStatus(NoticeKind.DONE, "Saved slot $slot"); refresh++; onSlotSaved() }
+                                        .onFailure { onStatus(NoticeKind.FAILED, "Save failed: ${it.message}") }
                                 }
                             }
                         }) { Text("Save") }
@@ -145,9 +145,9 @@ fun StatesSheet(
                                         }
                                     }
                                         .onSuccess { ok ->
-                                            if (ok) { onStatus("Loaded slot $slot"); onDismiss() }
+                                            if (ok) { onStatus(NoticeKind.DONE, "Loaded slot $slot"); onDismiss() }
                                         }
-                                        .onFailure { onStatus("Load failed: ${it.message}") }
+                                        .onFailure { onStatus(NoticeKind.FAILED, "Load failed: ${it.message}") }
                                 }
                             },
                         ) { Text("Load") }
@@ -158,7 +158,7 @@ fun StatesSheet(
                                     withContext(Dispatchers.IO) {
                                         SaveStateStore.delete(context, sha, slot)
                                     }
-                                    onStatus("Deleted slot $slot"); refresh++
+                                    onStatus(NoticeKind.DONE, "Deleted slot $slot"); refresh++
                                 }
                             },
                         ) { Text("Delete") }

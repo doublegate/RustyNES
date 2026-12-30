@@ -152,11 +152,17 @@ internal class CloudSync(private val ctrl: NesControllerInterface, private val f
         return AutoResume.LOAD
     }
 
-    /** The player has chosen this device's: [copy], which the cloud has, may be replaced. */
+    /**
+     * The player has chosen this device's: [copy], which the cloud has, may be replaced. False
+     * if that could not be noted: then nothing is sent, and the question has to come again.
+     * True as well when no question is open here any more: there is nothing to tell.
+     */
     @Synchronized
-    fun keepMine(copy: ByteArray) {
-        if (ended || state != CloudState.HELD) return
-        if (files.addOurs(sha256Hex(copy))) on(CloudEvent.SETTLED)
+    fun keepMine(copy: ByteArray): Boolean {
+        if (ended || state != CloudState.HELD) return true
+        if (!files.addOurs(sha256Hex(copy))) return false
+        on(CloudEvent.SETTLED)
+        return true
     }
 
     /** What is to be sent now, if anything. Then [sent] has to be called with the outcome. */
