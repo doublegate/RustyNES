@@ -129,6 +129,12 @@ Measured on one quiet desktop against v3.8.2, twice each
 - The Linux download is built with a profile of the emulator where that build passes its three
   checks at the release. In two trial runs it was 16 to 22 % faster than the plain build.
 
+### Verification
+
+- `cargo test --workspace --features test-roms,commercial-roms`: 6,488 passed, 0 failed, 24 ignored
+  (v3.8.2: 6,203 / 0 / 26); AccuracyCoin 147 of 147.
+- **Not done:** a race by hand, and RetroAchievements with a real login.
+
 ### Removed
 
 - The Cargo feature `mmc3-a12-phase-probe` of the core and mapper crates, a measuring probe that
