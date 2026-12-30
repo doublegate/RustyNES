@@ -127,8 +127,9 @@ Measured on one quiet desktop against v3.8.2, twice each
 - The core as RetroArch runs it takes 0.0 to 1.7 % more time a frame. A turn of the desktop program
   takes between 1.6 % less and 0.3 % more on the bench, and a frame 2.5 to 3.6 % more in the running
   program without load.
-- The Linux download is built with a profile of the emulator where that build passes its three
-  checks at the release. In two trial runs it was 16 to 22 % faster than the plain build.
+- The Linux download is built with a profile of the emulator: the release run chose that build. The
+  emulator was 20 % (`nestest`) and 10 % (`flowing_palette`) faster than in the plain build there, and 16
+  to 22 % in two trial runs, timed in the training program of the same build.
 
 ### Verification
 

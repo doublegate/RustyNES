@@ -2803,8 +2803,8 @@ and +0.5%.
 
 - What came from the code and what from the compiler. The plan had meant to time that apart.
 - No instructions were counted for the release, and the browser was not timed.
-- The Linux download is built with a profile where that build passes its checks at the release;
-  these figures are the plain build's.
+- What the Linux download gains from its profile ([the release run](#pgo-ci-gate)): these
+  figures are the plain build's.
 - One processor model.
 
 <a id="v382-release-against-v381"></a>
@@ -3671,9 +3671,9 @@ plain. cargo-pgo 0.3.0 keeps the per-triple flags next to both
 `-Cprofile-generate` and `-Cprofile-use` (a marker value set only in the
 environment variable reached rustc in both). Whether PGO plus alignment beats
 PGO alone is not measured; `pgo.yml` compares aligned PGO against aligned
-plain, and no PGO build has been promoted since v3.7.4 (1.00%, below the 3%
-bar). Those PGO builds had no profile for the emulator
-([why](#pgo-ci-gate)), so they say nothing about it.
+plain. From v3.7.4 (1.00%, below the 3% bar) to v3.8.2 no PGO build was promoted;
+those builds had no profile for the emulator ([why](#pgo-ci-gate)), so they say nothing
+about it. v3.8.3's was promoted.
 
 **Output.** Alignment changes code addresses only. The test-ROM battery and
 every golden passed byte-identical with the options on (4,626 passed, 0 failed,
@@ -7269,7 +7269,13 @@ Its stages:
 > from now on): `nestest` +21.76% faster by the medians of seven copies and +23.38% by the
 > fastest ones, `flowing_palette` +16.21% and +16.15%, and the 361 committed ROMs gave the
 > same hashes. These are times of the same crates in the training program, not of the
-> shipped binary. Whatever this workflow measured from v2.2.3 to v3.8.2 was no
+> shipped binary. A second trial (run 52510966885) gave +21.7% and +16.3%.
+>
+> **The release v3.8.3** (run 52781493537, 2026-12-30, an AMD EPYC 7763): `nestest` +19.99% by the
+> medians and +20.56% by the fastest copies, `flowing_palette` +9.75% and +10.15%, all three
+> conditions met. The build was promoted, and the release's Linux download is this one.
+>
+> Whatever this workflow measured from v2.2.3 to v3.8.2 was no
 > measurement of PGO on the emulator, the 1.00% of v3.7.4 included.
 
 **Promotion gate — all three conditions (AND):**
