@@ -113,6 +113,9 @@ Each release section opens with a theme in its heading, and the longest ones wit
 - **iOS** waits for a disk save that is still being written when the app goes to the background, and
   a save from iCloud does not replace a newer one on the phone.
 - **RetroArch** keeps no disk write from frames that run-ahead, rewind or netplay took back.
+- **Messages on Android** are shown over a running game and on phones: that a ROM, a state, a movie or a
+  cloud copy could not be loaded or saved, and what was just done. Nearly all of them went into a line
+  that only the idle screen of a tablet shows.
 - **Cloud saves on Android:** a copy from another device never gets into the running game by itself:
   you are asked which one to keep. It is stored here before it counts as taken, and nothing in the
   cloud is replaced that this device has not sent, taken or been told to replace. Two phones that both

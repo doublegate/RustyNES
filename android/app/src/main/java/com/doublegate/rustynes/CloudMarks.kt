@@ -7,6 +7,7 @@ import android.content.Context
 internal object CloudBook {
     private fun prefs(context: Context) = context.getSharedPreferences("cloud-saves", Context.MODE_PRIVATE)
 
+    @Synchronized
     fun ours(context: Context, sha: String): List<String> =
         prefs(context).getString("ours.$sha", null)?.split(',').orEmpty()
 
@@ -14,9 +15,11 @@ internal object CloudBook {
     @Synchronized
     fun add(context: Context, sha: String, hash: String): Boolean {
         val (key, prefs) = "ours.$sha" to prefs(context)
-        return noted(prefs.getString(key, null), withHash(ours(context, sha), hash).joinToString(",")) {
+        val before = ours(context, sha)
+        // One that was there already is on the drive, only not as the newest.
+        return noted(prefs.getString(key, null), withHash(before, hash).joinToString(",")) {
             prefs.edit().putString(key, it).commit()
-        }
+        } || hash in before
     }
 }
 

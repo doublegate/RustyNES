@@ -129,6 +129,14 @@ enum class Chosen {
             NOT_SETTLED -> R.string.notice_choice_not_settled
             NOT_HERE -> R.string.notice_choice_not_here
         }
+
+    /**
+     * What to tell when the choice was [askedAgain], as a new question about two copies, or
+     * [comesAgain] with the game it is about. That speaks for itself while nothing is settled.
+     * Another question that is open meanwhile is no reason to say nothing.
+     */
+    fun toldOf(askedAgain: Boolean, comesAgain: Boolean): Int? =
+        notice.takeUnless { this == NOT_SETTLED && (askedAgain || comesAgain) }
 }
 
 /** [store] the copy the cloud was just given. That is settled, whatever happens here. */

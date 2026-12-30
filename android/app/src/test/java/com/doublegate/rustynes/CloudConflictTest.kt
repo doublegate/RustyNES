@@ -136,6 +136,13 @@ class CloudConflictTest {
         assertTrue(runCatching { storeChosen(said::add) { throw StackOverflowError() } }.exceptionOrNull() is StackOverflowError)
         assertEquals(3, Chosen.entries.map { it.notice }.toSet().size)
         assertEquals(null, Chosen.YES.notice)
+        // Not settled speaks for itself where the question comes again; not stored never does.
+        for ((again, later) in listOf(false to false, true to false, false to true)) {
+            val open = !again && !later
+            assertEquals(Chosen.NOT_SETTLED.notice.takeIf { open }, Chosen.NOT_SETTLED.toldOf(again, later))
+            assertEquals(Chosen.NOT_HERE.notice, Chosen.NOT_HERE.toldOf(again, later))
+            assertEquals(null, Chosen.YES.toldOf(again, later))
+        }
     }
 
     /** A numbered slot can be saved while the question stands. */
