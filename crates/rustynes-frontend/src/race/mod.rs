@@ -207,7 +207,7 @@ fn starts_at(movie: &Movie, start: &Movie) -> bool {
     if own.board.is_none() {
         own.board = start.board;
     }
-    own == *start
+    challenge::same_start(&own, start)
 }
 
 /// What a console was built as.
@@ -5311,7 +5311,10 @@ mod tests {
     #[test]
     fn a_start_is_named_without_its_epoch() {
         let r = first_run(0);
-        let mut bytes = challenge::start_of(&r.movie).serialize();
+        let mut start = challenge::start_of(&r.movie);
+        // Nor with what v3.8.3 added to the board.
+        start.board.as_mut().expect("said").format = None;
+        let mut bytes = start.serialize();
         bytes[8..14].fill(0);
         let want = <sha2::Sha256 as sha2::Digest>::digest(&bytes);
         assert_eq!(challenge::start_key(&r.movie), hex::encode(&want[..8]));
@@ -5328,8 +5331,18 @@ mod tests {
         assert_eq!(challenge::start_key(&old), "a5d0089aaa2a3994");
         let mut now = first_run(0);
         let m = Arc::make_mut(&mut now.movie);
-        m.options = old.options;
+        m.options = old.options.clone();
         assert_eq!(challenge::start_key(m), "a5d0089aaa2a3994");
+        // The run of v3.7.5 does not say which format its header had, this one does, and
+        // the two start the same; two that say different things do not.
+        assert!(old.board.is_some_and(|b| b.format.is_none()));
+        assert!(m.board.is_some_and(|b| b.format.is_some()));
+        assert!(starts_at(&old, &challenge::start_of(m)));
+        assert!(starts_at(m, &challenge::start_of(&old)));
+        let mut other = challenge::start_of(m);
+        let format = other.board.as_mut().and_then(|b| b.format.as_mut());
+        format.expect("said").epsm = true;
+        assert!(!starts_at(m, &other));
     }
 
     /// A setup put together by hand is checked like any other.

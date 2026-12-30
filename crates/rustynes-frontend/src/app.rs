@@ -12145,18 +12145,20 @@ impl App {
     fn spawn_web_battery_restore(&self, sha: [u8; 32], said: Option<&'static str>) {
         use crate::web_battery::{Home, Records};
         let emu = self.emu.clone();
-        let shares = emu.lock().nes.as_ref().map_or(0, Nes::shared_save_len) > 0;
+        let (shares, longer) = emu.lock().nes.as_ref().map_or((false, None), |nes| {
+            (nes.shared_save_len() > 0, nes.longer_save_len())
+        });
         wasm_bindgen_futures::spawn_local(async move {
-            let read = async |home: Home| {
+            let read = async |home: Home, longer: Option<usize>| {
                 let goes_on = emu.lock().web_battery.goes_on(home);
-                match crate::wasm_idb::get_battery(home, goes_on).await {
+                match crate::wasm_idb::get_battery(home, goes_on, longer).await {
                     Ok((bytes, session)) => (Ok(bytes), Some(session)),
                     Err(why) => (Err(why), None),
                 }
             };
-            let (own, own_session) = read(Home::Game(sha)).await;
+            let (own, own_session) = read(Home::Game(sha), longer).await;
             let (unit, unit_session) = if shares {
-                read(Home::MainUnit).await
+                read(Home::MainUnit, None).await
             } else {
                 (Ok(None), None)
             };

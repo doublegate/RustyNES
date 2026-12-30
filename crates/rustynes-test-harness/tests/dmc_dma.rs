@@ -30,13 +30,9 @@
 //!   Suspect subsystem on drift: the rustynes-apu DMC
 //!   channel (`apu.rs` DMC buffer + sample-fetch timing + `$4015` status).
 //!
-//! ## Three of the five `dmc_dma_during_read4` ROMs FAIL (found in v3.8.3)
-//!
-//! The five print on screen and never write `$6000`. Until v3.8.3 this file read
-//! `$6000` all the same, found the 0 of untouched RAM there, and reported five
-//! passes from v1.0.0 on. The three failures are ticket
-//! `T-DMC-DMA-READ-ALIGNMENT`; each has a test that asserts its wrong output, so
-//! that a change of it is seen.
+//! The five `dmc_dma_during_read4` ROMs print on screen and never write `$6000`.
+//! Until v3.8.3 this file read `$6000` all the same and could not fail; three of
+//! the five did (`T-DMC-DMA-READ-ALIGNMENT`).
 
 #![cfg(feature = "test-roms")]
 
@@ -94,45 +90,40 @@ fn dmc_read_write_2007() {
     assert_eq!(verdict, ScreenVerdict::Passed, "{screen}");
 }
 
-// The three below FAIL (`T-DMC-DMA-READ-ALIGNMENT`). Each test runs and asserts
-// today's wrong output exactly, so it turns red when that output changes. When
-// it does, compare the new output with the right ones named here: if it is among
-// them, the test must ask for those from then on; if not, it went wrong in a new
-// way.
+// The next three print values, or judge them, that failed until v3.8.3
+// (`T-DMC-DMA-READ-ALIGNMENT`). Where the ROM's source allows several outputs, for
+// several power-on alignments of the CPU and the PPU, the test asks for the one
+// that belongs to ours: this machine always powers on in the same.
 
 /// `source/dma_2007_read.s`: "11 22 / 11 22 / 33 44 or 44 55 / 11 22 / 11 22",
-/// "159A7A8F or 5E3DF9C4". Ours: the second line is wrong.
+/// "159A7A8F or 5E3DF9C4".
 #[test]
-fn dmc_dma_2007_read_expected_failure() {
+fn dmc_dma_2007_read() {
     let (crc, screen) = printed("dma_2007_read.nes");
-    assert_eq!(crc, 0x94D6_3A20, "T-DMC-DMA-READ-ALIGNMENT\n{screen}");
+    assert_eq!(crc, 0x5E3D_F9C4, "{screen}");
     assert!(
-        rows(&screen).starts_with("11 22 / 22 33 / 44 55 / 11 22 / 11 22"),
+        rows(&screen).starts_with("11 22 / 11 22 / 44 55 / 11 22 / 11 22"),
         "{screen}"
     );
 }
 
-/// `source/dma_4016_read.s`: "08 08 07 08 08". Ours: the second count is wrong.
+/// `source/dma_4016_read.s`: "08 08 07 08 08".
 #[test]
-fn dmc_dma_4016_read_expected_failure() {
+fn dmc_dma_4016_read() {
     let (verdict, screen) = judged("dma_4016_read.nes");
-    assert_eq!(
-        verdict,
-        ScreenVerdict::Failed(1),
-        "T-DMC-DMA-READ-ALIGNMENT\n{screen}"
-    );
-    assert!(rows(&screen).starts_with("08 07 07 08 08"), "{screen}");
+    assert_eq!(verdict, ScreenVerdict::Passed, "{screen}");
+    assert!(rows(&screen).starts_with("08 08 07 08 08"), "{screen}");
 }
 
 /// `source/double_2007_read.s`: "22 33 44 55 66", then one of "22 44 55 66 77",
 /// "22 33 44 55 66", "02 44 55 66 77" and "32 44 55 66 77" (85CFD627, F018C287,
-/// 440EF923, E52F41A5). Ours: the second line begins with 33.
+/// 440EF923, E52F41A5).
 #[test]
-fn dmc_double_2007_read_expected_failure() {
+fn dmc_double_2007_read() {
     let (crc, screen) = printed("double_2007_read.nes");
-    assert_eq!(crc, 0xD84F_6815, "T-DMC-DMA-READ-ALIGNMENT\n{screen}");
+    assert_eq!(crc, 0x85CF_D627, "{screen}");
     assert!(
-        rows(&screen).starts_with("22 33 44 55 66 / 33 44 55 66 77"),
+        rows(&screen).starts_with("22 33 44 55 66 / 22 44 55 66 77"),
         "{screen}"
     );
 }

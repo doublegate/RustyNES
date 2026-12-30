@@ -101,6 +101,9 @@ gate macos-app-selftest bash scripts/package/macos-app-selftest.sh
 gate figure-test python3 -IB docs/images/test_figure_scripts.py
 gate web-perf-tools-test python3 -B scripts/perf/test_web_perf_tools.py
 gate coverage-test python3 -B scripts/ci/test_coverage.py
+gate api-compat-test python3 -B scripts/ci/test_api_compat.py
+# v3.8.3: minutes, and needs `cargo install cargo-semver-checks --version 0.52.0 --locked`.
+gate api-compat python3 -B scripts/ci/api_compat.py
 gate ra-proxy-test python3 -B scripts/cheevos/test_auth_proxy_stub.py
 gate bench-gate-selftest bash scripts/bench_relative_check-selftest.sh
 gate merge-ready-selftest bash scripts/ci/pr-merge-ready-selftest.sh

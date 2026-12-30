@@ -152,17 +152,17 @@ above: AccuracyCoin still cannot observe the extra read, so the run shows that
 upstream change ever makes the two runs differ, each differing entry is recorded
 here and the test's expectation follows the hardware, not the default.
 
-## Note (v3.8.3, 2026-12-28): three of the five ROMs named above fail
+## Note (v3.8.3, 2026-12-28): three of the five ROMs named above failed
 
 This ADR says that all five `dmc_dma_during_read4` ROMs pass, and that
 `dma_4016_read` passing shows the default sits "at a self-consistent point" on
 the console-type axis. Neither was ever measured. The tests read `$6000`, which
 these ROMs never write, and could not fail. Read from the screen,
 `dma_2007_write` and `read_write_2007` pass; `dma_2007_read`, `dma_4016_read` and
-`double_2007_read` fail (`T-DMC-DMA-READ-ALIGNMENT`, outputs in
-`docs/accuracy-ledger.md`).
+`double_2007_read` failed, and pass since the fix in the same release
+(`T-DMC-DMA-READ-ALIGNMENT`, `docs/accuracy-ledger.md`).
 
 The decision itself, a revision option that changes nothing at its default, does
-not rest on those ROMs and stands. The argument for putting off
-`T-PS-dmc-glitch-console-type`, that it "would risk the passing ROM", does not:
-that ROM fails.
+not rest on those ROMs and stands. "Self-consistent point" was wrong when it was
+written: the default repeated a register read in a DMA position where no console
+does.

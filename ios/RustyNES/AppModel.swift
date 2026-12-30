@@ -1231,6 +1231,8 @@ final class AppModel: ObservableObject {
         )
         var notice: String?
         var usable = true
+        // v3.8.3: a save that an earlier version made longer is copied first.
+        core.keepLongerSave(url.path)
         // v3.4.0: the bridge names the sizes the cartridge takes (a board
         // whose save grew still loads its earlier file).
         switch saver.read(expected: core.batteryRam().count, accepts: { core.acceptsBatteryRamLen($0) }) {

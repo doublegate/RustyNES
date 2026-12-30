@@ -625,6 +625,19 @@ pub fn apply_header_overrides(bytes: &mut [u8], entry: &GameDbEntry) -> bool {
             // already 0 for every mapper this promotion path targets (< 256).
             bytes[8] &= 0xF0;
             bytes[9..16].fill(0);
+            // The RAM iNES 1.0 implies, stated: a header that names none is of a board
+            // without any (v3.8.3), and would take the game's save away. A VRC2 is one
+            // where only a battery tells of RAM.
+            let mapper = bytes[6] >> 4 | (bytes[7] & 0xF0);
+            let vrc2 = matches!((mapper, submapper), (22, _) | (23 | 25, 3));
+            bytes[10] = match (bytes[6] & 0x02 != 0, vrc2) {
+                (true, _) => 0x70,
+                (false, true) => 0,
+                (false, false) => 0x07,
+            };
+            if bytes[5] == 0 {
+                bytes[11] = 0x07;
+            }
             is_nes2 = true;
             changed = true;
         }
@@ -987,6 +1000,7 @@ pub fn takes_four_screens(nes: &rustynes_core::Nes) -> bool {
         && !nes.mapper_serves_nametables()
 }
 
+pub mod longer_save;
 pub mod shared_save;
 
 /// Test support for the hosts' load-path tests (feature `test-support`):
@@ -1685,13 +1699,14 @@ mod tests {
         assert_eq!(rom[8] >> 4, 4, "submapper 4 landed in byte 8");
         // Promotion sanitized the reinterpreted bytes: mapper bits 8-11 (byte-8
         // low nibble) are zero so the mapper number stays 185, and bytes 9-15
-        // are zeroed so no phantom NES-2.0 RAM/timing fields are fabricated.
+        // are zeroed so no phantom NES-2.0 RAM/timing fields are fabricated, but for the
+        // 8 KiB of RAM an iNES 1.0 header implies (v3.8.3).
         assert_eq!(
             rom[8] & 0x0F,
             0,
             "mapper hi-nibble cleared (mapper stays 185)"
         );
-        assert!(rom[9..16].iter().all(|&b| b == 0), "bytes 9-15 sanitized");
+        assert_eq!(rom[9..16], [0, 7, 0, 0, 0, 0, 0], "bytes 9-15 sanitized");
         // A zero-submapper override is a no-op (no spurious promotion).
         let mut rom2 = rom.clone();
         rom2[7] = 0xB0; // back to iNES 1.0

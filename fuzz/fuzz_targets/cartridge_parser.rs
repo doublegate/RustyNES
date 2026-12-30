@@ -34,4 +34,6 @@ fuzz_target!(|data: &[u8]| {
         let _ = mapper.ppu_read(0x0000);
         let _ = mapper.ppu_read(0x1FFF);
     }
+    // A disk image has its own parser, with two layouts of a side (v3.8.3).
+    let _ = rustynes_mappers::parse_fds(data);
 });

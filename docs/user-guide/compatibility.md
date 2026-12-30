@@ -117,11 +117,10 @@ Read" and "Hybrid Addresses" gaps closed in v2.0.3), **nestest** with zero
 golden-log diff over 8,991 instructions, and the entire blargg
 `instr_test_v5`, `instr_misc`, `instr_timing`, `cpu_timing_test6`,
 `cpu_interrupts_v2`, `ppu_open_bus`, `ppu_vbl_nmi`, `apu_test`,
-and `apu_mixer` corpora, plus `mmc3_irq_tests` and the kevtris `mmc3_test_2`
-sub-ROMs. Of the five `dmc_dma_during_read4` ROMs, three fail: a program that
-reads the controller or the picture memory at the very moment a sampled sound
-is fetched can see one wrong value too many. Releases up to v3.8.2 listed them
-as passing, because their tests could not fail. A 60-ROM commercial-ROM oracle
+`apu_mixer`, and `dmc_dma_during_read4` corpora, plus `mmc3_irq_tests` and
+the kevtris `mmc3_test_2` sub-ROMs. (Three of the `dmc_dma_during_read4` ROMs
+pass since v3.8.3 only. Earlier releases listed them as passing, because their
+tests could not fail.) A 60-ROM commercial-ROM oracle
 and a 137-entry extended oracle are tracked byte-identically as
 regression gates (the ROMs themselves are user-supplied, never shipped).
 
@@ -167,8 +166,8 @@ tracker](https://github.com/doublegate/RustyNES/issues).
 - **Rollback netplay** — 2–4 player GGPO-style rollback over UDP (native)
   and WebRTC (browser).
 - **Movie recording (TAS)** — `.rnm` record/playback with save-state
-  branching (`F6`/`F7`/`F8`). Movies record the emulation epoch (15 in
-  v3.8.2) and are refused by a version that emulates differently; see
+  branching (`F6`/`F7`/`F8`). Movies record the emulation epoch (16 in
+  v3.8.3) and are refused by a version that emulates differently; see
   [Save states and rewind](./save-states-and-rewind.md).
 - **Ghost racing** (desktop) — **Tools → Ghost Race** races a
   recorded run beside yours; see [`docs/ghost-racing.md`](../ghost-racing.md).

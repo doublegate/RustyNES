@@ -141,7 +141,11 @@ const NAMETABLE_SIZE: usize = 0x0400;
 /// MMC5A hardware timer (`$5209` / `$520A`): the 16-bit count, the running
 /// flag and the IRQ flag. On the letterless MMC5 (the default revision) they
 /// never leave zero. A v7 or v8 state loads with the timer stopped and clear.
-const SAVE_STATE_VERSION: u8 = 9;
+///
+/// v10 (v3.8.3): the CHR bank registers hold what the chip's ten bits do, put together at
+/// the write ([`Mmc5::chr_register`]). Same length; a state of before is put together as
+/// if its banks had been written in the CHR mode it was in, which gives the banks it had.
+const SAVE_STATE_VERSION: u8 = 10;
 
 /// The oldest layout [`Mmc5::load_state`] still reads.
 const OLDEST_LOADABLE_VERSION: u8 = 7;
@@ -743,17 +747,16 @@ pub struct Mmc5 {
     prg_ram_bank: u8,
     /// `$5114-$5117` PRG bank registers.
     prg_banks: [PrgSlot; 4],
-    /// `$5128-$512B`, the "B" CHR bank set. 10-bit values: low 8 bits from
-    /// the register, high 2 bits from `$5130`. Used only while 8x16 sprites
+    /// `$5128-$512B`, the "B" CHR bank set, each ten bits, CHR A19-A10
+    /// ([`Mmc5::chr_register`]). Used only while 8x16 sprites
     /// are selected: for background fetches while rendering, and for `$2007`
     /// when this set was written last. In 8x8 mode the MMC5 ignores it.
     bg_chr_banks: [u16; 4],
-    /// `$5120-$5127`, the "A" CHR bank set. Sprite fetches always use it; in
+    /// `$5120-$5127`, the "A" CHR bank set, the same. Sprite fetches always use it; in
     /// 8x8 mode background fetches and `$2007` use it too. Which registers
     /// drive which window depends on `$5101` (see [`Mmc5::chr_set_offset`]).
     sprite_chr_banks: [u16; 8],
-    /// `$5130` upper 2 bits applied to the CHR bank registers (high bits of the
-    /// bank index).
+    /// `$5130`: the upper 2 bits that go into a CHR bank register at its write.
     chr_upper: u8,
     /// Whether the A set (`$5120-$5127`) was written after the B set. In 8x16
     /// mode `$2007` uses the set written last; selecting 8x8 sprites resets
@@ -1326,6 +1329,24 @@ impl Mmc5 {
         }
     }
 
+    /// What a write of `value` puts into a CHR bank register in the CHR mode now active.
+    ///
+    /// "Technically, $5120-512B are 10-bit registers inside the MMC5. When writing to these
+    /// registers, all 10 bits are written. The source [...] of the bits depends on the
+    /// active CHR mode" (the MMC5 page, "CHR select $5120-$512B"): with larger banks the
+    /// value goes in further up, under `$5130`'s bits, and bit 0 is D0 in every mode. "When
+    /// changing CHR modes, the contents of the 10-bit CHR bank registers ($512x) are
+    /// unaffected." Until v3.8.3 the written value was kept and read by the mode of the
+    /// fetch, so `$5101` alone moved every bank.
+    ///
+    /// **`BestEffort`**: bits 1 and 2, where the page's table has "?", are 0. They show only
+    /// after a change to a mode of smaller banks.
+    const fn chr_register(mode: u8, upper: u8, value: u8) -> u16 {
+        let shift = 3 - (mode & 0x03);
+        let banks = (upper as u16) << 8 | value as u16;
+        (banks << shift | value as u16 & 1) & 0x03FF
+    }
+
     /// Resolve `addr` (`$0000-$1FFF`) through one CHR bank set, per the
     /// MMC5 page's table:
     ///
@@ -1337,8 +1358,9 @@ impl Mmc5 {
     /// | 3       | 1 KiB | `$5120`-`$5127`              | `$5128`-`$512B`, repeated per 4 KiB   |
     ///
     /// "The banks are always indexed by the currently selected size": a
-    /// register value N in 4 KiB mode selects the N-th 4 KiB bank, and its
-    /// low bits are not ignored. Before v2.9.9 the 8 KiB, 4 KiB and 2 KiB
+    /// value N written in 4 KiB mode selects the N-th 4 KiB bank, and its
+    /// low bits are not ignored ([`Self::chr_register`]). The registers' own bits
+    /// below the bank size are: the PPU's lines take their place. Before v2.9.9 the 8 KiB, 4 KiB and 2 KiB
     /// modes masked the value and indexed 1 KiB banks, and modes 1 and 2
     /// read B registers the table does not use.
     fn chr_set_offset(&self, addr: u16, set: ChrSet) -> usize {
@@ -1362,7 +1384,8 @@ impl Mmc5 {
         // bytes unreachable (#583 review, round 4). Every image that is a
         // multiple of the bank size maps as before.
         let banks = self.chr.len().div_ceil(size).max(1);
-        ((bank as usize) % banks) * size + (a & (size - 1))
+        let bank = usize::from(bank) / (size / CHR_BANK_1K);
+        (bank % banks) * size + (a & (size - 1))
     }
 
     /// The byte offset of `addr` within 4 KiB CHR bank `bank4k`, for the
@@ -1730,16 +1753,17 @@ impl Mapper for Mmc5 {
             // sprites are enabled.
             0x5120..=0x5127 => {
                 let idx = (addr - 0x5120) as usize;
-                self.sprite_chr_banks[idx] = u16::from(value) | (u16::from(self.chr_upper) << 8);
+                self.sprite_chr_banks[idx] =
+                    Self::chr_register(self.chr_mode, self.chr_upper, value);
                 self.last_chr_write_was_sprite = true;
             }
             // BG CHR banks. Always used for BG tile fetches.
             0x5128..=0x512B => {
                 let idx = (addr - 0x5128) as usize;
-                self.bg_chr_banks[idx] = u16::from(value) | (u16::from(self.chr_upper) << 8);
+                self.bg_chr_banks[idx] = Self::chr_register(self.chr_mode, self.chr_upper, value);
                 self.last_chr_write_was_sprite = false;
             }
-            // Upper CHR bank bits (applied to the $5120-$512B bank indices).
+            // Upper CHR bank bits, for the next writes to $5120-$512B.
             0x5130 => {
                 self.chr_upper = value & 0x03;
             }
@@ -2603,6 +2627,17 @@ impl Mapper for Mmc5 {
             *b = u16::from_le_bytes([data[cur], data[cur + 1]]);
             cur += 2;
         }
+        for b in self
+            .bg_chr_banks
+            .iter_mut()
+            .chain(&mut self.sprite_chr_banks)
+        {
+            if version < 10 {
+                let [value, upper] = b.to_le_bytes();
+                *b = Self::chr_register(self.chr_mode, upper, value);
+            }
+            *b &= 0x03FF;
+        }
         self.chr_upper = data[cur];
         cur += 1;
         self.last_chr_write_was_sprite = data[cur] != 0;
@@ -2953,6 +2988,82 @@ mod tests {
         assert_eq!(m.ppu_read(0x0800), 18);
         assert_eq!(m.ppu_read(0x1000), 8);
         assert_eq!(m.ppu_read(0x1800), 18);
+    }
+
+    /// The page's two tables: the value goes into the ten bits at the write, by the mode
+    /// then active, and a later mode takes its bits from where they are.
+    #[test]
+    fn chr_registers_are_put_together_at_the_write() {
+        // 1 MiB, each 1 KiB filled with its number in two bytes.
+        let chr: Vec<u8> = (0..1024u16)
+            .flat_map(|n| n.to_le_bytes().repeat(CHR_BANK_1K / 2))
+            .collect();
+        let page =
+            |m: &mut Mmc5, addr: u16| u16::from_le_bytes([m.ppu_read(addr), m.ppu_read(addr + 1)]);
+        let new = || {
+            Mmc5::new(
+                synth_prg(8),
+                chr.clone().into_boxed_slice(),
+                Mirroring::Horizontal,
+                0,
+            )
+            .unwrap()
+        };
+        // Value $25 under $5130 = 2, written in each mode, seen in each mode at $0000 with
+        // all of $5120-$5127 the same.
+        for (wrote, bits) in [
+            (3u8, 0b10_0010_0101u16),
+            (2, 0b00_0100_1011),
+            (1, 0b00_1001_0101),
+            (0, 0b01_0010_1001),
+        ] {
+            let mut m = new();
+            m.cpu_write(0x5101, wrote);
+            m.cpu_write(0x5130, 2);
+            for reg in 0x5120..=0x5127 {
+                m.cpu_write(reg, 0x25);
+            }
+            for reads in 0..4u8 {
+                m.cpu_write(0x5101, reads);
+                let below = (1 << (3 - reads)) - 1;
+                assert_eq!(page(&mut m, 0x0000), bits & !below, "{wrote} then {reads}");
+                assert_eq!(page(&mut m, 0x1C00), bits | below, "{wrote} then {reads}");
+            }
+            // $5130 alone moves nothing: its bits went in with the value.
+            m.cpu_write(0x5130, 0);
+            assert_eq!(page(&mut m, 0x0000), bits, "{wrote}");
+        }
+        // The B set takes them the same way.
+        let mut m = new();
+        m.cpu_write(0x5101, 1);
+        m.cpu_write(0x512B, 0x25);
+        assert_eq!(m.bg_chr_banks[3], 0x95);
+    }
+
+    /// A state of up to v3.8.2 has the written values; it draws the same banks here.
+    #[test]
+    fn a_v9_state_keeps_its_chr_banks() {
+        for mode in 0..4u8 {
+            let build =
+                || Mmc5::new(synth_prg(8), synth_chr(256), Mirroring::Horizontal, 0).unwrap();
+            let mut m = build();
+            m.cpu_write(0x5101, mode);
+            m.cpu_write(0x5130, 1);
+            for (reg, value) in (0x5120..=0x512Bu16).zip(1u8..) {
+                m.cpu_write(reg, value);
+            }
+            let now = m.save_state();
+            assert_eq!(now[0], 10);
+            // Version, then two modes, ..., the B set and the A set at 14.
+            let mut old = now.clone();
+            old[0] = 9;
+            for (i, value) in (9u8..=12).chain(1..=8).enumerate() {
+                old[14 + 2 * i..16 + 2 * i].copy_from_slice(&[value, 1]);
+            }
+            let mut again = build();
+            again.load_state(&old).expect("a v9 state loads");
+            assert_eq!(again.save_state(), now, "mode {mode}");
+        }
     }
 
     #[test]
@@ -5044,7 +5155,7 @@ mod tests {
         src.cpu_write(0x5209, 0x34);
         src.notify_cpu_cycle();
         let blob = src.save_state();
-        assert_eq!(blob[0], 9);
+        assert_eq!(blob[0], SAVE_STATE_VERSION);
         let mut dst = mmc5a();
         dst.load_state(&blob).unwrap();
         assert_eq!(dst.save_state(), blob);

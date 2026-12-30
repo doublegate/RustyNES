@@ -74,7 +74,7 @@ considered but never wired in production — the polling shape is simpler
 and avoids the trait-object indirection on the DMA-read hot path. The trait
 itself survived, unimplemented, until v2.9.8 removed it (ADR 0042).
 
-The APU is clocked by the master scheduler at CPU cadence (once per CPU cycle: every third PPU dot on NTSC and Dendy, every 3.2 on PAL). The triangle wave timer runs at CPU clock; pulses, noise, and DMC timer-divide at half CPU clock. The frame counter divides further to ~240 Hz.
+The APU is clocked by the master scheduler at CPU cadence (once per CPU cycle: every third PPU dot on NTSC and Dendy, every 3.2 on PAL). The triangle wave timer runs at CPU clock; pulses, noise, and DMC timer-divide at half CPU clock. The frame counter divides further to ~240 Hz. The band-limited resampler is built at the region's CPU rate: 1,789,773 Hz (NTSC), 1,662,607 Hz (PAL) and 1,773,447.5 Hz (Dendy, v3.8.3; its sound was made at the NTSC rate until then, 0.9 % short).
 
 ## State
 
@@ -97,7 +97,7 @@ would hang or poison the audio, with a typed `ApuSnapshotError`:
 | triangle `step` | 0..=31 | `FieldOutOfRange` |
 | DMC `rate_index` / `bits_remaining` / `dac` | 0..=15 / 0..=8 / 0..=127 | `FieldOutOfRange` |
 | resampler `sample_rate` | non-zero | `InvalidResampler` |
-| resampler `cpu_rate` | finite, positive | `InvalidResampler` |
+| resampler `cpu_rate` | finite, positive (a Dendy's NTSC rate, from before v3.8.3, becomes its own) | `InvalidResampler` |
 | `sample_rate / cpu_rate` | at most one host sample per CPU cycle | `InvalidResampler` |
 | resampler `phase` | `[0, 1)` | `InvalidResampler` |
 | filter `coeff` | finite, `[0, 1]` | `InvalidResampler` |
@@ -286,7 +286,9 @@ its 3/4-cycle maturation window, and SCHEDULES a re-write of
 clocked cycles into the CPU's 8-cycle reset sequence. The re-write flows
 through the normal `$4017` write path (the 3/4-cycle aligned delay + the
 mode-1 immediate quarter/half clock), so execution resumes ~9–12 cycles after
-the effective write — blargg `4017_timing` measures 8 (its accept window is
+the effective write (v3.8.3: a save state does not hold the value itself, but the mode of
+the last write, which is all that is written again; until then a loaded state came out of
+the next reset in the four-step sequence) — blargg `4017_timing` measures 8 (its accept window is
 6..=12; hardware-typical is 9). `$4015` is cleared at reset (channels
 disabled); the channel registers — including the halt/duty bits — survive.
 This closes plan-residual R4 (`apu_reset/4017_written`): all six blargg
@@ -476,7 +478,7 @@ AccuracyCoin stays 144/144 and nestest 0-diff with the change.
 
 ## Edge cases and gotchas
 
-1. **DMC DMA stalls CPU mid-instruction.** Per `ref-docs/research-report.md` §DMA, halt only on read cycles. The 2A03 register-readout bug (extra reads of `$2007`, `$4015`-`$4017` while halted) must be reproduced — required by `dmc_dma_during_read4`.
+1. **DMC DMA stalls CPU mid-instruction.** Per `ref-docs/research-report.md` §DMA, halt only on read cycles. The 2A03 register-readout bug (extra reads of `$2007`, `$4015`-`$4017` while halted) must be reproduced — required by `dmc_dma_during_read4`. Only the address of the read the CPU was halted ON is read again. A DMA that halts it one cycle earlier, on the operand's high byte, repeats the operand fetch and touches no register. (Until v3.8.3 the core repeated the register read in that case too, a rule with no source, and lost a controller bit in one DMA position too many: `T-DMC-DMA-READ-ALIGNMENT`.)
 2. **Frame counter write jitter.** Writing `$4017` with a value that includes IRQ inhibit set clears any pending frame IRQ flag — on the write cycle itself (both `$4015` bit 6 and the CPU /IRQ line); only the timer reset waits the 3-4 cycles. The wiki states the two separately. Until v2.9.8 the clear waited for the timer reset, and *Nintendo World Championships 1990* (`STA $4017` with `$40`, then `CLI`, with the frame flag set since cycle 29,828 and its IRQ vector in uninitialised WRAM) took the IRQ and never drew a frame. Pinned by `write_4017_inhibit_drops_the_irq_on_the_write_cycle` in `crates/rustynes-apu/src/frame_counter.rs`. The inhibit itself takes effect with the write as well (v2.9.8, found in review): with the flag cleared on the write but the inhibit left to the timer reset, a write 1-3 cycles before step 29,828 let the OLD sequence raise the IRQ again inside the reset delay, an interrupt the program had just inhibited. No source states the cycle directly. This reading is the wiki's, which ties the flag clear to the inhibit bit and not to the reset. No ROM in the suite reaches that window: the APU and AccuracyCoin suites pass under either model. Pinned by `write_4017_inhibit_holds_through_the_reset_delay`. Since v2.9.9 the CLEAR direction is immediate too (re-audit NC-16): v2.9.8 set the inhibit on the write but cleared it only at the timer reset, so a `$4017 = $00` written 1-3 cycles before step 29,828 with the inhibit set kept the old sequence's IRQ masked. The bit is now a latch the write sets or clears at once; the old sequence's IRQ is raised whenever it reaches 29,828 before the reset restarts it (the write lead shorter than the 3- or 4-cycle delay). Same evidence class: the wiki's reading, no ROM in the window. Pinned by `write_4017_inhibit_clear_unmasks_on_the_write_cycle`.
 3. **Length counter halt / reload race (v1.7.0 F2a; ordering fixed v2.1.5).** The effective halt flag is consulted at the half-frame length clock; a `$400x` halt-bit write — or a length **reload** — on the CPU cycle of that clock races over whether the counter is clocked this step. Silicon resolves the halt change *after* the clock and drops a reload that lands on a non-zero clock. This is modeled by the deferral mechanism in `length.rs` (`new_halt` / `reload_val` / `previous_count`, promoted by `LengthCounter::reload` after the half-frame clock and before the mixer sample — see §Length halt/reload ordering above). blargg `10.len_halt_timing` + `11.len_reload_timing` bracket the exact cycle and pass strictly on **both** the NTSC (`blargg_apu_2005.07.30`) and PAL (`pal_apu_tests`) builds. The `f2a_*` tests in `crates/rustynes-test-harness/tests/f2_accuracy_audit.rs` are the named NTSC regression pin.
 4. **Triangle disabled silently when length counter or linear counter reaches 0.** Holds the last sequencer step (does not produce a click).

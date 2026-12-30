@@ -477,6 +477,9 @@ thread_local! {
 /// `goes_on`: the game does not begin from this record but from what an earlier session of
 /// this page left in memory (`WebBattery::goes_on`).
 ///
+/// `longer`: how long this game's record was in an earlier version (`Nes::longer_save_len`).
+/// One of that length is copied before the game gets it, since the next write is shorter.
+///
 /// What the read found out about the two stores comes with it and is not this game's
 /// session yet: another read of the same record may have been faster, and the game then goes on
 /// from that one. [`begin_session`] makes it so once the game has accepted the read.
@@ -488,8 +491,9 @@ thread_local! {
 pub async fn get_battery(
     home: Home,
     goes_on: bool,
+    longer: Option<usize>,
 ) -> Result<(Option<Vec<u8>>, Session), StoreError> {
-    let (indexed, _db) = read_indexed(&home.key()).await?;
+    let (indexed, db) = read_indexed(&home.key()).await?;
     let indexed = indexed.with_a_store(crate::wasm_io::has_local_storage())?;
     let has_record = matches!(indexed, Indexed::Read(Some(_)));
     let local = crate::wasm_io::local_read(&home.local_key());
@@ -497,8 +501,44 @@ pub async fn get_battery(
         log("battery save: localStorage holds another save of this game; it is left there");
     }
     let (bytes, session) = pick(indexed, local)?;
+    if let Some(own) = bytes.as_deref().filter(|own| Some(own.len()) == longer) {
+        keep_longer(db.as_ref(), home, own).await.map_err(|why| {
+            StoreError::Unusable(format!(
+                "it is of an earlier version and no copy of it: {why}"
+            ))
+        })?;
+    }
     let earlier = SESSIONS.with(|s| s.borrow().get(&home).copied().filter(|_| goes_on));
     Ok((bytes, session.going_on_from(earlier)))
+}
+
+/// Keep a copy of `own`, the record of `home`, unless there is one already. In
+/// `localStorage` only for a browser without the other store.
+async fn keep_longer(db: Option<&Db>, home: Home, own: &[u8]) -> Result<(), String> {
+    use crate::web_battery::longer_key;
+    use rustynes_core::save_copy::{COPIES, Copy, place_for};
+    let mut names = Vec::new();
+    for n in 0..COPIES {
+        let held = match db {
+            Some(db) => read_record(db, &longer_key(&home.key(), n)).await,
+            None => crate::wasm_io::local_read(&longer_key(&home.local_key(), n))
+                .map(|held| held.map(|held| held.bytes)),
+        };
+        names.push(match held {
+            Ok(None) => Copy::Free,
+            Ok(Some(bytes)) => Copy::Of(bytes),
+            // Not to be written over; another name may be free.
+            Err(_) => Copy::Unknown,
+        });
+    }
+    let Some(n) = place_for(own, names)? else {
+        return Ok(());
+    };
+    match db {
+        // Another page may have taken the name since: that is an error, and nothing is lost.
+        Some(db) => write_record(db, &longer_key(&home.key(), n), own, Over::Nothing).await,
+        None => crate::wasm_io::local_write(&longer_key(&home.local_key(), n), own, false),
+    }
 }
 
 /// The game goes on from the read of `home` that `session` came with.

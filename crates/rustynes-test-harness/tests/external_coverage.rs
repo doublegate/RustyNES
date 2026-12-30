@@ -216,6 +216,8 @@ const UNSUPPORTED: &[(&str, &str)] = &[
 /// v3.3.0 removed the *TwinBee Yahoo!!* music demo: it is a CHR-RAM VRC4
 /// image, and it was blank only because VRC4 wrote CHR-RAM unbanked while
 /// reading it banked (`T-VRC4-CHRRAM-BANKING`). It now draws its display.
+/// v3.8.3 removed five images with a trainer (three of mapper 15, two of mapper 34),
+/// which run since the trainer is in their memory.
 ///
 /// An entry is a path, or `sha256:` and the dump's hash as its baseline records
 /// it, for a dump whose path would put a title here ([`is_known_blank`]).
@@ -226,9 +228,6 @@ const KNOWN_BLANK: &[&str] = &[
     // Console port's edit), under a mapper-9 header with the Vs. bit set. It
     // draws with the cartridge's header; the real cart is staged under 25.
     "mapper-009-MMC2/Gradius II (J) (VC).zip",
-    "mapper-015-Multicart15/Doraemon (J) (PRG0) [hM15].zip",
-    "mapper-015-Multicart15/Dragon Ball - Shen Long no Nazo (J) [hM15].zip",
-    "mapper-015-Multicart15/Mobile Suit Z Gundam - Hot Scramble (J) [hM15].zip",
     // Open at v3.2.0. A converted Waixing .WXN image, routed to 176/2 like its
     // two siblings in that directory, which boot. It runs the FS005 copy-
     // protection sequence and the decoded stub at $0100 correctly, then crashes
@@ -236,8 +235,6 @@ const KNOWN_BLANK: &[&str] = &[
     // submapper and ten other Waixing mappers it never draws. A bad or
     // differently-converted dump is the leading explanation; no second dump.
     "mapper-030-UNROM512/Chu Liu Xiang (Ch) (Wxn).nes",
-    "mapper-034-BNROM-NINA001/Bio Senshi Dan - Increaser Tono Tatakai (J) [hM34].zip",
-    "mapper-034-BNROM-NINA001/Dragon Ball - Shen Long no Nazo (J) [hM34].zip",
     "mapper-035-JYCompany35/Warioland II (Unl).zip",
     "mapper-036-TXC36/Policeman (Spain) (Gluk Video) (Unl).nes",
     "mapper-036-TXC36/Policeman (Spain) (Gluk Video) (Unl).zip",

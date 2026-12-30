@@ -353,6 +353,27 @@ impl NsfExpansion {
     /// the address (so the NSF mapper can suppress its default handling for
     /// overlapping windows like FDS `$4023` / MMC5 `$5xxx`).
     pub(crate) fn cpu_write(&mut self, addr: u16, value: u8) -> bool {
+        // A chip alone answers its mirrors too, as on its cartridges. Of several, some have
+        // their ports in another's mirrors, or in an FDS tune's RAM, so each has only the
+        // addresses the page lists: "many NSF players only support the lowest address,
+        // which avoids these conflicts" (v3.8.3).
+        let several = self.presence_bits().count_ones() > 1;
+        if several
+            && !matches!(
+                addr,
+                0x4000..=0x5FFF
+                    | 0x9000..=0x9003
+                    | 0x9010
+                    | 0x9030
+                    | 0xA000..=0xA002
+                    | 0xB000..=0xB002
+                    | 0xC000
+                    | 0xE000
+                    | 0xF800
+            )
+        {
+            return false;
+        }
         let mut handled = false;
         if let Some(vrc7) = self.vrc7.as_mut()
             && matches!(addr & 0xF030, 0x9010 | 0x9030)
@@ -372,9 +393,8 @@ impl NsfExpansion {
         }
         if let Some(vrc6) = self.vrc6.as_mut()
             && matches!(addr & 0xF000, 0x9000 | 0xA000 | 0xB000)
+            && !(several && matches!(addr, 0x9010 | 0x9030))
         {
-            // VRC7's $9010/$9030 already consumed above; a VRC6 NSF never
-            // sets the VRC7 bit, so there is no real conflict.
             vrc6.write(addr, value);
             handled = true;
         }
@@ -409,7 +429,7 @@ impl NsfExpansion {
                     s5b.write_addr(value);
                     handled = true;
                 }
-                0xE000..=0xFFFF => {
+                0xE000..=0xFFFF if !(several && addr == 0xF800) => {
                     s5b.write_data(value);
                     handled = true;
                 }

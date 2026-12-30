@@ -79,7 +79,8 @@ back what `SAVE` wrote through `$4016` D1.
 
 The wiki's advice for an emulator is "just play back the same bit stream as it
 was emitted", so the tape is that bit stream, sampled at 44,100 Hz. The analog
-path (the filters and the attenuation) is not modelled. The transport has three
+path (the filters and the attenuation) is not modelled. The tape runs in the console's
+time: an overclocked CPU does not wind it faster (v3.8.3). The transport has three
 modes (Stopped, Playing, Recording) plus Rewind. Nothing runs per cycle: the
 tape position is derived from the CPU cycle counter as an exact rational of the
 region's CPU clock, and a `$4016` write while recording fills the samples

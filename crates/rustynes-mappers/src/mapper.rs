@@ -693,6 +693,11 @@ pub trait Mapper: Send {
     /// instead and never calls this.
     fn reset(&mut self) {}
 
+    /// A power cycle, for the devices the bus keeps because it has no ROM image to build
+    /// another from: the Disk System and the NSF player (v3.8.3). Everything volatile is
+    /// as at power-on; what is on a disk stays.
+    fn power_cycle(&mut self) {}
+
     /// Notify the mapper of the APU frame-counter events fired on the
     /// current CPU cycle (quarter-frame envelope clock, half-frame length
     /// clock). Only an on-cart audio extension that re-uses the 2A03 frame
@@ -995,6 +1000,14 @@ pub trait Mapper: Send {
     /// file of a refused size never allocates (the desktop's metadata check).
     fn accepts_save_len(&self, len: usize) -> bool {
         len == self.save_data().len()
+    }
+
+    /// The length of an earlier release's save that is longer than today's and still loads
+    /// (v3.8.3): an MMC1 board with two RAM chips saved both, and one has the battery. The
+    /// board takes its part of such a file; a host keeps the file as it was beside the new
+    /// one.
+    fn longer_save_len(&self) -> Option<usize> {
+        None
     }
 
     /// How many bytes at the start of [`Self::save_data`] are an adapter's that several

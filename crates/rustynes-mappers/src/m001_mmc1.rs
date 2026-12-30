@@ -50,6 +50,11 @@ const NAMETABLE_SIZE_U16: u16 = 0x0400;
 /// CHR mode. Since v2.9.8 (ADR 0042) a v1 blob is refused; it used to load
 /// with that latch cleared.
 const SAVE_STATE_VERSION: u8 = 2;
+/// The state of an SZROM board ([`Mmc1::is_szrom`]), whose two RAM banks were one until
+/// v3.8.3. Laid out as v2; the number says that both banks are real.
+const SAVE_STATE_VERSION_SZROM: u8 = 3;
+/// The most CHR an SZROM addresses: the fifth line is the RAM's.
+const SZROM_CHR_MAX: usize = 0x1_0000;
 /// Size of one outer PRG-ROM half on SUROM / SXROM.
 const PRG_OUTER_256K: usize = 0x4_0000;
 /// One PRG-RAM bank.
@@ -115,6 +120,9 @@ pub struct Mmc1 {
     /// The header's mirroring, which [`Mmc1Variant::HardwiredNametables`]
     /// keeps.
     header_mirroring: Mirroring,
+    /// Two 8 KiB RAM chips, of which the second alone has the battery
+    /// ([`Self::with_one_battery_chip`]).
+    one_battery_chip: bool,
 }
 
 impl Mmc1 {
@@ -193,6 +201,7 @@ impl Mmc1 {
             chr_a12_high: false,
             variant: Mmc1Variant::Standard,
             header_mirroring: initial_mirroring,
+            one_battery_chip: false,
         })
     }
 
@@ -290,9 +299,46 @@ impl Mmc1 {
         }
     }
 
+    /// An SZROM: 16 KiB of work RAM beside 16 to 64 KiB of CHR. CHR register bit 4 is the
+    /// RAM's bank there (`MMC1.md`, "SZROM"; v3.8.3, both banks were one before).
+    fn is_szrom(&self) -> bool {
+        self.prg_ram.len() == 2 * PRG_RAM_BANK_8K
+            && self.chr.len() > CHR_BANK_8K
+            && self.chr.len() <= SZROM_CHR_MAX
+    }
+
+    /// The header says 8 KiB of volatile and 8 KiB of battery-backed RAM: a SOROM or an
+    /// SZROM, two chips with the battery on one (v3.8.3, `T-MMC1-SOROM-NVRAM-BANK`).
+    ///
+    /// Which one: "Bank 0 is not battery backed, while Bank 1 is" (kevtris, from a
+    /// NES-SOROM cartridge); "The first RAM chip will not retain its data, but the second
+    /// one will" (`MMC1.md`, on both boards). So the save is bank 1, and bank 0 powers on
+    /// empty.
+    ///
+    /// Without effect on a board that cannot reach a second bank: its header is wrong
+    /// somewhere, and all of its RAM is kept.
+    #[must_use]
+    pub fn with_one_battery_chip(mut self) -> Self {
+        self.one_battery_chip = self.prg_ram.len() == 2 * PRG_RAM_BANK_8K
+            && (self.chr_lines_repurposed() || self.is_szrom());
+        self
+    }
+
+    /// Where the saved RAM starts in `prg_ram`.
+    const fn save_start(&self) -> usize {
+        if self.one_battery_chip {
+            PRG_RAM_BANK_8K
+        } else {
+            0
+        }
+    }
+
     /// Byte offset of the selected 8 KiB PRG-RAM bank: SXROM (32 KiB) uses
-    /// bits 3-2, SOROM (16 KiB) bit 3 only ("only implements the upper S").
+    /// bits 3-2, SOROM (16 KiB) bit 3 only ("only implements the upper S"), SZROM bit 4.
     fn prg_ram_bank_base(&self) -> usize {
+        if self.is_szrom() {
+            return usize::from(self.outer_reg() >> 4 & 1) * PRG_RAM_BANK_8K;
+        }
         if !self.chr_lines_repurposed() {
             return 0;
         }
@@ -383,6 +429,14 @@ impl Mmc1 {
         }
     }
 
+    /// A board without work RAM (v3.8.3): an NES 2.0 header that states none, and no
+    /// battery. It was given 8 KiB.
+    #[must_use]
+    pub fn without_prg_ram(mut self) -> Self {
+        self.prg_ram = Box::new([]);
+        self
+    }
+
     /// Is the `$6000-$7FFF` PRG-RAM window currently disabled?
     ///
     /// A2 (v2.2.3). MMC1 has **two** software write-protect layers and `RustyNES`
@@ -447,6 +501,40 @@ impl Mapper for Mmc1 {
     fn sram_mut(&mut self) -> &mut [u8] {
         &mut self.prg_ram
     }
+
+    /// All of the RAM, or bank 1 where only that chip has the battery.
+    fn save_data(&self) -> &[u8] {
+        &self.prg_ram[self.save_start()..]
+    }
+    fn save_data_mut(&mut self) -> &mut [u8] {
+        let start = self.save_start();
+        &mut self.prg_ram[start..]
+    }
+
+    /// Both banks too, which is what was saved up to v3.8.2.
+    fn accepts_save_len(&self, len: usize) -> bool {
+        len == self.save_data().len() || self.longer_save_len() == Some(len)
+    }
+    fn longer_save_len(&self) -> Option<usize> {
+        self.one_battery_chip.then_some(self.prg_ram.len())
+    }
+
+    /// Of a file with both banks, bank 1. An SZROM's from before v3.8.3 has everything in
+    /// bank 0 and zeros behind it, because both banks were that one.
+    fn load_save_data(&mut self, bytes: &[u8]) -> bool {
+        let bytes = if self.longer_save_len() == Some(bytes.len()) {
+            let (first, second) = bytes.split_at(PRG_RAM_BANK_8K);
+            if self.is_szrom() && second.iter().all(|&b| b == 0) {
+                first
+            } else {
+                second
+            }
+        } else {
+            bytes
+        };
+        crate::mapper::load_save_data_exact(self, bytes)
+    }
+
     // v2.8.0 Phase 4 — MMC1 overrides ONLY notify_cpu_cycle (the
     // consecutive-write throttle); it has no IRQ and no audio.
     fn caps(&self) -> MapperCaps {
@@ -644,7 +732,11 @@ impl Mapper for Mmc1 {
                 + self.vram.len()
                 + if self.chr_is_ram { self.chr.len() } else { 0 },
         );
-        out.push(SAVE_STATE_VERSION);
+        out.push(if self.is_szrom() {
+            SAVE_STATE_VERSION_SZROM
+        } else {
+            SAVE_STATE_VERSION
+        });
         out.push(self.control);
         out.push(self.chr0);
         out.push(self.chr1);
@@ -666,10 +758,18 @@ impl Mapper for Mmc1 {
             expected: 1,
             got: 0,
         })?;
-        if version != SAVE_STATE_VERSION {
+        if version != SAVE_STATE_VERSION
+            && !(version == SAVE_STATE_VERSION_SZROM && self.is_szrom())
+        {
             return Err(MapperError::UnsupportedVersion(version));
         }
         let expected = 7 + self.prg_ram.len() + self.vram.len() + need_chr + 1;
+        // A board without RAM had 8 KiB in a state from before v3.8.3.
+        if self.prg_ram.is_empty() && data.len() == expected + PRG_RAM_DEFAULT {
+            let mut without = data[..7].to_vec();
+            without.extend_from_slice(&data[7 + PRG_RAM_DEFAULT..]);
+            return self.load_state(&without);
+        }
         if data.len() != expected {
             return Err(MapperError::WrongLength {
                 expected,
@@ -695,6 +795,10 @@ impl Mapper for Mmc1 {
         self.prg_ram
             .copy_from_slice(&data[cursor..cursor + self.prg_ram.len()]);
         cursor += self.prg_ram.len();
+        if version == SAVE_STATE_VERSION && self.is_szrom() {
+            // Both banks were bank 0 for this program, so each is what it saw.
+            self.prg_ram.copy_within(..PRG_RAM_BANK_8K, PRG_RAM_BANK_8K);
+        }
         self.vram
             .copy_from_slice(&data[cursor..cursor + self.vram.len()]);
         cursor += self.vram.len();

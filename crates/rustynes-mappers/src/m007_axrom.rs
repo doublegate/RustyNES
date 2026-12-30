@@ -29,6 +29,8 @@ pub struct AxRom {
     bank: u8,
     bank_offset: usize,
     mirroring_b: bool,
+    /// Whether the ROM and the CPU drive the bus together on a write. Not state.
+    bus_conflicts: bool,
 }
 
 impl AxRom {
@@ -63,7 +65,17 @@ impl AxRom {
             bank: 0,
             bank_offset: 0,
             mirroring_b: false,
+            bus_conflicts: false,
         })
+    }
+
+    /// NES 2.0 submappers 1 and 2 (`NES_2_0_submappers.xhtml`): bus conflicts "do not
+    /// occur", or do, "producing the bitwise AND of the written value and the value in
+    /// ROM" (v3.8.3).
+    #[must_use]
+    pub const fn with_bus_conflicts(mut self, on: bool) -> Self {
+        self.bus_conflicts = on;
+        self
     }
 
     fn nametable_offset(&self, addr: u16) -> usize {
@@ -104,6 +116,11 @@ impl Mapper for AxRom {
 
     fn cpu_write(&mut self, addr: u16, value: u8) {
         if (0x8000..=0xFFFF).contains(&addr) {
+            let value = if self.bus_conflicts {
+                value & self.cpu_read(addr)
+            } else {
+                value
+            };
             self.bank = value & 0x07;
             self.mirroring_b = (value & 0x10) != 0;
             self.update_bank_offsets();

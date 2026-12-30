@@ -402,6 +402,36 @@ class Saves(unittest.TestCase):
                 self.assertTrue(said is None or said in troubles[0], troubles)
 
     @photographed
+    def test_a_save_that_was_longer_is_copied_before_it_is_written(self) -> None:
+        """A v3.8.2 record with both RAM chips of an MMC1 board: the game gets the chip with the
+        battery, and the next write is shorter, so the old record is copied first. If it cannot
+        be, the game is not saved and the record stays."""
+        rom = harness.two_chip_rom()
+        path = self.rom.with_name("two-chips.nes")
+        path.write_bytes(rom)
+        own = hashlib.sha256(rom[16:]).hexdigest() + ":battery"
+        both = [0x11] * 0x2000 + [0x22] * 0x2000
+        names = [f"{own}:before-v3.8.3"] + [f"{own}:before-v3.8.3.{n}" for n in range(2, 10)]
+        p = self.player("two-chips")
+        p.page.evaluate(SEED, {own: both, names[0]: [1]})
+        p.open()
+        p.load(path)
+        p.until(lambda: len(p.page.evaluate(RECORDS)[own]) == 0x2000, "the save in its new form")
+        records = p.page.evaluate(RECORDS)
+        self.assertEqual(records[own], [0x5A, 0, 0] + [0x22] * 0x1FFD)
+        self.assertEqual(
+            {k: v for k, v in records.items() if k != own}, {names[0]: [1], names[1]: both}
+        )
+        # Every name is taken.
+        records = {own: both, **{name: [n] for n, name in enumerate(names)}}
+        p.page.evaluate(SEED, records)
+        p.open()
+        p.load(path)
+        p.until(lambda: any("not loaded" in x and "copy" in x for x in p.log), "the refusal")
+        p.page.wait_for_timeout(2500)
+        self.assertEqual(p.page.evaluate(RECORDS), records)
+
+    @photographed
     def test_two_datach_games_and_the_memory_they_share(self) -> None:
         """Both have a save from before the shared memory, and the second is opened while the
         browser still opens its database for the first. What a game writes into the memory goes to

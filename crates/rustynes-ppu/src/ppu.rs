@@ -2584,6 +2584,30 @@ impl Ppu {
         }
     }
 
+    /// Pixel `at` of the picture as a light gun sees it: in the colours of the chip,
+    /// whatever palette the player looks at it through (v3.8.3). In the frame after a load
+    /// under a palette file that gives two of the chip's colours the same one, it may be the
+    /// other of the two ([`Self::index_the_picture`]). A palette file that is
+    /// dark or bright throughout decided whether a gun saw light, and a movie recorded
+    /// without it played differently with it.
+    #[must_use]
+    pub fn light_at(&self, at: usize) -> Option<[u8; 3]> {
+        if self.custom_palette.is_none() {
+            let (pixels, _) = self.framebuffer.as_chunks::<4>();
+            return pixels.get(at).map(|&[r, g, b, _]| [r, g, b]);
+        }
+        let index = *self.index_framebuffer.get(at)?;
+        let tint = |bit: u16| index & (0x40 << bit) != 0;
+        let [r, g, b, _] = crate::palette::palette_color_to_rgba(
+            self.active_palette,
+            index.to_le_bytes()[0] & 0x3F,
+            tint(0),
+            tint(1),
+            tint(2),
+        );
+        Some([r, g, b])
+    }
+
     /// Rebuild [`Self::rgba_lut`] from the custom palette when one is loaded,
     /// otherwise from the active built-in [`crate::palette::PpuPalette`].
     const fn rebuild_rgba_lut(&mut self) {
@@ -2704,6 +2728,12 @@ impl Ppu {
         self.spr_count = 0;
         self.spr_extra_count = 0;
         self.spr_zero_in_line = false;
+        // The address of the first tile was made of a byte latched before Reset (v3.8.3).
+        self.pattern_latch_stale = false;
+        self.oam2_overflowed = false;
+        self.oam2_fetch_frozen = false;
+        self.ex_attr_latch = None;
+        self.bg_split_latch = None;
 
         // v2.1.4 F2.3 — mark every OAM row freshly refreshed at reset, matching
         // Mesen2's `NesPpu::Reset` (which stamps `_oamDecayCycles` with the current
@@ -3888,9 +3918,33 @@ impl Ppu {
         }
     }
 
+    /// The `$2007` read buffer as it stands.
+    #[must_use]
+    pub const fn ppudata_buffer(&self) -> u8 {
+        self.data_buffer
+    }
+
     /// CPU register read at `$2000-$3FFF` (only the low 3 bits matter).
-    #[allow(clippy::too_many_lines)]
     pub fn cpu_read_register<B: PpuBus>(&mut self, reg: u8, bus: &mut B) -> u8 {
+        self.cpu_read_register_held(reg, None, bus)
+    }
+
+    /// [`Self::cpu_read_register`], for a `$2007` read in the CPU cycle right
+    /// after another one.
+    ///
+    /// `held` is what the read buffer held for that earlier read. The PPU's own
+    /// memory read for it is not done yet, so outside rendering this read
+    /// returns the same byte again; the address moves and the buffer is
+    /// refilled as ever, so one byte is lost. Source: `double_2007_read.s` of
+    /// blargg's `dmc_dma_during_read4` ("22 44 55 66 77"). A palette read
+    /// bypasses the buffer, and one during rendering has its own delay.
+    #[allow(clippy::too_many_lines)]
+    pub fn cpu_read_register_held<B: PpuBus>(
+        &mut self,
+        reg: u8,
+        held: Option<u8>,
+        bus: &mut B,
+    ) -> u8 {
         // 2C05 swaps $2000<->$2001 (no-op on every other PPU).
         match self.map_register(reg) {
             // $2000 / $2001 / $2003 / $2005 / $2006 are write-only; reads
@@ -4082,7 +4136,7 @@ impl Ppu {
                     self.data_buffer = self.read_vram(bus, addr & 0x2FFF);
                     v_with_open_bus
                 } else {
-                    let r = self.data_buffer;
+                    let mut r = self.data_buffer;
                     // During rendering the buffer is NOT loaded from a read at
                     // `v`. TriCNES (`Emulator.cs` `PPU_DATA_StateMachine` +
                     // the `$2007` CPU read): the read-END arms a latch cascade
@@ -4129,6 +4183,7 @@ impl Ppu {
                         // read palette RAM; memory there mirrors `$2F00`.
                         let addr = if addr >= 0x3F00 { addr & 0x2FFF } else { addr };
                         self.data_buffer = self.read_vram(bus, addr);
+                        r = held.unwrap_or(r);
                     }
                     r
                 };
@@ -6722,7 +6777,8 @@ impl Ppu {
             |extra| {
                 // None if the line was fetched before the telemetry was armed.
                 let known = self.hd_extra.get(extra).copied();
-                let (addr, chr_tile_index, content) = known.unwrap_or((0, HD_CHR_RAM, 0));
+                let (addr, chr_tile_index, content) =
+                    known.unwrap_or((0, HD_CHR_RAM, crate::hd_contents::NONE));
                 HdSlot {
                     attr: self.spr_extra_attr[extra],
                     x: self.spr_extra_x[extra],
@@ -8051,10 +8107,14 @@ impl Ppu {
                 // we fall through to the pre-render line as usual. This whole
                 // branch is unreachable while `extra_scanlines == 0`, so the
                 // default build is byte-identical.
+                //
+                // The line has run once by the time this is reached, so the first time
+                // counts nothing off (v3.8.3; there was one line fewer than asked for).
                 if self.extra_lines_remaining == 0 {
                     self.extra_lines_remaining = self.extra_scanlines;
+                } else {
+                    self.extra_lines_remaining -= 1;
                 }
-                self.extra_lines_remaining -= 1;
                 if self.extra_lines_remaining == 0 {
                     // Done inserting: advance to pre-render as normal.
                     self.scanline += 1;
@@ -8597,8 +8657,13 @@ mod tests {
         ppu.extra_lines_remaining = 4;
         ppu.dot0_replaced = true;
         ppu.spr_count = 3;
+        ppu.pattern_latch_stale = true;
+        (ppu.oam2_overflowed, ppu.oam2_fetch_frozen) = (true, true);
 
         ppu.reset();
+
+        assert!(!ppu.pattern_latch_stale, "the next address is whole");
+        assert!(!ppu.oam2_overflowed && !ppu.oam2_fetch_frozen);
 
         assert!(ppu.ctrl.is_empty() && ppu.mask.is_empty());
         assert_eq!((ppu.t, ppu.x, ppu.w), (0, 0, false), "PPUSCROLL, latch");
@@ -10165,6 +10230,24 @@ mod tests {
         assert_eq!(r2, 0xAB);
         let r3 = p.cpu_read_register(7, &mut b);
         assert_eq!(r3, 0xCD);
+    }
+
+    /// The second of two reads in successive CPU cycles: the old byte again, and
+    /// the next read finds the byte after the one that was lost.
+    #[test]
+    fn ppudata_read_in_the_next_cycle_returns_the_held_byte() {
+        let (mut p, mut b) = fresh_ppu();
+        p.ciram[..4].copy_from_slice(&[0x11, 0x22, 0x33, 0x44]);
+        p.v = 0x2001;
+        let _ = p.cpu_read_register(7, &mut b);
+        let held = p.ppudata_buffer();
+        assert_eq!(p.cpu_read_register(7, &mut b), 0x22);
+        assert_eq!(p.cpu_read_register_held(7, Some(held), &mut b), 0x22);
+        assert_eq!(p.cpu_read_register(7, &mut b), 0x44);
+        // A palette read does not come from the buffer.
+        p.palette_ram[1] = 0x15;
+        p.v = 0x3F01;
+        assert_eq!(p.cpu_read_register_held(7, Some(0x2A), &mut b) & 0x3F, 0x15);
     }
 
     #[test]

@@ -54,7 +54,7 @@ the epoch branch, which lands with emulation epoch 16; the others are on the mai
 | `CX-BO-01`, `AG+boards 1`: a debugger's read changes the game (mappers 19, 234 and 303, and the NSF player) | medium | real | `Mapper::cpu_peek`; a test asks some 7,000 images | no |
 | `CX-BO-02`, `AG+boards 2`: the Disk System and the NSF player across a power cycle | medium | real | `Mapper::power_cycle` puts them back; the disk stays as it is, unsaved writes too | yes |
 | `CX-BO-03`, `AG-BO-06`: PNG files of packs whose decoded size is not what was reckoned | medium | real | Every colour type and depth is made RGBA, and the size checked | no |
-| `CX-BO-04`: an MMC1 board with two RAM chips keeps the one without a battery too | low | real, open | No page in reach says which chip has the battery. Nothing is lost by keeping both: `T-MMC1-SOROM-NVRAM-BANK` | would |
+| `CX-BO-04`: an MMC1 board with two RAM chips keeps the one without a battery too | low | real | The second chip has the battery (kevtris, from a cartridge; the wiki's *MMC1*, board notes). Bank 1 is the save, bank 0 is volatile; files with both load. SZROM's second bank, which could not be reached, is built with it (`T-MMC1-SOROM-NVRAM-BANK`, `docs/mappers.md`) | such boards |
 | `CX-BO-05`: a refused cheat takes the saved ones with it on Android | high | real | They stay (came with #856, which mends the same fault) | no |
 | `CX-BO-06`, `AG-BO-08`, `AG+boards 5`: NES 2.0 sizes misread by the game database and the cheat lookup | medium | real | One reading of the size fields for all | no |
 | `CX-BO-07`: bus-conflict submappers of mappers 2, 3 and 7 | medium | real | Followed | NES 2.0 images that state one |
@@ -67,7 +67,7 @@ the epoch branch, which lands with emulation epoch 16; the others are on the mai
 | `CX-BO-14`: every addition is looked at for every pixel | low | real | Once a tile and picture | no |
 | `AG-BO-02`: QD disk images lose every block after the first | medium | partly: some CRC bytes read as further blocks | The CRCs are taken out; a side without them is taken as before | such images |
 | `AG-BO-03`: 248 of 256 KiB of CHR-RAM cannot be reached (176, 268) | medium | real | Banked, as much as the header states | such images |
-| `AG-BO-05`: most of the VRC6's `$B003` | medium | real | All of it. The licensed games use one mode and the RAM bit. One homebrew demo writes a style whose nametables the page has the other way round, and shows the seam it would show on the board | mappers 24 and 26 |
+| `AG-BO-05`: most of the VRC6's `$B003` | medium | real | All of it. The licensed games use one mode and the RAM bit. One homebrew demo writes a style (`$04`) whose nametables the page has the other way round, and shows the seam it would show on the board. The page as of 2026-12-28 confirms it: with bit 5 clear CIRAM A10 is the register's own lowest bit, and column "2, 3, or 4" gives R6, R7, R6, R7 | mappers 24 and 26 |
 | `AG-BO-07`: UNIF: one screen taken for four, RAM on multicarts without, sizes that wrap | medium | real | All three; the header cannot say one screen, so that is horizontal | such files |
 | `AG-BO-09`: a mapper number above 255 cut to eight bits | medium | real | The header becomes NES 2.0 | no |
 | `AG-BO-10`: chips of an NSF with several answer each other's ports | medium | real | Each has the lowest addresses alone, the VRC7 too | such tunes |
@@ -86,11 +86,27 @@ the epoch branch, which lands with emulation epoch 16; the others are on the mai
 
 | Ticket | Verdict | What became of it | Moves output |
 | --- | --- | --- | --- |
+| `T-MMC5-SPLIT-PREFETCH-ROW` | matches | `Talk:MMC5`, pins 29 and 30: the split's line counter goes up at PPU cycle 336, after the two tiles in question. An editor's analysis, not a recording. A test holds the two columns | no |
 | `T-DATACH-SHARED-MAIN-UNIT` | built | One file for the main unit's memory; the last game that changes it wins. Each byte has one home: a game's own save keeps the 256 bytes it had before v3.8.3, unchanged, so opening a game replaces nothing. (Two earlier designs of this branch kept the memory in both files and joined them; each review of #859 found another way to lose one of them.) A file that cannot be read or has a wrong length is not written over, and the player is told; of a libretro `.srm` the frontend takes care, and the core copies one before the shared memory first replaces its bytes, unless those are all zeros or all `$FF`, which nobody has used | no |
 | `T-HDPACK-CONTENT-AT-FETCH` | built | A tile's bytes are those of its fetch | no |
 | `T-HDPACK-RESTORE-PREFETCH` | built | The waiting tiles are named again after a load, where the pattern in the shifters is still that of the tile there now | no |
 | `T-DUALSYSTEM-REFUSED-LOAD-HISTORY` | built | A refused load keeps both consoles' histories | no |
 | `T-EPOCH15-FOLLOWUPS` | built, but for one item | An ADC on a kept place can still come out a page off: the byte does not say which way, and the nearer is taken (`stack_follow.rs`) | no |
-| `T-FDS-WRITE-CORNERS` | open | Carried. Each corner is a choice about a damaged disk that no document makes and the BIOS never reaches; the image of before stays whole. The mark that the disk has changed is set early on purpose, so that a host tries again when a game is closed inside a write | would |
+| `T-FDS-WRITE-CORNERS` | done | Brad Taylor's *FDS technical reference* says what the drive records, which decides the first three (`docs/accuracy-ledger.md`, "The corners of a disk write"). The mark that the disk has changed is set early on purpose, so that a host tries again when a game is closed inside a write; `$4023.D1` stays as it is, on a hardware test | programs that write so |
 | NSF2's timer interrupt and non-returning INIT | built | Also the suppressed PLAY and the program's length | such tunes |
-| `$4083` bit 7 of the Disk System | open | The documents contradict each other (`docs/accuracy-ledger.md`); it needs a recording from the machine | would |
+| `$4083` bit 7 of the Disk System | changed, `BestEffort` | The documents contradict each other; the later one was measured with the chip's test registers and an oscilloscope, and is followed: both envelopes run four times as fast (`docs/accuracy-ledger.md`). A recording from the machine would still be welcome | Disk System games that rest that way |
+
+## The wiki copy of 2026-12-28
+
+Statements of the refreshed pages that the boards did not follow, each read on its page.
+
+| Page | What became of it | Moves output |
+| --- | --- | --- |
+| *MMC5*, "CHR select": the bank registers are ten bits, put together at the write | Built (save state v10) | a program that changes `$5101` and not its banks |
+| *INES Mapper 019*: `$5800` bit 7 reads pin 22, 0 | Built; a test had held the opposite (`docs/accuracy-ledger.md`) | a program that uses the bit |
+| *Color Dreams*: submapper 1 has no bus conflicts | Built; submapper 0 keeps them | NES 2.0 images that state it |
+| *Taito X1-005*: the registers at `$7E7x`, none at `$7EF7` | Built | a program that writes there |
+| *INES Mapper 117*: any `$E000` write acknowledges | Built | neither of its two dumps, in two minutes of play |
+| *NSFe*: `RATE`, `BANK`, mandatory chunks, `INFO` first and nine bytes | Built | such files |
+| *INES Mapper 019*: reads of `$5000-$5FFF` do not acknowledge the interrupt | Built (`T-N163-IRQ-READ-ACK`) | none of the four staged images |
+| *INES Mapper 019*, CHR-RAM alone; *Taito X1-005*, one RAM register | Not built: `T-N163-CHR-RAM-CIRAM`, `T-X1005-RAM-ENABLE` | would |

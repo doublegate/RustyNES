@@ -63,13 +63,46 @@ pub struct Board {
     pub goal: String,
     /// The longest run allowed, in frames.
     pub limit: u32,
-    /// The machine it is run on, as the 32 hex digits its maker's program gave
-    /// (v3.8.3). `rom` leaves the file's header out, and two copies of a game whose
-    /// headers differ make two machines. `None` for a race that does not say.
+}
+
+/// A [`Board`] that says which machine its runs are for (v3.8.3).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MachineBoard {
+    /// The rest of its rules.
+    pub board: Board,
+    /// The machine it is run on, as the 32 hex digits its maker's program gave. The ROM's
+    /// hash leaves the file's header out, and two copies of a game whose headers differ make
+    /// two machines. `None` for a race that does not say.
     pub machine: Option<String>,
 }
 
-/// Whether `text` can be [`Board::machine`].
+/// What names a result board to the service: a [`Board`], or a [`MachineBoard`].
+pub trait BoardRules {
+    /// The rules every board has.
+    fn board(&self) -> &Board;
+    /// The machine, if the board says one.
+    fn machine(&self) -> Option<&str> {
+        None
+    }
+}
+
+impl BoardRules for Board {
+    fn board(&self) -> &Board {
+        self
+    }
+}
+
+impl BoardRules for MachineBoard {
+    fn board(&self) -> &Board {
+        &self.board
+    }
+
+    fn machine(&self) -> Option<&str> {
+        self.machine.as_deref()
+    }
+}
+
+/// Whether `text` can be [`MachineBoard::machine`].
 #[must_use]
 pub fn valid_machine(text: &str) -> bool {
     valid_run_id(text)
@@ -84,6 +117,28 @@ pub struct SharedRace {
     pub seed: u64,
     /// When it stops taking results, Unix seconds.
     pub closes_at: u64,
+}
+
+/// A [`SharedRace`] that says which machine it is for (v3.8.3).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MachineRace {
+    /// Its rules.
+    pub board: MachineBoard,
+    /// The power-on seed.
+    pub seed: u64,
+    /// When it stops taking results, Unix seconds.
+    pub closes_at: u64,
+}
+
+impl From<MachineRace> for SharedRace {
+    /// Without the machine, which a [`SharedRace`] cannot say.
+    fn from(race: MachineRace) -> Self {
+        Self {
+            board: race.board.board,
+            seed: race.seed,
+            closes_at: race.closes_at,
+        }
+    }
 }
 
 /// One line of a board: a claim, not a checked time.
@@ -188,6 +243,18 @@ pub fn create_request(
     epoch: u32,
     goal: &str,
     limit: u32,
+) -> (String, String) {
+    create_machine_request(base, rom, epoch, goal, limit, None)
+}
+
+/// [`create_request`] for a race that says its machine ([`MachineBoard::machine`]), as v3.8.3 makes them.
+#[must_use]
+pub fn create_machine_request(
+    base: &str,
+    rom: &[u8; 32],
+    epoch: u32,
+    goal: &str,
+    limit: u32,
     machine: Option<&str>,
 ) -> (String, String) {
     // The caller has checked the goal's grammar; this only keeps the JSON whole
@@ -220,8 +287,9 @@ pub fn race_url(base: &str, id: &str) -> Option<String> {
 
 /// A result board.
 #[must_use]
-pub fn board_url(base: &str, b: &Board) -> String {
-    let machine = b.machine.as_deref().map(encode);
+pub fn board_url(base: &str, b: &impl BoardRules) -> String {
+    let machine = b.machine().map(encode);
+    let b = b.board();
     format!(
         "{base}/challenge/results?id={}&rom={}&epoch={}&limit={}&goal={}{}",
         encode(&b.id),
@@ -235,7 +303,7 @@ pub fn board_url(base: &str, b: &Board) -> String {
 
 /// Where a run is sent (`POST`, the `.rnm` as the body).
 #[must_use]
-pub fn submit_url(base: &str, b: &Board, name: &str, frames: u32) -> String {
+pub fn submit_url(base: &str, b: &impl BoardRules, name: &str, frames: u32) -> String {
     format!(
         "{}&name={}&frames={frames}",
         board_url(base, b),
@@ -388,6 +456,15 @@ pub fn over_limit(run: &[u8]) -> Option<String> {
 ///
 /// The service's refusal, or a malformed answer.
 pub fn parse_race(body: &str) -> Result<SharedRace, ChallengeError> {
+    parse_machine_race(body).map(Into::into)
+}
+
+/// [`parse_race`], with the machine the race is for.
+///
+/// # Errors
+///
+/// As there; also a machine that is none.
+pub fn parse_machine_race(body: &str) -> Result<MachineRace, ChallengeError> {
     let f = Fields::parse(body)?;
     let mut rom = [0u8; 32];
     let text = f
@@ -399,19 +476,22 @@ pub fn parse_race(body: &str) -> Result<SharedRace, ChallengeError> {
             .map_err(|_| ChallengeError::Malformed("no ROM"))?;
     }
     let small = |key| f.int(key).and_then(|n| u32::try_from(n).ok());
-    Ok(SharedRace {
-        board: Board {
-            id: f.id("r-")?,
-            rom,
-            epoch: small("epoch").ok_or(ChallengeError::Malformed("no epoch"))?,
-            goal: f
-                .text("goal")
-                .filter(|g| (1..=256).contains(&g.len()) && g.bytes().all(|b| b.is_ascii_graphic()))
-                .ok_or(ChallengeError::Malformed("no goal"))?
-                .to_string(),
-            limit: small("limit")
-                .filter(|l| (1..=MAX_LIMIT_FRAMES).contains(l))
-                .ok_or(ChallengeError::Malformed("no limit"))?,
+    let board = Board {
+        id: f.id("r-")?,
+        rom,
+        epoch: small("epoch").ok_or(ChallengeError::Malformed("no epoch"))?,
+        goal: f
+            .text("goal")
+            .filter(|g| (1..=256).contains(&g.len()) && g.bytes().all(|b| b.is_ascii_graphic()))
+            .ok_or(ChallengeError::Malformed("no goal"))?
+            .to_string(),
+        limit: small("limit")
+            .filter(|l| (1..=MAX_LIMIT_FRAMES).contains(l))
+            .ok_or(ChallengeError::Malformed("no limit"))?,
+    };
+    Ok(MachineRace {
+        board: MachineBoard {
+            board,
             // One that is there and is none is not left out: the race would then seem
             // to be for any machine.
             machine: match f.get("machine") {
@@ -463,9 +543,9 @@ mod fetch {
     use std::time::Duration;
 
     use super::{
-        Board, ChallengeError, Daily, Entry, MAX_RUN_BYTES, SharedRace, board_url, create_request,
-        daily_url, parse_board, parse_board_seed, parse_created, parse_daily, parse_race, race_url,
-        run_url, submit_url,
+        BoardRules, ChallengeError, Daily, Entry, MAX_RUN_BYTES, MachineRace, SharedRace,
+        board_url, create_machine_request, daily_url, parse_board, parse_board_seed, parse_created,
+        parse_daily, parse_machine_race, race_url, run_url, submit_url,
     };
     use crate::hosted::MAX_RESPONSE_BYTES;
 
@@ -527,9 +607,22 @@ mod fetch {
         id: &str,
         timeout: Duration,
     ) -> Result<SharedRace, ChallengeError> {
+        fetch_machine_race(base, id, timeout).map(Into::into)
+    }
+
+    /// [`fetch_race`], with the machine the race is for.
+    ///
+    /// # Errors
+    ///
+    /// See [`ChallengeError`].
+    pub fn fetch_machine_race(
+        base: &str,
+        id: &str,
+        timeout: Duration,
+    ) -> Result<MachineRace, ChallengeError> {
         let url = race_url(base, id).ok_or(ChallengeError::Malformed("not a race id"))?;
-        let race = parse_race(&text(&url, None, timeout)?)?;
-        if race.board.id == id {
+        let race = parse_machine_race(&text(&url, None, timeout)?)?;
+        if race.board.board.id == id {
             Ok(race)
         } else {
             Err(ChallengeError::Malformed("a different race"))
@@ -543,7 +636,7 @@ mod fetch {
     /// See [`ChallengeError`].
     pub fn fetch_board_seed(
         base: &str,
-        board: &Board,
+        board: &impl BoardRules,
         timeout: Duration,
     ) -> Result<u64, ChallengeError> {
         parse_board_seed(&text(&board_url(base, board), None, timeout)?)
@@ -560,15 +653,32 @@ mod fetch {
         epoch: u32,
         goal: &str,
         limit: u32,
-        machine: Option<&str>,
         timeout: Duration,
     ) -> Result<SharedRace, ChallengeError> {
-        let (url, body) = create_request(base, rom, epoch, goal, limit, machine);
+        create_machine_race(base, rom, epoch, goal, limit, None, timeout).map(Into::into)
+    }
+
+    /// [`create_race`] for a race that says its machine.
+    ///
+    /// # Errors
+    ///
+    /// See [`ChallengeError`].
+    pub fn create_machine_race(
+        base: &str,
+        rom: &[u8; 32],
+        epoch: u32,
+        goal: &str,
+        limit: u32,
+        machine: Option<&str>,
+        timeout: Duration,
+    ) -> Result<MachineRace, ChallengeError> {
+        let (url, body) = create_machine_request(base, rom, epoch, goal, limit, machine);
         let post = Some(("application/json", body.as_bytes()));
-        let race = parse_race(&text(&url, post, timeout)?)?;
-        let b = &race.board;
+        let race = parse_machine_race(&text(&url, post, timeout)?)?;
         // A service from before v3.8.3 keeps no machine and says none.
-        let same = b.machine.is_none() || b.machine.as_deref() == machine;
+        let said = race.board.machine();
+        let same = said.is_none() || said == machine;
+        let b = &race.board.board;
         if same && (&b.rom, b.epoch, b.goal.as_str(), b.limit) == (rom, epoch, goal, limit) {
             Ok(race)
         } else {
@@ -583,7 +693,7 @@ mod fetch {
     /// See [`ChallengeError`].
     pub fn fetch_board(
         base: &str,
-        board: &Board,
+        board: &impl BoardRules,
         timeout: Duration,
     ) -> Result<Vec<Entry>, ChallengeError> {
         parse_board(&text(&board_url(base, board), None, timeout)?)
@@ -596,7 +706,7 @@ mod fetch {
     /// See [`ChallengeError`].
     pub fn submit_run(
         base: &str,
-        board: &Board,
+        board: &impl BoardRules,
         name: &str,
         frames: u32,
         run: &[u8],
@@ -627,7 +737,8 @@ mod fetch {
 
 #[cfg(all(not(target_arch = "wasm32"), feature = "netplay-client"))]
 pub use fetch::{
-    create_race, fetch_board, fetch_board_seed, fetch_daily, fetch_race, fetch_run, submit_run,
+    create_machine_race, create_race, fetch_board, fetch_board_seed, fetch_daily,
+    fetch_machine_race, fetch_race, fetch_run, submit_run,
 };
 
 #[cfg(test)]
@@ -641,7 +752,6 @@ mod tests {
             epoch: 13,
             goal: "0xH0015=1_d0xH0015!=1".into(),
             limit: 3600,
-            machine: None,
         }
     }
 
@@ -649,13 +759,19 @@ mod tests {
     /// race from before v3.8.3 has none.
     #[test]
     fn a_board_says_its_machine() {
-        let mut b = board();
+        let mut b = MachineBoard {
+            board: board(),
+            machine: None,
+        };
+        assert_eq!(board_url("https://h", &b), board_url("https://h", &b.board));
         assert!(!board_url("https://h", &b).contains("machine"));
         let print = "0f".repeat(16);
         b.machine = Some(print.clone());
         assert!(board_url("https://h", &b).ends_with(&format!("&machine={print}")));
         assert!(submit_url("https://h", &b, "Ada", 9).contains(&format!("&machine={print}&")));
-        let body = |m| create_request("https://h", &b.rom, 13, "x", 60, m).1;
+        let body = |m| create_machine_request("https://h", &b.board.rom, 13, "x", 60, m).1;
+        let without = create_request("https://h", &b.board.rom, 13, "x", 60).1;
+        assert_eq!(without, body(None));
         assert!(body(Some(&print)).ends_with(&format!(r#","machine":"{print}"}}"#)));
         assert!(!body(None).contains("machine"));
         assert!(
@@ -664,7 +780,7 @@ mod tests {
         );
 
         let race = |machine: &str| {
-            parse_race(&format!(
+            parse_machine_race(&format!(
                 r#"{{"id":"r-ABCD2345","seed":"0000000000000007","rom":"{}","epoch":13,"goal":"x","limit":600,"closesAt":5{machine}}}"#,
                 "ab".repeat(32)
             ))
@@ -813,7 +929,7 @@ mod tests {
         assert!(url.ends_with("&name=Ada%20L&frames=90"), "{url}");
         assert_eq!(race_url("https://h", "r-../../x"), None);
         assert_eq!(run_url("https://h", "nope"), None);
-        let (_, body) = create_request("https://h", &b.rom, 13, "a\"b\\", 60, None);
+        let (_, body) = create_request("https://h", &b.rom, 13, "a\"b\\", 60);
         assert!(body.contains(r#""goal":"a\"b\\""#), "{body}");
         assert!(Json::parse(&body).is_some());
     }

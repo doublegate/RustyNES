@@ -42,7 +42,6 @@ const PRG_BANK_8K: usize = 0x2000;
 const CHR_BANK_1K: usize = 0x0400;
 const CHR_BANK_8K: usize = 0x2000;
 const NAMETABLE_SIZE: usize = 0x0400;
-const NAMETABLE_SIZE_U16: u16 = 0x0400;
 
 /// Version byte this board writes in its mapper save-state section.
 ///
@@ -57,7 +56,9 @@ const NAMETABLE_SIZE_U16: u16 = 0x0400;
 /// CHR-RAM when present, after the audio tail. Since v2.9.8 (ADR 0042)
 /// `load_state` reads v3 only; a v1/v2 blob, which it used to load with the
 /// RAM untouched, is refused.
-const VRC6_SECTION_VERSION: u8 = 3;
+///
+/// **v4** (v3.8.3) has the byte of `$B003` in place of the mirroring, and nothing else.
+const VRC6_SECTION_VERSION: u8 = 4;
 
 /// Power-on contents of the eight 1 KiB CHR bank registers
 /// (`$D000-$D003`, `$E000-$E003`): the identity layout, slot `i` -> bank `i`.
@@ -90,11 +91,14 @@ const POWER_ON_CHR: [u8; 8] = [0, 1, 2, 3, 4, 5, 6, 7];
 /// sawtooth (8).
 const VRC6_AUDIO_TAIL_LEN: usize = 1 + 7 + 7 + 8;
 
-fn nametable_offset(addr: u16, mirroring: Mirroring) -> usize {
-    let table = (((addr - 0x2000) / NAMETABLE_SIZE_U16) & 0x03) as u8;
-    let local = (addr as usize) & (NAMETABLE_SIZE - 1);
-    let physical = mirroring.physical_bank(table);
-    physical * NAMETABLE_SIZE + local
+/// `$B003` bits 2 and 3 for a header's mirroring, in mode 0.
+const fn mirroring_bits(mirroring: Mirroring) -> u8 {
+    match mirroring {
+        Mirroring::Horizontal => 0x04,
+        Mirroring::SingleScreenA => 0x08,
+        Mirroring::SingleScreenB => 0x0C,
+        _ => 0,
+    }
 }
 
 /// Linear scale applied to the summed VRC6 channel output (see
@@ -242,7 +246,10 @@ pub struct Vrc6 {
     prg_16: u8, // 16 KiB bank @ $8000-$BFFF
     prg_8: u8,  // 8 KiB bank @ $C000-$DFFF
     chr: [u8; 8],
-    mirroring: Mirroring,
+    /// `$B003`, `W.PN MMDD`: RAM enable, CHR A10 rule, nametables from CHR-ROM, and the
+    /// two mode fields ([`Vrc6::chr_page`], [`Vrc6::nametable_page`]; v3.8.3, when all but
+    /// `MM` had been ignored).
+    ppu_style: u8,
     /// 8 KiB WRAM at $6000-$7FFF (battery-backed on Konami carts).
     /// T-60-003b (2026-05-17).
     prg_ram: Box<[u8]>,
@@ -306,7 +313,9 @@ impl Vrc6 {
             prg_16: 0,
             prg_8: 0,
             chr: POWER_ON_CHR,
-            mirroring,
+            // Not documented either: mode 0, which every game uses, with the header's
+            // mirroring and no RAM, which each game that has it enables.
+            ppu_style: 0x20 | mirroring_bits(mirroring),
             // 8 KiB WRAM at $6000-$7FFF (T-60-003b).
             prg_ram: vec![0u8; 8 * 1024].into_boxed_slice(),
             swap_a01: mapper_id == 26,
@@ -390,11 +399,73 @@ impl Vrc6 {
         }
     }
 
+    /// The 1 KiB CHR page at pattern slot 0 to 7, by "PPU Banking Style ($B003)" on the
+    /// page: `$B003` bits 0 and 1 choose the registers, and where one serves 2 KiB, bit 5
+    /// "pass[es] PPU A10 through (ignoring the LSB of the register)"; clear, the register's
+    /// own LSB is the address line and the two halves are the same.
+    fn chr_page(&self, slot: usize) -> u8 {
+        let register = match (self.ppu_style & 3, slot) {
+            (0, _) | (2 | 3, 0..=3) => return self.chr[slot],
+            (1, _) => slot / 2,
+            (_, _) => 4 + (slot - 4) / 2,
+        };
+        self.with_a10(self.chr[register], slot & 1 != 0)
+    }
+
+    /// `page` with its address line A10 from `a10` if `$B003` bit 5 lets the board decide it.
+    const fn with_a10(&self, page: u8, a10: bool) -> u8 {
+        if self.ppu_style & 0x20 == 0 {
+            page
+        } else {
+            (page & 0xFE) | a10 as u8
+        }
+    }
+
+    /// The 1 KiB page of nametable `table`: of CHR-ROM if `$B003` bit 4 is set, else its
+    /// LSB is the half of CIRAM. The page's tables for the four modes: which register each
+    /// table has, and who sets A10.
+    fn nametable_page(&self, table: u8) -> u8 {
+        let register = match self.ppu_style & 7 {
+            0 | 6 | 7 => 6 + table / 2,
+            1 | 5 => 4 + table,
+            _ => 6 + table % 2,
+        };
+        let page = self.chr[usize::from(register)];
+        let (a10, a11) = (table & 1 != 0, table & 2 != 0);
+        let how = (self.ppu_style >> 2) & 3;
+        match (self.ppu_style & 3, how) {
+            (0, 0) | (3, 1) => self.with_a10(page, a10),
+            (0, 1) | (3, 0) => self.with_a10(page, a11),
+            (0, 2) | (3, 3) => self.with_a10(page, false),
+            (0, _) | (3, _) => self.with_a10(page, true),
+            // "The LSB of each register still applies."
+            _ => page,
+        }
+    }
+
+    /// The nametable's byte in CIRAM, or in CHR-ROM.
+    fn nametable_target(&self, addr: u16) -> Result<usize, usize> {
+        let table = (addr.wrapping_sub(0x2000) >> 10).to_le_bytes()[0] & 3;
+        let page = usize::from(self.nametable_page(table));
+        let local = usize::from(addr) & (NAMETABLE_SIZE - 1);
+        if self.ppu_style & 0x10 != 0 && !self.chr_is_ram {
+            let pages = (self.chr_rom.len() / CHR_BANK_1K).max(1);
+            Err(page % pages * CHR_BANK_1K + local)
+        } else {
+            Ok((page & 1) * NAMETABLE_SIZE + local)
+        }
+    }
+
+    /// `$B003` bit 7. Without it nothing drives `$6000-$7FFF`.
+    const fn ram_enabled(&self) -> bool {
+        self.ppu_style & 0x80 != 0
+    }
+
     fn chr_offset(&self, addr: u16) -> usize {
         let addr = (addr & 0x1FFF) as usize;
         let total_1k = (self.chr_rom.len() / CHR_BANK_1K).max(1);
         let slot = addr / CHR_BANK_1K;
-        let bank = (self.chr[slot] as usize) % total_1k;
+        let bank = usize::from(self.chr_page(slot)) % total_1k;
         bank * CHR_BANK_1K + (addr & (CHR_BANK_1K - 1))
     }
 
@@ -441,8 +512,15 @@ impl Mapper for Vrc6 {
         }
     }
 
+    fn cpu_read_unmapped(&self, addr: u16) -> bool {
+        (0x4020..=0x5FFF).contains(&addr)
+            || ((0x6000..=0x7FFF).contains(&addr) && !self.ram_enabled())
+    }
+
     fn cpu_read(&mut self, addr: u16) -> u8 {
         match addr {
+            // The bus answers for itself while `cpu_read_unmapped` says so.
+            0x6000..=0x7FFF if !self.ram_enabled() => 0,
             // T-60-003b (2026-05-17): VRC6 carts (Akumajou Densetsu /
             // Esper Dream 2 / Mouryou Senki Madara) include 8KB
             // battery-backed WRAM at $6000-$7FFF. Pre-fix returned 0;
@@ -464,6 +542,9 @@ impl Mapper for Vrc6 {
         // T-60-003b (2026-05-17): WRAM at $6000-$7FFF (paired with the
         // read fix above).
         if (0x6000..=0x7FFF).contains(&addr) {
+            if !self.ram_enabled() {
+                return;
+            }
             let len = self.prg_ram.len();
             self.prg_ram[(addr - 0x6000) as usize % len] = value;
             return;
@@ -524,15 +605,7 @@ impl Mapper for Vrc6 {
                         self.saw.acc = 0;
                     }
                 }
-                _ => {
-                    // $B003: Mirroring + PPU/CPU mode.
-                    self.mirroring = match (value >> 2) & 0x03 {
-                        0 => Mirroring::Vertical,
-                        1 => Mirroring::Horizontal,
-                        2 => Mirroring::SingleScreenA,
-                        _ => Mirroring::SingleScreenB,
-                    };
-                }
+                _ => self.ppu_style = value,
             },
             0xC000 => self.prg_8 = value & 0x1F,
             0xD000 => self.chr[a as usize] = value,
@@ -566,7 +639,10 @@ impl Mapper for Vrc6 {
                 let off = self.chr_offset(addr);
                 self.chr_rom[off % self.chr_rom.len()]
             }
-            0x2000..=0x3EFF => self.vram[nametable_offset(addr, self.mirroring) % self.vram.len()],
+            0x2000..=0x3EFF => match self.nametable_target(addr) {
+                Ok(ciram) => self.vram[ciram],
+                Err(rom) => self.chr_rom[rom],
+            },
             _ => 0,
         }
     }
@@ -585,11 +661,33 @@ impl Mapper for Vrc6 {
                 }
             }
             0x2000..=0x3EFF => {
-                let off = nametable_offset(addr, self.mirroring) % self.vram.len();
-                self.vram[off] = value;
+                if let Ok(ciram) = self.nametable_target(addr) {
+                    self.vram[ciram] = value;
+                }
             }
             _ => {}
         }
+    }
+
+    fn serves_nametables(&self) -> bool {
+        !self.chr_is_ram
+    }
+
+    fn nametable_fetch(&mut self, addr: u16) -> Option<u8> {
+        self.nametable_target(addr)
+            .err()
+            .map(|rom| self.chr_rom[rom])
+    }
+
+    fn nametable_write(&mut self, addr: u16, _value: u8) -> bool {
+        // A ROM page takes nothing.
+        self.nametable_target(addr).is_err()
+    }
+
+    #[allow(clippy::cast_possible_truncation)] // below 0x800
+    fn nametable_address(&self, addr: u16) -> u16 {
+        self.nametable_target(addr)
+            .unwrap_or_else(|_| usize::from(addr) & 0x7FF) as u16
     }
 
     fn notify_cpu_cycle(&mut self) {
@@ -634,8 +732,19 @@ impl Mapper for Vrc6 {
         self.irq_pending
     }
 
+    /// Where the four tables' halves of CIRAM are one of the four usual arrangements, that
+    /// one; the board has others.
     fn current_mirroring(&self) -> Mirroring {
-        self.mirroring
+        if self.ppu_style & 0x10 != 0 && !self.chr_is_ram {
+            return Mirroring::MapperControlled;
+        }
+        match [0, 1, 2, 3].map(|table| self.nametable_page(table) & 1) {
+            [0, 1, 0, 1] => Mirroring::Vertical,
+            [0, 0, 1, 1] => Mirroring::Horizontal,
+            [0, 0, 0, 0] => Mirroring::SingleScreenA,
+            [1, 1, 1, 1] => Mirroring::SingleScreenB,
+            _ => Mirroring::MapperControlled,
+        }
     }
 
     fn debug_info(&self) -> crate::mapper::MapperDebugInfo {
@@ -683,7 +792,7 @@ impl Mapper for Vrc6 {
         out.push(self.prg_16);
         out.push(self.prg_8);
         out.extend_from_slice(&self.chr);
-        out.push(self.mirroring as u8);
+        out.push(self.ppu_style);
         out.push(u8::from(self.swap_a01));
         out.push(self.irq_latch);
         out.push(self.irq_counter);
@@ -719,7 +828,7 @@ impl Mapper for Vrc6 {
         // Only the current version is read (v2.9.8, ADR 0042). v1 (no audio
         // tail) and v2 (no RAM tail, and a short audio tail tolerated) used
         // to load with those parts defaulted or left as they were.
-        if version != VRC6_SECTION_VERSION {
+        if !matches!(version, 3 | VRC6_SECTION_VERSION) {
             return Err(MapperError::UnsupportedVersion(version));
         }
         // Strict: core + the full audio tail + the RAM tail, exactly.
@@ -734,18 +843,19 @@ impl Mapper for Vrc6 {
         }
         let saw = data[tail_off + 15..].first_chunk();
         let saw = Self::read_saw(*saw.expect("its length is checked above"))?;
+        // v3 has the mirroring as it was decoded, and its game had the RAM.
+        let ppu_style = match (version, data[11]) {
+            (3, 0) => 0xA4,
+            (3, 1 | 4 | 5) => 0xA0,
+            (3, 2) => 0xA8,
+            (3, 3) => 0xAC,
+            (3, other) => return Err(MapperError::Invalid(format!("mirroring {other}"))),
+            (_, style) => style,
+        };
         self.prg_16 = data[1];
         self.prg_8 = data[2];
         self.chr.copy_from_slice(&data[3..11]);
-        self.mirroring = match data[11] {
-            0 => Mirroring::Horizontal,
-            1 => Mirroring::Vertical,
-            2 => Mirroring::SingleScreenA,
-            3 => Mirroring::SingleScreenB,
-            4 => Mirroring::FourScreen,
-            5 => Mirroring::MapperControlled,
-            other => return Err(MapperError::Invalid(format!("mirroring {other}"))),
-        };
+        self.ppu_style = ppu_style;
         self.swap_a01 = data[12] != 0;
         self.irq_latch = data[13];
         self.irq_counter = data[14];
@@ -884,7 +994,7 @@ mod tests {
         assert_eq!(m.saw.period, 0x020);
 
         // $B003 still drives mirroring.
-        m.cpu_write(0xB003, 0b0000_0100); // bits 3:2 = 01 -> Horizontal.
+        m.cpu_write(0xB003, 0b0010_0100); // bits 3:2 = 01 -> Horizontal.
         assert_eq!(m.current_mirroring(), Mirroring::Horizontal);
     }
 
@@ -1013,6 +1123,7 @@ mod tests {
     #[test]
     fn vrc6_save_state_carries_prg_ram_and_chr_ram() {
         let mut m = Vrc6::new(synth(8), Box::new([]), 24, Mirroring::Vertical).unwrap();
+        m.cpu_write(0xB003, 0xA0);
         m.cpu_write(0x6000, 0x5A);
         m.cpu_write(0x7FFF, 0xA5);
         m.ppu_write(0x0000, 0x11);
