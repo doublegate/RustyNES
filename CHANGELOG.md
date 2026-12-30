@@ -125,7 +125,7 @@ Measured on one quiet desktop against v3.8.2, twice each
 - Races and plain play hold 60 frames a second with 20 busy processes beside them, without a time drop
   or a gap in the sound.
 - The core as RetroArch runs it takes 0.0 to 1.7 % more time a frame. A turn of the desktop program
-  takes between 1.6 % less and 0.3 % more on the bench, and a frame up to 4 % more in the running
+  takes between 1.6 % less and 0.3 % more on the bench, and a frame 2.5 to 3.6 % more in the running
   program without load.
 - The Linux download is built with a profile of the emulator where that build passes its three
   checks at the release. In two trial runs it was 16 to 22 % faster than the plain build.
@@ -352,7 +352,10 @@ Measured on one quiet desktop against v3.8.2, twice each
 - **Save states of v3.8.0 to v3.8.2 load.**
 - **Ladders:** 424 passed, 0 failed, 2 expected failures on the die (Lite), and 531, 0 and 8 off it, no
   gate skipped; v3.8.2 had 412 / 0 / 2 and 510 / 0 / 7. One off-die gate failed in the run, against a
-  reference file from before this emulator's epoch 16, and passes against the new one. The core is held to
+  reference file from before this emulator's epoch 16, and passes against the new one. The ladders ran
+  before the last four RTL files changed. Those are not in the console that the ladder runs; the gates that
+  build them ran again, on both builds. The last change of all, to `nsfe.sv`, came after the runs of the whole
+  core; its own gate and the music scenario ran again with it. The core is held to
   367 golden stems, 1,724 artifacts, and `VERIFY=1` made them again byte for byte. Two of v3.8.2's 345
   stems moved, both with the epoch, and 22 are new.
 - **Bitstreams**, build date 261230. Headline: Fitter seed 1, +0.387 / +0.115 ns setup / hold,

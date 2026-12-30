@@ -2754,8 +2754,8 @@ run.
 | Race, window popped out | 60.1 → 60.1 | 0 → 0 | 0 → 0 | 4.46 → 4.57 |
 | Race, window popped out, load | 60.2 → 60.1 | 0 → 0 | 0 → 0 | 8.74 → 8.43 |
 
-Without load a frame costs 3 to 4% more in the program, of 16.6 ms that there are; under load
-it costs 0.5 to 4% less. The ghost was never hidden for being late.
+Without load a frame costs 2.5 to 3.6% more in the program, of 16.6 ms that there are; under load
+it costs 0.5 to 3.5% less. The ghost was never hidden for being late.
 
 #### The desktop program's turns
 

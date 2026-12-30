@@ -55,8 +55,8 @@ complete core; the phase table below is in the new order. The narrative for the 
 | Platform | DDR3 save states (four slots) and rewind; NTSC, PAL and Dendy; battery saves and FDS disk writes to `.sav` |
 | Input | Two pads, the Four Score, the Zapper, the Arkanoid controller, the Family BASIC keyboard, the Power Pad, the microphone; Game Genie cheats |
 | New in v3.8.0 | NSF playback, the Vs. UniSystem, the band-limited output option, the VRC7's FM, four-screen boards, Disk System saves that answer `00`, the power-on frame and what Reset leaves the PPU (Phase F4c and the carried fixes; `TASKS.md`, "v3.8.0") |
-| Since v3.8.2 | A reset, a save and a load wait for one another; every load starts with clean memory; a file cut short is refused; the Reset button leaves the CPU and the APU as a console's does |
-| New in v3.8.3 | The Konami VRC1 and the Sunsoft-3, NSFe files, NSF2's playback features, every side of a disk in the menu, a message for every refused disk and state; saves that a load, a state or a slow card could damage |
+| Since v3.8.2 | A reset, a save and a load wait for one another; every load starts with clean work RAM (every memory since v3.8.3); a file cut short is refused; the Reset button leaves the CPU and the APU as a console's does |
+| New in v3.8.3 | The Konami VRC1 and the Sunsoft-3, NSFe files, NSF2's playback features, every side of a disk in the menu, a message for every refused disk and state; fixes for saves that a load, a state or a slow card could damage |
 | Absent | The Vs. DualSystem, light gun and protection chips (`T-MISTER-VS-DUAL`, `-VS-GUN`, `-VS-PROTECTION`), planned for v3.8.4; the metadata of NSFe and NSF2; the EPSM |
 | CI | The module gates and the pinned-oracle rung-1 gates in CI; the full ladder runs from a frozen worktree, pooled (`T-MISTER-LADDER-PARALLEL`) |
 

@@ -2025,7 +2025,7 @@ starting another game while "Saving..." shows).
 |---|---|---|
 | Co-simulation ladder, on-die (`RustyNES_Lite`), passed / failed / expected failures | 412 / 0 / 2 | **424 / 0 / 2** |
 | Co-simulation ladder, off-die (`RustyNES`, `USE_SDRAM=1`) | 510 / 0 / 7 | **531 / 0 / 8** |
-| Gates in those totals run apart from the main run | none, and none skipped | one off-die gate, which failed against a golden from before epoch 16 and passes against the new one; none skipped |
+| Gates in those totals run apart from the main run | none, and none skipped | one off-die gate, which failed against a golden from before epoch 16 and passes against the new one; none skipped. The four RTL files that changed after the ladders are not in their console; the gates that build them ran again, after the last change (`nsfe.sv`) those for music files |
 | Mutants | 550 rows in 17 tables, all caught | **683 rows in 20 tables.** The rows new or changed since v3.8.2 were run, and every one that a gate can catch is caught; those marked equivalent stand in the tables with the reason. The older rows were last run for earlier releases: the whole list was not run for v3.8.3 |
 | Disk System saves with the real BIOS | 16 runs on 15 disks, 0 failed, in each of the two simulated memory configurations | **16 runs on 15 disks, 0 failed**, on the final RTL; of the shipped builds only the headline one runs disks |
 | Golden reproduction (`VERIFY=1`) | 345 of 345 stems, 1,613 artifacts | **367 of 367 stems, 1,724 artifacts**, of this emulator's epoch 16, at `710274a9`; the sibling's v3.8.3 release moves its pin from there to this repository's v3.8.3 release commit |
