@@ -284,7 +284,7 @@
     <text x="914.5" y="92.0" style="font-family:'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif;font-size:11.5px;font-weight:700;letter-spacing:0px;fill:#FFFFFF;opacity:1">v3.8.3 &quot;Straightedge&quot;</text>
     <rect x="1046.9" y="50.0" width="98.3" height="56.0" style="fill:#1A4475;fill-opacity:1;stroke:#FFFFFF;stroke-width:1.1;stroke-dasharray:none"/>
     <text x="1055.9" y="73.5" style="font-family:'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif;font-size:9.5px;font-weight:400;letter-spacing:1px;fill:#D3D8E0;opacity:1">DATE</text>
-    <text x="1055.9" y="92.0" style="font-family:'DejaVu Sans Mono', Menlo, Consolas, 'Liberation Mono', monospace;font-size:12.5px;font-weight:700;letter-spacing:0.5px;fill:#FFFFFF;opacity:1">DATE</text>
+    <text x="1055.9" y="92.0" style="font-family:'DejaVu Sans Mono', Menlo, Consolas, 'Liberation Mono', monospace;font-size:12.5px;font-weight:700;letter-spacing:0.5px;fill:#FFFFFF;opacity:1">2026-12-30</text>
     <rect x="1145.2" y="50.0" width="98.8" height="56.0" style="fill:#1A4475;fill-opacity:1;stroke:#FFFFFF;stroke-width:1.1;stroke-dasharray:none"/>
     <text x="1154.2" y="73.5" style="font-family:'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif;font-size:9.5px;font-weight:400;letter-spacing:1px;fill:#D3D8E0;opacity:1">LICENSE</text>
     <text x="1154.2" y="92.0" style="font-family:'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif;font-size:12.5px;font-weight:700;letter-spacing:0px;fill:#FFFFFF;opacity:1">GPL-3.0-only</text>

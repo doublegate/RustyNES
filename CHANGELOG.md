@@ -25,7 +25,7 @@ cycle-accurate core later replaced.
 
 **Contents, by release line** (newest first; each version links to its section):
 
-- **v3.8.x:** [3.8.2](#382---2026-12-27---fairlead-ghost-races-that-keep-their-speed-and-draw-a-ghost-only-when-something-says-who-the-player-is-save-states-and-cheats-without-an-achievements-login-saves-that-come-back-after-a-movie-breakpoints-and-hd-packs-that-work-emulation-epoch-15-and-a-mister-core-in-which-a-reset-or-a-load-no-longer-spoils-a-save) · [3.8.1](#381---2026-12-23---whetstone-a-remediation-release-the-web-demo-draws-in-chrome-a-slightly-faster-core-with-the-same-output-the-handbook-on-zensical-with-zoomable-figures-figures-that-follow-the-page-theme-and-the-mister-cores-known-defects-of-v380-fixed-in-two-rebuilt-bitstreams) · [3.8.0](#380---2026-12-20---slipstream-race-a-recorded-run-as-a-ghost-same-seed-and-daily-challenges-43-more-mapper-families-for-265-the-vrc7s-fm-sound-four-screen-cartridges-the-web-version-keeps-your-save-gpl-version-3-only-and-emulation-epoch-14)
+- **v3.8.x:** [3.8.3](#383---2026-12-30---straightedge-accuracy-tests-that-can-fail-and-the-four-programs-they-had-hidden-progress-that-is-no-longer-lost-on-the-desktop-in-the-browser-on-phones-and-in-retroarch-boards-that-follow-their-pages-emulation-epoch-16-and-a-mister-core-with-three-more-boards-and-nsfe-music) · [3.8.2](#382---2026-12-27---fairlead-ghost-races-that-keep-their-speed-and-draw-a-ghost-only-when-something-says-who-the-player-is-save-states-and-cheats-without-an-achievements-login-saves-that-come-back-after-a-movie-breakpoints-and-hd-packs-that-work-emulation-epoch-15-and-a-mister-core-in-which-a-reset-or-a-load-no-longer-spoils-a-save) · [3.8.1](#381---2026-12-23---whetstone-a-remediation-release-the-web-demo-draws-in-chrome-a-slightly-faster-core-with-the-same-output-the-handbook-on-zensical-with-zoomable-figures-figures-that-follow-the-page-theme-and-the-mister-cores-known-defects-of-v380-fixed-in-two-rebuilt-bitstreams) · [3.8.0](#380---2026-12-20---slipstream-race-a-recorded-run-as-a-ghost-same-seed-and-daily-challenges-43-more-mapper-families-for-265-the-vrc7s-fm-sound-four-screen-cartridges-the-web-version-keeps-your-save-gpl-version-3-only-and-emulation-epoch-14)
 - **v3.7.x:** [3.7.6](#376---2026-12-19---readback-a-bug-fix-release-famicom-disk-system-games-can-save-to-their-disk-the-default-sound-has-its-bass-back-fixes-across-scripting-debugging-and-hd-packs-and-emulation-epoch-13) · [3.7.5](#375---2026-12-18---sideband-the-epsm-a-pure-rust-ymf288-with-six-fm-channels-three-ssg-channels-and-six-drums-from-the-users-rhythm-rom-a-faster-aligned-linux-binary-and-emulation-epoch-12) · [3.7.4](#374---2026-12-14---mosaic-the-2026-12-synthesis-in-five-waves-the-tengen-rambo-1-at-65-of-65-mmc5-audio-on-its-own-frame-clock-a-21-ms-open-bus-decay-five-mapper-families-for-222-in-all-three-famicom-input-devices-lua-scripts-in-the-debugger-and-emulation-epoch-11) · [3.7.3](#373---2026-12-10---hallmark-accuracycoin-re-synced-to-upstream-a4807f1-and-still-passed-147-of-147-owner-only-config-backups-on-unix-whenever-the-settings-change-and-the-mister-cores-end-of-head-fds-finding-refuted) · [3.7.2](#372---2026-12-10---welcome-nine-contributed-mapper-families-217-in-all-a-bare-desktop-launch-with-the-settings-file-backed-up-rust-11001-and-the-mister-cores-fds-and-save-edges) · [3.7.1](#371---2026-11-15---imprint-every-file-labelled-with-its-holder-and-licence-the-notices-the-apps-owe-the-mister-cores-fds-and-battery-save-fixes-and-a-fresh-spectator-id-per-hosted-match) · [3.7.0](#370---2026-11-10---spindle-the-famicom-disk-system-on-the-mister-core-spectators-through-the-hosted-relay-desync-forensics-and-live-rom-patching)
 - **v3.6.x:** [3.6.2](#362---2026-11-06---latchkey-the-latest-accuracycoin-147-of-147-and-rad-racers-stray-tiles-corrected) · [3.6.1](#361---2026-11-05---threshold-every-dependency-at-its-newest-the-mmc5s-fetch-window-ended-where-rendering-ends-and-mister-save-states-tied-to-their-region) · [3.6.0](#360---2026-10-28---octave-the-noise-channel-at-its-documented-pitch-pal-and-dendy-at-full-speed-on-the-mister-core-a-source-level-debugger-audio-stems-and-nsf-ripping-and-libretro-core-options-v2)
 - **v3.5.x:** [3.5.1](#351---2026-10-23---reprise-the-mmc5-outside-rendering-in-both-cores-and-the-v350-reviews-residue) · [3.5.0](#350---2026-10-22---chorus-creator-tools-the-full-movie-input-stream-lua-websockets-and-shared-memory-an-mcp-server-speedrun-timing-and-dump-checks-and-the-mister-cores-mmc5-vrc6-namco-163-vrc7-and-bandai-fcg-boards-off-the-die)
@@ -68,6 +68,8 @@ cycle-accurate core later replaced.
 Each release section opens with a theme in its heading, and the longest ones with an **In brief** paragraph; its entries follow under Keep a Changelog headings in this order: Added, Changed, Deprecated, Removed, Fixed, Security, Known issues, with any section of its own (the MiSTer core, Verified, Notes and the like) where the release put it.
 
 ## [Unreleased]
+
+## [3.8.3] - 2026-12-30 - "Straightedge" (accuracy tests that can fail and the four programs they had hidden, progress that is no longer lost on the desktop, in the browser, on phones and in RetroArch, boards that follow their pages, emulation epoch 16, and a MiSTer core with three more boards and NSFe music)
 
 **In brief.** A release about checking what we measure against. 41 of our accuracy tests could not
 fail, and behind them and a picture nobody had read, four test programs did fail; they are
@@ -113,6 +115,19 @@ races and netplay partners of v3.8.2 and earlier are refused, with the reason.
   not written over.
 - Disk System: the envelopes run four times as fast while the wave is halted (`$4083` bit 7). This
   follows loopy's measurement of 2019 on the hardware; we have no recording that confirms it.
+
+### Performance
+
+Measured on one quiet desktop against v3.8.2, twice each
+([performance.md](docs/performance.md#v383-release-against-v382)).
+
+- Races and plain play hold 60 frames a second with 20 busy processes beside them, without a time drop
+  or a gap in the sound.
+- The core as RetroArch runs it takes 0.0 to 1.7 % more time a frame. A turn of the desktop program
+  takes between 1.6 % less and 0.3 % more on the bench, and a frame up to 4 % more in the running
+  program without load.
+- The Linux download is built with a profile of the emulator where that build passes its three
+  checks at the release. In two trial runs it was 16 to 22 % faster than the plain build.
 
 ### Removed
 
@@ -335,7 +350,12 @@ races and netplay partners of v3.8.2 and earlier are refused, with the reason.
   stems moved, both with the epoch, and 22 are new.
 - **Bitstreams**, build date 261230. Headline: Fitter seed 1, +0.387 / +0.115 ns setup / hold,
   28,779 ALMs, 197 M10K, 52 DSP, md5 `ad15fea0aa32f2de54a16a964560cb34`. Lite: seed 8, +0.270 /
-  +0.109 ns, 24,841 ALMs, 476 M10K, 37 DSP, md5 `f283d2e60cf045ff7a8973914f5e4046`.
+  +0.109 ns, 24,841 ALMs, 476 M10K, 37 DSP, md5 `f283d2e60cf045ff7a8973914f5e4046`. Each was compiled
+  twice to the same bytes.
+- **Deliberate faults:** the core has 683 rows of them in 20 tables. Those new or changed since v3.8.2
+  were run, and every one that a gate can catch is caught; one that changes nothing stands in its table
+  with the reason. The older rows were last run for earlier releases.
+- **Disk System saves with the real BIOS:** 16 runs on 15 disks, 0 failed.
 
 ### Known issues
 

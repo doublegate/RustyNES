@@ -15,7 +15,9 @@ Set quantitative performance targets, identify expected hot paths, and lay out t
 
 <a id="where-it-stands-at-v381"></a>
 
-## Where it stands at v3.8.2
+<a id="where-it-stands-at-v382"></a>
+
+## Where it stands at v3.8.3
 
 ![Blueprint of RustyNES performance at v3.8.0: frame cost from the v2.7.0 table (nestest 3.950 ms fast and 4.458 ms exact, flowing_palette 2.654 and 2.672 ms) against a 16.639 ms NTSC frame and the 10 ms CI ceiling; where a frame goes at v2.3.1 (PPU 52.1%, APU 18.7%, CPU 10.1%, bus 9.9%, std 6.7%, mappers 2.5%); the five measurement rules; v3.8.0 instructions +0.30% to +0.78%; the CI gates](images/performance/performance-blueprint.png)
 
@@ -40,10 +42,11 @@ not in absolute time:
 | v3.8.0 | `ab_check.sh` against v3.7.6, twice, on an idle host | `flowing_palette_fast` reproduces at +1.83% and +1.70%; no result on the other three | [v3.8.1 S4.14](#v381-s414-v380-against-v376-ab_checksh-twice-on-an-idle-host-t-perf-wallclock-380-decision-one-reproduced-slowdown) |
 | v3.8.1 | two byte-identical core changes against their base commit, twice | `full_frame` 0.6% to 3.5% faster natively; the core alone 3.6% to 3.9% faster in WebAssembly under node; no difference a browser could show | [v3.8.1 hot paths](#v381-the-cores-hot-paths-for-the-browser-build-t-core-hotpath-v381-decision-two-adopted-seven-rejected) |
 | v3.8.2 | the release against v3.8.1 on an idle machine, twice; ghost races in the real program | races hold 60 fps under load, where v3.8.1 fell to 54; the core as RetroArch runs it +0.4% to +2.4% time; in the desktop program an ordinary game costs the core 7% to 9% fewer instructions, one with an HD pack 7% to 8% more | [v3.8.2 release](#v382-release-against-v381) |
+| v3.8.3 | the release's code against v3.8.2 on a quiet machine, twice; ghost races in the real program | races and plain play hold 60 fps, under load too; the core as RetroArch runs it +0.0% to +1.7% time; a turn of the desktop program -1.6% to +0.3% | [v3.8.3 release](#v383-release-against-v382) |
 
 v3.8.1 as a whole has not been timed against v3.8.0 or v3.7.6; those are the
 increments, not a sum. v3.8.2 is the first release since v3.7.5 that was timed as a whole
-against the one before it on an idle machine.
+against the one before it on an idle machine; v3.8.3 is the second.
 
 So the core's frame cost is the v2.7.0 figure plus a few percent of growth: about
 4 ms a frame on that desktop, about a quarter of an NTSC frame.
@@ -2722,6 +2725,88 @@ tests do) or that input feels immediate. The Linux archive's extra profile-guide
 left out. A driver that looks at the race five times a second takes the emulator lock that
 often, in both builds alike.
 
+<a id="v383-release-against-v382"></a>
+
+### v3.8.3 release — against v3.8.2 on a quiet machine (races, frames, boards)
+
+2026-12-30, on the reference desktop (i9-10850K, RTX 3090, Linux, a 120 Hz display), with
+nothing else running: load at most 1.5 before each step. Everything was built beforehand, each
+commit with the compiler it pins (Rust 1.100.1 and 1.101.0): the figures compare the releases as
+they are built, and what the newer compiler did is in them and not told apart. The builds are `d26bd97e` (v3.8.2) and `98711456`, a branch commit that the
+squash merges leave off `main`; the release differs from it in the last review round of #864
+alone, which was not timed. Times are Criterion medians on four pinned processors, the
+reference, the candidate and the reference again as the control; each set twice.
+
+#### Ghost races in the real program: PASS
+
+`race_bench.py`, four runs in the order v3.8.2, v3.8.3, v3.8.3, v3.8.2, half of each with 20
+busy processes. Speed and cost are the mean of a build's two runs, drops and gaps its worse
+run.
+
+| Phase | Frames a second | Time drops | Sound gaps | Cost of a frame (ms) |
+| --- | --- | --- | --- | --- |
+| Plain play | 60.1 → 60.1 | 0 → 0 | 0 → 0 | 8.86 → 9.18 |
+| Plain play, load | 59.9 → 60.1 | 0 → 0 | 2 → 0 | 8.09 → 8.03 |
+| Race, window closed | 60.1 → 60.1 | 0 → 0 | 0 → 0 | 4.45 → 4.57 |
+| Race, window closed, load | 59.8 → 60.3 | 0 → 0 | 1 → 0 | 8.18 → 8.06 |
+| Race, window docked | 60.1 → 60.1 | 0 → 0 | 0 → 0 | 4.45 → 4.57 |
+| Race, window docked, load | 60.2 → 60.1 | 0 → 0 | 0 → 0 | 8.12 → 8.08 |
+| Race, window popped out | 60.1 → 60.1 | 0 → 0 | 0 → 0 | 4.46 → 4.57 |
+| Race, window popped out, load | 60.2 → 60.1 | 0 → 0 | 0 → 0 | 8.74 → 8.43 |
+
+Without load a frame costs 3 to 4% more in the program, of 16.6 ms that there are; under load
+it costs 0.5 to 4% less. The ghost was never hidden for being late.
+
+#### The desktop program's turns
+
+`frontend` set, feature `full`.
+
+| Row | v3.8.2 | v3.8.3 | Control |
+| --- | --- | --- | --- |
+| `turn_plain` | 4.47 and 4.49 ms | -1.0% and -1.6% | +1.0%, -0.3% |
+| `turn_run_ahead_1` | 8.98 and 8.99 ms | -0.8% and -1.4% | +0.2%, -0.3% |
+| `turn_race` | 4.50 and 4.50 ms | +0.3% and -1.1% | +0.2%, -0.2% |
+| `race_ghost_block` | 125.6 and 125.9 ms | +0.1% and -1.3% | -0.1%, +0.2% |
+
+These rows and the cost of a frame above do not agree in sign; both differences are small.
+
+#### The core
+
+`core` set, the default features: what the RetroArch core and the headless tools run.
+
+| Row | v3.8.2 | v3.8.3 | Control |
+| --- | --- | --- | --- |
+| `nestest` | 4.71 and 4.70 ms | +0.2% and +0.6% | -0.2%, +0.0% |
+| `flowing_palette` | 2.74 and 2.73 ms | +1.3% and +1.7% | +0.3%, +0.4% |
+| `nestest_fast` | 4.07 and 4.07 ms | +0.0% and +0.5% | +0.5%, +0.2% |
+| `flowing_palette_fast` | 2.72 and 2.72 ms | +1.0% and +1.4% | +0.6%, +0.2% |
+
+**The `shipped` set is not a comparison this time.** Its rows read 10 to 19% less, and the
+program did not become faster by that. Each build was timed by its own bench, and v3.8.2's had
+the per-pixel record for HD packs on, which the programs switch off while nothing reads it;
+since #858 the bench does the same (`T-BENCH-SHIPPED-TELEMETRY`).
+
+#### Reading a board, and the PPU alone
+
+`mapper_dispatch`, 1,024 reads a sample, and `ppu_throughput`, five seconds a row.
+
+| Read | NROM | MMC1 | MMC3 | MMC5 | M34 | FME-7 |
+| --- | --- | --- | --- | --- | --- | --- |
+| Registers and PRG-RAM | +15.1%, +16.5% | +13.6%, +13.7% | +8.9%, +8.2% | +5.9%, +6.2% | +21.6%, +21.6% | -2.7%, -2.2% |
+| PRG-ROM alone | +1.0%, +0.1% | +5.0%, +4.6% | **+37.1%, +36.3%** | +9.5%, +6.4% | -4.9%, -5.1% | +2.9%, +4.4% |
+
+The largest, 1.30 to 1.78 microseconds for 1,024 reads, is half a nanosecond a read. No row that
+draws whole frames shows it. The cause was not looked for. The PPU's three rows lie between -0.8%
+and +0.5%.
+
+#### What it does not show
+
+- What came from the code and what from the compiler. The plan had meant to time that apart.
+- No instructions were counted for the release, and the browser was not timed.
+- The Linux download is built with a profile where that build passes its checks at the release;
+  these figures are the plain build's.
+- One processor model.
+
 <a id="v382-release-against-v381"></a>
 
 ### v3.8.2 release — against v3.8.1 on an idle machine (races, frames, instructions, the browser)
@@ -3188,7 +3273,7 @@ four of those 3.87 ms turns, worked out here, not measured.)
 a frame at 120 Hz and all the while a game was paused. A redraw now keeps the last picture
 until another frame is captured or the picture shown changes (`App::composite_hd_frame`,
 `HdShown`, `HdSeen::taken`). Since v3.8.3 the capture holds the tile records and numbers too, one
-copy more for each frame shown while a pack is on or the HD-Pack Builder records; with neither,
+copy more for each frame produced while a pack is on or the HD-Pack Builder records; with neither,
 nothing is copied.
 
 What a redraw reads for it, it reads under the emulator lock (`hd_snapshot_cost_probe` in

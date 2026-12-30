@@ -2,7 +2,7 @@
 
 **Spec, not history.** Update this file in the same change as any behaviour
 change to `crates/rustynes-cosim` or the golden formats it emits. It describes
-the boundary as it stands at v3.8.2 "Fairlead". How each part of it was built,
+the boundary as it stands at v3.8.3 "Straightedge". How each part of it was built,
 release by release from v2.4.1 to v3.0.x, is in the frozen
 [`archive/mister-history-v2.5-to-v3.0.md`](archive/mister-history-v2.5-to-v3.0.md);
 per-release detail after that is in `CHANGELOG.md` and the release notes.
@@ -203,7 +203,9 @@ die and 531, 0, 8 off it, no gate skipped, at the sibling's RTL `5669831`. One o
 failed in the run against a golden from before epoch 16 and passes against the new one. The four RTL
 files that changed afterwards are not in the ladder's console; the gates that build them ran again,
 `emu-hps-gate` among them (25 of 25 scenario runs on the die, 33 of 33 off it, and blargg's 8 reset
-ROMs on both). `VERIFY=1` against this repository's epoch 16, at `710274a9`, reproduced all 367
+ROMs on both). `fds-bios-save-gate`, which saves on real disks with the real BIOS, passed all 16 runs
+on 15 disks. Of the 683 deliberate faults in 20 tables, the rows new or changed since v3.8.2 were
+run, and every one that a gate can catch is caught; the older rows were last run for earlier releases. `VERIFY=1` against this repository's epoch 16, at `710274a9`, reproduced all 367
 stems, 1,724 artifacts, byte for byte.
 Two of v3.8.2's 345 stems moved, both by this repository's corrections: `mapper19n163437` (bit 7
 of the Namco 163's `$5800`) and `fdsenvelope542` (the sound under `$4083` bit 7). 22 are new.

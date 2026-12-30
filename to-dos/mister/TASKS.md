@@ -3,10 +3,10 @@
 Legend: `[ ]` open · `[~]` in progress (built on a sibling branch, gates
 passing, not released) · `[x]` done
 
-> **Summary (v3.8.2).** Rungs 0 to 5 are closed, rung 7's banking
+> **Summary (v3.8.3).** Rungs 0 to 5 are closed, rung 7's banking
 > half is green, and rung 6 (hardware) is open: **no board has run any
-> bitstream** (ADR 0043). Phase F4c is released (sibling v3.8.0); v3.8.1 and v3.8.2,
-> below, fix the defects review found in it and before it. What is next: the v3.9.0 freeze (M29) and
+> bitstream** (ADR 0043). Phase F4c is released (sibling v3.8.0); v3.8.1 to v3.8.3,
+> below, fix the defects review found in it and before it, and v3.8.3 adds three boards and NSFe. What is next: the v3.9.0 freeze (M29) and
 > the board session (M16). Sprint
 > order: [`SPRINT_PLAN.md`](SPRINT_PLAN.md).
 
@@ -567,12 +567,13 @@ each, are in the sibling's `docs/audit-v3.8.3.md`. No board has run it.
       memory clear for a new game; `T-MISTER-FDS-MENU-SIDES`, `T-MISTER-OSD-REFUSAL-MESSAGES`,
       `T-MISTER-DIVIDERS`.
 - [x] **The gates that measured nothing** (sibling #114).
-- [~] **S3.4, S3.5 in part** (sibling #115): NSFe and NSF2 (`T-MISTER-NSFE-NSF2`), mappers 67,
+- [x] **S3.4, S3.5 in part** (sibling #115): NSFe and NSF2 (`T-MISTER-NSFE-NSF2`), mappers 67,
       75 and 151 (`T-MISTER-VS-BOARDS`).
-- [~] **The oracle's epoch 16** (sibling #115): two `$2007` accesses in a row, `$4083` bit 7, and
+- [x] **The oracle's epoch 16** (sibling #115): two `$2007` accesses in a row, `$4083` bit 7, and
       two board rules.
-- [ ] **S3.6**, the re-pin at the oracle's release commit, both ladders, the mutants, the seeds
-      and the pair.
+- [x] **S3.6**, the re-pin at the oracle's release commit, both ladders (424/0/2 and 531/0/8), the
+      seeds (1 off the die, 8 on it) and the pair, each build compiled twice to the same bytes.
+- [ ] All 683 mutant rows in one run. For v3.8.3 the new and changed ones were run.
 - [ ] Planned for v3.8.4: `T-MISTER-VS-DUAL`, `T-MISTER-VS-GUN`, `T-MISTER-VS-PROTECTION`,
       `T-MISTER-OFFDIE-PD-DMA`, `T-MISTER-MMC5-SAVE`, `T-MISTER-LOAD-FOLLOWUPS`,
       `T-MISTER-BENCH-ZERO-COUNTS`, `T-MISTER-FDS-WRITE-CORNERS` and `T-MISTER-SYNC-COLUMN`.

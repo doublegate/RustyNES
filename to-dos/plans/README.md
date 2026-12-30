@@ -19,7 +19,7 @@ README is the full historical index.
 | [`v3.8.0-plan.md`](v3.8.0-plan.md) | v3.8.0 "Slipstream": the residuals, and the rest of the console (MiSTer Phase F4c) | Cut 2026-12-20; release PR #800 |
 | [`v3.8.1-plan.md`](v3.8.1-plan.md) | v3.8.1 "Whetstone": the remediation release on v3.8.0 (the MiSTer FDS same-cycle races first, then the survey's fixes, figures and bot follow-ups) | Cut 2026-12-23 |
 | [`v3.8.2-plan.md`](v3.8.2-plan.md) | v3.8.2 "Fairlead": the ghost race made right (its speed, and no wrong ghost), and the two outside audits of both projects acted on | Cut 2026-12-27, released 2026-12-28 |
-| [`v3.8.3-plan.md`](v3.8.3-plan.md) | v3.8.3: accuracy tests that can fail, progress that cannot be lost, a second outside audit, and everything still open | In progress; "Straightedge" |
+| [`v3.8.3-plan.md`](v3.8.3-plan.md) | v3.8.3 "Straightedge": accuracy tests that can fail, progress that cannot be lost, a second outside audit, and everything still open | Cut 2026-12-30 |
 | [`v3.9.0-plan.md`](v3.9.0-plan.md) | v3.9.x: the freeze, distribution, the v4.0.0 preparation, and the hardware release | Next |
 | [`v3.x-hardware-verification-plan.md`](v3.x-hardware-verification-plan.md) | The SuperStation One core verified on hardware (the last v3.9.x) | Planned; no hardware has run any bitstream (ADR 0043) |
 | [`v4.0.0-plan.md`](v4.0.0-plan.md) | v4.0.0: the API major, and MiSTer parity | Planned |

@@ -4,14 +4,15 @@
 [`../docs/STATUS.md`](../docs/STATUS.md) (deliberately not repeated here: these
 lines named v1.8.8 until v2.7.6).
 
-## Summary (v3.8.2 "Fairlead", 2026-12-27)
+## Summary (v3.8.3 "Straightedge", 2026-12-30)
 
 This directory is the project's planning board. The forward work, with a
 stable ticket ID per item, is in [`ROADMAP.md`](ROADMAP.md); the plan for each
 release still ahead is in [`plans/`](plans/README.md); the MiSTer core's board
 is [`mister/`](mister/TASKS.md); everything delivered is kept, frozen, under
-[`archive/`](archive/README.md). Next after v3.8.2, the ghost race and audit
-release ([`plans/v3.8.2-plan.md`](plans/v3.8.2-plan.md)): the v3.9.x line (the
+[`archive/`](archive/README.md). Next after v3.8.3, the release about
+what we measure against ([`plans/v3.8.3-plan.md`](plans/v3.8.3-plan.md)): v3.8.4, with what it leaves
+open and a new audit; the v3.9.x line (the
 MiSTer RTL freeze, distribution, v4.0.0 preparation and the hardware release),
 then v4.0.0 (the remaining public enums `#[non_exhaustive]` and MiSTer feature
 parity), then the v4.x power-user and agents-and-scale lines.
@@ -33,7 +34,7 @@ parity), then the v4.x power-user and agents-and-scale lines.
 This directory holds the phase-and-sprint development history that produced
 RustyNES v1.0.0 (the cycle-accurate production core) and the long line of
 feature/platform releases built on top of it. The phases below are
-**delivered** — RustyNES ships, at v3.8.2, a cycle-accurate core
+**delivered** — RustyNES ships, at v3.8.3, a cycle-accurate core
 (AccuracyCoin 147/147 since v3.6.2's re-sync), **265 mapper families** (since v3.8.0), FDS, Vs./PC10, rollback netplay,
 RetroAchievements, TAS movie tooling, the performance + desktop-UX shell, the
 full v1.1.0 → v1.7.x feature set (Lua scripting, visual filters, the studio /
@@ -50,7 +51,8 @@ Android platform train), and from there through **`v2.0.0` "Timebase"** (the
 master-clock rewrite, ADR 0002), the v2.x accuracy, platform and audit lines,
 through **`v3.0.0` "Cornerstone"** (2026-10-06, the API major) and **`v3.1.0`
 "Bellwether"** (2026-10-08) and **`v3.2.0` "Confluence"** (2026-10-15), to the
-current release, **`v3.8.2` "Fairlead"** (2026-12-27), after
+current release, **`v3.8.3` "Straightedge"** (2026-12-30), after
+**`v3.8.2` "Fairlead"** (2026-12-27),
 **`v3.8.1` "Whetstone"** (2026-12-23) and **`v3.8.0` "Slipstream"** (2026-12-20).
 `to-dos/ROADMAP.md` and `docs/STATUS.md` carry the current state; this file's
 v1.8.x-era sections below are kept as history. Version markers in the

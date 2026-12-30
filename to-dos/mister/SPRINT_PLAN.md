@@ -1,8 +1,8 @@
 # RustyNES MiSTer core — sprint plan
 
-> **Summary (v3.8.2).** M21 to M27 are released (sibling v3.1.0 to
+> **Summary (v3.8.3).** M21 to M27 are released (sibling v3.1.0 to
 > v3.7.0; M23 slipped to v3.4.0), and M28, Phase F4c, in the sibling's v3.8.0
-> (dated 2026-12-20, published 2026-12-21); v3.8.1 and v3.8.2 are fix releases with no
+> (dated 2026-12-20, published 2026-12-21); v3.8.1 to v3.8.3 have no
 > sprint of their own here. Next: M29, the RTL feature freeze (v3.9.0), then
 > M16, the board session, on the frozen pair, M20, the contribution decision,
 > and M30, feature parity, at v4.0.0. **No hardware has run any bitstream**

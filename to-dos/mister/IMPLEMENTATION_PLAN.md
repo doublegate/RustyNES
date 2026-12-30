@@ -1,6 +1,6 @@
 # RustyNES MiSTer core — implementation plan
 
-> **Summary (v3.8.2).**
+> **Summary (v3.8.3).**
 >
 > | Phase | Slot | Status |
 > |---|---|---|
@@ -8,7 +8,7 @@
 > | F1 (cheap breadth) | v3.2.0 | Released (sibling v3.2.0) |
 > | F2 (memory platform) | v3.3.0 | Released in sibling v3.4.0 |
 > | F3 (big boards, audio) | v3.4.0-v3.5.0 | Released (sibling v3.4.0, v3.5.0); the VRC7's FM moved to F4c |
-> | F4 (region and media) | v3.6.0-v3.8.0 | F4a and F4b released (sibling v3.6.0, v3.7.0); F4c released (sibling v3.8.0, dated 2026-12-20, published 2026-12-21); v3.8.1 and v3.8.2 fix the defects review found in it and before it |
+> | F4 (region and media) | v3.6.0-v3.8.0 | F4a and F4b released (sibling v3.6.0, v3.7.0); F4c released (sibling v3.8.0, dated 2026-12-20, published 2026-12-21); v3.8.1 to v3.8.3 fix the defects review found in it and before it |
 > | Freeze | v3.9.0 | Next |
 > | H (hardware) | the last v3.9.x | Planned; no board has run any bitstream |
 > | Parity | v4.0.0 | Planned |
@@ -37,7 +37,7 @@ the end of v3.9.x**, after every feature phase, so the board verifies the most
 complete core; the phase table below is in the new order. The narrative for the hardware release is
 [`v3.x-hardware-verification-plan.md`](../plans/v3.x-hardware-verification-plan.md).
 
-### Where the core actually is (v3.8.2; the features are v3.8.0's)
+### Where the core actually is (v3.8.3)
 
 <!-- Present tense, so it goes stale silently. Update it in the same change as
      the thing it describes, or delete the row. Source for every row: the

@@ -56,7 +56,7 @@ test, the test is named; the tests are the spec.
   frontend accepts v0. Keys never change once shipped; the v3.5.0 key,
   `rustynes_four_score` (`disabled|enabled`), keeps its v0 string byte for
   byte (`core_options_v2_with_a_v0_fallback_keep_every_key`).
-  The table at v3.8.2 (`OPTIONS` in `options.rs`, 16 entries, in menu order):
+  The table at v3.8.3 (`OPTIONS` in `options.rs`, 16 entries, in menu order):
 
   | Key | Category | Values (default first) | Since |
   | --- | --- | --- | --- |
