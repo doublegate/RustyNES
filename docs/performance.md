@@ -3188,7 +3188,8 @@ four of those 3.87 ms turns, worked out here, not measured.)
 a frame at 120 Hz and all the while a game was paused. A redraw now keeps the last picture
 until another frame is captured or the picture shown changes (`App::composite_hd_frame`,
 `HdShown`, `HdSeen::taken`). Since v3.8.3 the capture holds the tile records and numbers too, one
-copy more for each frame shown while a pack is on; nothing is copied without one.
+copy more for each frame shown while a pack is on or the HD-Pack Builder records; with neither,
+nothing is copied.
 
 What a redraw reads for it, it reads under the emulator lock (`hd_snapshot_cost_probe` in
 `app.rs`, per redraw):

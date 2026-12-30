@@ -1752,6 +1752,31 @@ fn a_two_chip_buffer_read_before_the_first_frame_is_no_text() {
     }
 }
 
+/// Every save comes back, the one that is what an erased chip holds included, which is also
+/// how the core marks a half that the frontend has not filled (review on #864).
+#[test]
+fn a_two_chip_save_of_any_bytes_comes_back() {
+    let _frontend = frontend();
+    for rom in [two_chip_rom(0), two_chip_rom(4)] {
+        for save in [0x00u8, 0x5A, 0xFE, 0xFF] {
+            assert!(load(rom, true));
+            run_frame();
+            two_chip_buffer()[0x2000..].fill(save);
+            run_frame();
+            for start in 0..3 {
+                let srm = two_chip_buffer().to_vec();
+                unload();
+                assert!(load(rom, true));
+                two_chip_buffer().copy_from_slice(&srm);
+                run_frame();
+                let now = &two_chip_buffer()[0x2000..];
+                assert_eq!(now, [save; 0x2000], "start {start}");
+            }
+            unload();
+        }
+    }
+}
+
 /// An SZROM's `.srm` from before v3.8.3 has the save in its first half and zeros behind it.
 /// One of today's looked the same while the game had saved nothing, with the first chip's
 /// scratch bytes, which the next start then took for the save (review on #863).

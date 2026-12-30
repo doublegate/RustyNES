@@ -3749,7 +3749,7 @@ overclock is recorded as set and replayed with it. Since
 v3.8.3 it says which header format the board came from, whether an EPSM is attached and
 how much of the RAM keeps its contents: one body under two such headers had passed for one
 machine. Bit 7 of its last byte announces them, so older files read as before and say
-nothing about them.
+nothing about them. CHR-RAM that keeps its contents is announced by bit 6, where there is some.
 
 - **Playback applies the options before frame 0** (`Movie::seek_to_start`), so
   the replay does not depend on the player's settings, and the desktop and mobile

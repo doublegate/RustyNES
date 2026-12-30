@@ -76,10 +76,17 @@ fn copy_to(
     mine: &[u8],
     write: impl Fn(&Path, &[u8]) -> io::Result<()>,
 ) -> io::Result<()> {
-    std::fs::File::create_new(path)?;
+    let mut reserve = std::fs::OpenOptions::new();
+    reserve.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut reserve, 0o600);
+    reserve.open(path)?;
     write(path, mine).inspect_err(|_| {
-        // Nothing was in it but the name.
-        let _ = std::fs::remove_file(path);
+        // The name alone is given back. A writer that fails behind its rename has left the
+        // whole copy, which another program may have found by now.
+        if std::fs::metadata(path).is_ok_and(|file| file.len() == 0) {
+            let _ = std::fs::remove_file(path);
+        }
     })
 }
 
@@ -147,6 +154,15 @@ mod tests {
         let full = |_: &Path, _: &[u8]| Err(io::Error::other("full"));
         assert!(copy_to(&path, &[1], full).is_err());
         assert!(!path.exists(), "the name is free again");
+        // A writer can fail behind its rename. The copy is whole then, and another program may
+        // have counted on it (review on #864).
+        let late = |path: &Path, bytes: &[u8]| {
+            put(path, bytes)?;
+            Err(io::Error::other("the folder could not be synced"))
+        };
+        assert!(copy_to(&path, &[1], late).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), [1]);
+        std::fs::remove_file(&path).unwrap();
         copy_to(&path, &[1], put).unwrap();
         assert!(copy_to(&path, &[2], put).is_err());
         assert_eq!(std::fs::read(&path).unwrap(), [1]);
