@@ -123,20 +123,27 @@ class CloudConflictTest {
         assertSame(Opened.None, answer(Opened.None, null))
     }
 
-    /** A numbered slot can be saved while the question stands. */
+    /** Not settled speaks for itself where the question comes again. */
     @Test
-    fun a_slot_that_was_saved_since_the_question_is_not_replaced() {
-        val asked = byteArrayOf(8)
-        assertTrue(mayReplaceSlot(byteArrayOf(8), asked))
-        assertFalse(mayReplaceSlot(byteArrayOf(9), asked))
-        assertFalse("removed", mayReplaceSlot(null, asked))
-        assertFalse("the automatic one", mayReplaceSlot(asked, null))
+    fun an_open_choice_is_told_once() {
+        assertEquals(null, Chosen.YES.notice)
+        for ((again, later) in listOf(false to false, true to false, false to true)) {
+            val open = !again && !later
+            assertEquals(R.string.notice_choice_not_settled.takeIf { open }, Chosen.NOT_SETTLED.toldOf(again, later))
+            assertEquals(null, Chosen.YES.toldOf(again, later))
+        }
+    }
+
+    /** Only the automatic state goes to the cloud, and nothing of it is written here past the game. */
+    @Test
+    fun the_numbered_slots_stay_on_the_device() {
         val play = File("src/play/java/com/doublegate/rustynes/CloudSave.kt").readText()
-        val resolve = play.substringAfter("fun resolveConflict(")
-        assertEquals("one place writes", 2, play.split("SaveStateStore.save(").size)
-        assertTrue(resolve.indexOf("if (manual && mayWrite()) {") in 0..<resolve.indexOf("SaveStateStore.save("))
-        assertTrue("before anything is settled", resolve.indexOf("!mayWrite()") in 0..<resolve.indexOf(".keep("))
-        assertTrue("fun mayWrite() = !keepLocal && mayReplaceSlot(" in resolve)
+        assertTrue("rns." + "$" + "sha.$" + "{SaveStateStore.AUTO_SLOT}" in play)
+        assertFalse("SaveStateStore.save(" in play)
+        assertFalse("SaveStateStore.load(" in play)
+        val app = File("src/main/java/com/doublegate/rustynes/MainActivity.kt").readText()
+        assertEquals("one place sends", 2, app.split("cloudSave.pushSlot(").size)
+        assertFalse("cloudSave" in app.substringAfter("onSlotSaved = {").substringBefore("onDismiss ="))
     }
 
     /** The two phones of the document: both played offline, the other one was first to send. */
@@ -159,9 +166,10 @@ class CloudConflictTest {
         assertTrue("SnapshotsClient.RESOLUTION_POLICY_MANUAL)" in play)
         assertEquals("no other policy", 1, Regex("SnapshotsClient.RESOLUTION_POLICY_").findAll(play).count())
         assertTrue("settleChoice(opened, chosen" in play.substringAfter("fun resolveConflict("))
-        // The automatic push changes nothing where there are two.
+        // The push changes nothing where there are two.
         val push = play.substringAfter("fun pushSlot(").substringBefore("fun pullSlot(")
-        val two = push.substringAfter("if (push != null && opened is Opened.Two) {").substringBefore("} else {")
+        val two = push.substringAfter("is Opened.Two -> {").substringBefore("}")
         assertTrue("opened.copies.leave()" in two && "onDone(Sent.REFUSED)" in two)
+        assertTrue(push.indexOf("!push.mayReplace(there)") in 0..<push.indexOf(".writeBytes("))
     }
 }

@@ -105,12 +105,16 @@ final class FdsDiskSaver: @unchecked Sendable {
     /// or if the last write of `sha` failed. `wait` false is the periodic tick
     /// (the write is queued and this returns at once); `wait` true is a session
     /// ending, which returns only after the write is done.
-    func flush(_ core: EmulatorCore, sha: String, to url: URL, wait: Bool) {
+    /// `onWritten` is called on this saver's queue after the write, if there is one, with the
+    /// error if it failed (v3.8.3).
+    func flush(
+        _ core: EmulatorCore, sha: String, to url: URL, wait: Bool, onWritten: @escaping @Sendable (Error?) -> Void
+    ) {
         if wait { queue.sync {} } // an earlier queued write finishes and records first
         guard !isKeptOut(sha), core.diskIsDirty || needsRetry(sha) else { return }
         core.clearDiskDirty()
         let bytes = core.diskImageBytes()
-        let job = { self.write(bytes, sha: sha, to: url) }
+        let job = { onWritten(self.write(bytes, sha: sha, to: url)) }
         if wait {
             queue.sync(execute: job)
         } else {
@@ -119,17 +123,17 @@ final class FdsDiskSaver: @unchecked Sendable {
     }
 
     /// Runs on `queue`.
-    private func write(_ bytes: Data, sha: String, to url: URL) {
-        let ok: Bool
+    private func write(_ bytes: Data, sha: String, to url: URL) -> Error? {
+        var failure: Error?
         do {
             try DurableWrite.write(bytes, to: url)
-            ok = true
         } catch {
-            ok = false
+            failure = error
             NSLog("%@", "RustyNES: FDS disk save failed: \(error)")
         }
         lock.lock()
-        if ok { retry.remove(sha) } else { retry.insert(sha) }
+        if failure == nil { retry.remove(sha) } else { retry.insert(sha) }
         lock.unlock()
+        return failure
     }
 }

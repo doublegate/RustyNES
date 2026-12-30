@@ -625,6 +625,7 @@ mod tests {
         }
         assert!(files.len() > 40, "{} files", files.len());
         let mut found = Vec::new();
+        let has_word = crate::dialogs::has_word;
         for file in files {
             let text = std::fs::read_to_string(&file).expect("text");
             let production = text.split("\n#[cfg(test)]\nmod ").next().expect("one");
@@ -656,8 +657,6 @@ mod tests {
                 }
                 if [
                     "OpenOptions::new(",
-                    "rfd::",
-                    "dialogs::",
                     "config.save()",
                     "fs::write(",
                     "File::create(",
@@ -673,6 +672,7 @@ mod tests {
                 ]
                 .iter()
                 .any(|w| code.contains(w))
+                    || ["rfd", "dialogs"].iter().any(|w| has_word(code, w))
                 {
                     let name = file.file_name().expect("a file").to_string_lossy();
                     found.push(format!("{name}:{}: {}", n + 1, line.trim()));

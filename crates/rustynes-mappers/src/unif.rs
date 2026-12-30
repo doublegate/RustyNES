@@ -120,7 +120,12 @@ pub fn board_to_mapper(board: &str) -> Option<u16> {
 /// rather than stored in that struct, whose public fields cannot change before
 /// v4.0.0.
 fn resolve_board(board: &str) -> Option<(u16, u8)> {
-    let submapper = |name: &str| u8::from(matches!(name, "8237A" | "NINA-001" | "NINA-002"));
+    let submapper = |name: &str| {
+        u8::from(matches!(
+            name,
+            "8237A" | "NINA-001" | "NINA-002" | "AVE-NINA-01" | "AVE-NINA-02"
+        ))
+    };
     let find = |name: &str| lookup_board(name).map(|mapper| (mapper, submapper(name)));
     // Strip the NUL terminator(s) first, THEN trim — otherwise trailing
     // whitespace hidden behind a `\0` (e.g. "NES-NROM \0") would survive.

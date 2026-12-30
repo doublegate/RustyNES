@@ -230,6 +230,18 @@ class BatterySaver(
         }
     }
 
+    /**
+     * [flushIfChanged], and [wrote] with its failure, or with null when the file has what was
+     * read. Under the same lock, so that the last report is of the last write; and without one
+     * where a later session of the game has the file, for what was read is not in it.
+     */
+    fun flush(wrote: (Throwable?) -> Unit, read: () -> ByteArray) = synchronized(lock) {
+        var current: ByteArray? = null
+        val failure = runCatching { flushIfChanged { read().also { current = it } } }.exceptionOrNull()
+        val stored = current?.let { last?.contentEquals(it) } == true && !turns.isPast(file.absoluteFile.path, turn)
+        if (failure != null || stored) wrote(failure)
+    }
+
     /** Claim the periodic-flush slot; false while one is already running. */
     fun tryBegin(): Boolean = busy.compareAndSet(false, true)
 

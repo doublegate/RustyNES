@@ -99,7 +99,7 @@ class LocalNetworkAccessTest {
         assertTrue(src.contains("LocalNetworkAccess.Outcome.PROCEED -> action?.invoke()"))
         // A refusal is shown in the sheet: `status` is drawn only on the idle screen.
         val refused = src.substringAfter("LocalNetworkAccess.Outcome.REFUSED -> {").substringBefore("}")
-        assertTrue(refused, refused.contains("npNotice = status"))
+        assertTrue(refused, refused.contains("npNotice = context.getString(R.string.netplay_local_network_refused)"))
         assertTrue(src.contains("notice = npNotice,"))
     }
 

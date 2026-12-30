@@ -580,7 +580,8 @@ Each has a test in `crates/rustynes-mappers/tests/board_rules_v3_8_3.rs`.
   what an NES 2.0 header states). Only its first 8 KiB could be reached.
 - **UNIF:** `MIRR` 3 is one screen, not four; the multicarts of mappers 12, 37, 45, 47,
   114, 121, 182, 197 and 215 are not given RAM where they have a register or nothing;
-  `TKSROM` is mapper 118, and `NINA-001` and `-002` submapper 1 of mapper 34.
+  `TKSROM` is mapper 118, and `NINA-001` and `-002`, also as `AVE-NINA-01` and `-02`,
+  submapper 1 of mapper 34.
 - **The MMC5's CHR bank registers** (`$5120-$512B`) are ten bits wide and put together
   at the write, by the CHR mode then active ("When writing to these registers, all 10 bits
   are written. The [...] source of the bits depends on the active CHR mode"). A later
@@ -1170,7 +1171,8 @@ So bank 1 is the save, and bank 0 is volatile: it powers on as other volatile RA
 in no save file (`Mmc1::with_one_battery_chip`).
 
 - **Which bit selects the bank.** On a SOROM, which has 8 KiB of CHR, bit 3 of the CHR
-  register in use; on an SZROM, with 16 to 64 KiB, bit 4. Until v3.8.3 the second bank of an
+  register in use; on an SZROM, with 16 to 64 KiB, bit 4, which is then no line of the CHR (it
+  shows only with 24 or 48 KiB). Until v3.8.3 the second bank of an
   SZROM could not be reached at all. (kevtris gives a SOROM bit 4 in 4 KiB CHR mode. The
   wiki's pinout has the RAM's line on the same MMC1 output in both modes, which is bit 3, and
   that is what is built.)
@@ -1197,7 +1199,9 @@ in no save file (`Mmc1::with_one_battery_chip`).
   bank 0's bytes never get there: with them, the file of an SZROM game that has saved nothing
   looked like one of v3.8.2, whose first half is the save. A shorter `.srm`, 8 KiB from another
   program, goes into bank 1: the core marks the second half before the load and sees whether
-  the file reached it (`two_chips.rs`).
+  the file reached it (`two_chips.rs`). The mark is an erased chip, `$FF`, since a frontend that
+  leaves before the first frame writes it into the `.srm`. So a v3.8.2 file whose second half is
+  `$FF` from end to end is read as one that did not reach it.
 - **Save states** of before load. An SZROM's has the state version 3 now; one of version 2
   gives both banks what bank 0 had, which is what its program saw in both.
 
@@ -2449,7 +2453,7 @@ The player does what `nesdev_wiki/NSF.xhtml` asks, since v3.8.0 in all of these:
 | FDS tunes: `$6000-$DFFF` is RAM; `$5FF6` and `$5FF7` bank `$6000-$7FFF` and start from `$076` and `$077` | Done, as bankswitched RAM; see below. A new song starts from the file again |
 | `$8000-$FFFF` is read-only on other tunes, and `$5FF8-$5FFF` are write-only | Done. A program that loads below `$8000` is in RAM there, and can be written to (v3.8.3) |
 | Several expansion chips: "many NSF players only support the lowest address, which avoids these conflicts" | Each has the addresses the page lists and no mirrors (v3.8.3); a chip alone keeps its mirrors |
-| `NSFe`, `RATE`: the play speeds for NTSC, PAL and Dendy | Done (v3.8.3); it was ignored. No tune runs on a Dendy |
+| `NSFe`, `RATE`: the play speeds for NTSC, PAL and Dendy | Done (v3.8.3); it was ignored. Of two chunks the last counts. No tune runs on a Dendy |
 | `NSFe`, `BANK`: "If the bank chunk is present, this NSFe should use bankswitching" | Done (v3.8.3); eight zeros counted as none |
 | `NSFe`: a chunk whose name opens with a capital letter is mandatory, and a player that cannot read it "should not attempt to play the file" | Refused, and the message names the chunk (v3.8.3); it was skipped. So is a `VRC7` chunk that asks for a YM2413 or brings its own patches |
 | `NSFe`: `INFO` "must appear before 'DATA' chunk" and "must be at least 9 bytes long" | Refused with that reason (v3.8.3). Both are musts of the page. A file that breaks them was made by hand or damaged; none is at hand to tell |

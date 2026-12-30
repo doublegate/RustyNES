@@ -172,7 +172,7 @@
     <!-- ===== Play Games / cloud saves (Workstream D+E) — DISTINCT from RetroAchievements ===== -->
     <string name="settings_play_games">Play Games</string>
     <string name="settings_cloud_saves">Cloud saves (Play Games)</string>
-    <string name="settings_cloud_saves_hint">Sync your save-states across devices via Google Play Games. When the cloud has another device\'s copy, you are asked which one to keep. Separate from RetroAchievements.</string>
+    <string name="settings_cloud_saves_hint">Sync the automatic state of each game across devices via Google Play Games. When the cloud has another device\'s copy, you are asked which one to keep. Separate from RetroAchievements.</string>
     <string name="settings_play_games_signin">Sign in to Play Games</string>
     <string name="settings_play_games_signin_hint">Sign in to Google Play Games to enable cloud-synced save-states and Play achievements.</string>
 
@@ -239,7 +239,17 @@
     <string name="notice_cloud_not_stored">the copy from the cloud runs, but could not be stored on this device; nothing is sent until the game is opened again</string>
     <string name="notice_cloud_unsettled">the cloud has a copy that could not be read; it is left as it is, and nothing is sent until the game is opened again</string>
     <string name="notice_save_not_written">the running game\'s save could not be written, so it was not opened again</string>
+    <string name="save_not_written_battery">Your save could not be written</string>
+    <string name="save_not_written_disk">The disk save could not be written</string>
+    <string name="save_not_written_state">Your place in the game could not be kept</string>
+    <string name="save_not_written_progress">Your achievement progress could not be kept</string>
+    <string name="save_storage_full">the storage is full, please free some space</string>
+    <string name="save_goes_on">%1$s: %2$s. RustyNES will try again. If you close the game before that works, new progress is lost.</string>
+    <string name="save_lost">%1$s. The game is closed, and the new progress is lost.</string>
+    <string name="save_written_again">What could not be saved before is saved now</string>
+    <string name="save_disk_refused">The game\'s last write to its disk was not kept: %1$s</string>
     <string name="notice_choice_not_settled">the choice between the two copies could not be carried out; both are left as they are</string>
+    <string name="notice_choice_not_noted">your choice could not be stored on this device; nothing is sent, and the question comes again when the game is opened</string>
     <string name="notice_older_resume">not resumed where you left it: the game has saved since, so it starts from its save</string>
     <string name="notice_hardcore_resume">started from power-on: RetroAchievements hardcore does not allow resuming a saved state</string>
 </resources>

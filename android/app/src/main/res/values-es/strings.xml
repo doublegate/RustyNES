@@ -150,7 +150,7 @@
     <!-- ===== Play Games / estados en la nube (Workstream D+E) — DISTINTO de RetroAchievements ===== -->
     <string name="settings_play_games">Play Games</string>
     <string name="settings_cloud_saves">Estados en la nube (Play Games)</string>
-    <string name="settings_cloud_saves_hint">Sincroniza tus estados guardados entre dispositivos con Google Play Games. Si la nube tiene la copia de otro dispositivo, se te pregunta cuál conservar. Independiente de RetroAchievements.</string>
+    <string name="settings_cloud_saves_hint">Sincroniza el estado automático de cada juego entre dispositivos con Google Play Games. Si la nube tiene la copia de otro dispositivo, se te pregunta cuál conservar. Independiente de RetroAchievements.</string>
     <string name="settings_play_games_signin">Iniciar sesión en Play Games</string>
     <string name="settings_play_games_signin_hint">Inicia sesión en Google Play Games para activar los estados guardados en la nube y los logros de Play.</string>
 
@@ -217,7 +217,17 @@
     <string name="notice_cloud_not_stored">la copia de la nube está en marcha, pero no se pudo guardar en este dispositivo; no se envía nada hasta que se abra el juego otra vez</string>
     <string name="notice_cloud_unsettled">la nube tiene una copia que no se pudo leer; se deja como está, y no se envía nada hasta que se abra el juego otra vez</string>
     <string name="notice_save_not_written">no se pudo guardar la partida del juego en marcha, así que no se abrió de nuevo</string>
+    <string name="save_not_written_battery">No se pudo guardar la partida del juego</string>
+    <string name="save_not_written_disk">No se pudo guardar el disco del juego</string>
+    <string name="save_not_written_state">No se pudo conservar el punto en que estás del juego</string>
+    <string name="save_not_written_progress">No se pudo conservar el progreso de los logros</string>
+    <string name="save_storage_full">el almacenamiento está lleno, libera espacio</string>
+    <string name="save_goes_on">%1$s: %2$s. El juego sigue y se volverá a intentar; si lo cierras, se pierde lo nuevo.</string>
+    <string name="save_lost">%1$s. El juego se ha cerrado y lo nuevo se ha perdido.</string>
+    <string name="save_written_again">Lo que antes no se pudo guardar ya está guardado</string>
+    <string name="save_disk_refused">No se conservó lo último que el juego escribió en su disco: %1$s</string>
     <string name="notice_choice_not_settled">no se pudo aplicar la elección entre las dos copias; ambas se dejan como están</string>
+    <string name="notice_choice_not_noted">no se pudo guardar tu elección en este dispositivo; no se envía nada y la pregunta volverá al abrir el juego</string>
     <string name="notice_older_resume">no se reanudó donde lo dejaste: el juego ha guardado después, así que empieza desde su partida</string>
     <string name="notice_hardcore_resume">iniciado desde el encendido: el modo hardcore de RetroAchievements no permite reanudar un estado guardado</string>
 </resources>

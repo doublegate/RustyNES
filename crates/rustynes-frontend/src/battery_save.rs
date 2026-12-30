@@ -66,7 +66,7 @@ use rustynes_core::Nes;
 
 use crate::battery_policy::BatteryPolicy;
 use rustynes_core::shared_save::image;
-use rustynes_gamedb::longer_save;
+use rustynes_gamedb::longer_save::{self, NotKept};
 use rustynes_gamedb::shared_save::{self, MainUnit};
 
 /// How often, in produced frames, the periodic flush compares the live save
@@ -159,7 +159,11 @@ impl BatteryWrite {
             .as_ref()
             .map_or(Ok(()), |(unit, main)| unit.store(main, write));
         self.stored = (own.is_ok(), unit.is_ok());
-        own.and(unit)
+        let unit = unit.map_err(|e| io::Error::new(e.kind(), format!("the Datach's memory: {e}")));
+        match (own, unit) {
+            (Err(own), Err(unit)) => Err(io::Error::new(own.kind(), format!("{own}; {unit}"))),
+            (own, unit) => own.and(unit),
+        }
     }
 
     /// The file it writes.
@@ -225,8 +229,10 @@ impl BatterySave {
         if let Some(longer) = nes.longer_save_len() {
             longest = expected.max(longer);
             let write = crate::atomic_write::write_atomic;
-            if let Err(e) = longer_save::keep(&path, longer, write) {
-                return Err(AttachError::NotCopied(path, e));
+            match longer_save::keep(&path, longer, write) {
+                Ok(()) => {}
+                Err(NotKept::Unreadable(e)) => return Err(AttachError::Unreadable(path, e)),
+                Err(NotKept::NotCopied(e)) => return Err(AttachError::NotCopied(path, e)),
             }
         }
         let accepted = |len: u64| usize::try_from(len).is_ok_and(|n| nes.accepts_save_len(n));
@@ -635,6 +641,20 @@ mod tests {
         assert_ne!(written[1], count);
     }
 
+    /// A save that cannot be read is not said to be one of an earlier version: nobody knows
+    /// how long it is (review on #863).
+    #[test]
+    fn an_unreadable_save_of_two_ram_chips_is_called_unreadable() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut bytes = rom(true);
+        (bytes[6], bytes[7], bytes[10]) = (0x12, 0x08, 0x77);
+        let mut nes = Nes::from_rom(&bytes).unwrap();
+        let path = sav_path(dir.path(), nes.rom_sha256());
+        std::fs::create_dir_all(&path).unwrap();
+        let refused = BatterySave::attach(&mut nes, dir.path());
+        assert!(matches!(refused, Err(AttachError::Unreadable(..))));
+    }
+
     /// An MMC1 SOROM saves the second of its two RAM chips (v3.8.3). A file with both,
     /// from v3.8.2, gives its second half and is kept; the next write is 8 KiB.
     #[test]
@@ -803,6 +823,24 @@ mod tests {
         assert_eq!(play(2, 0x21, 0x22), (0x11, 0xFF));
         assert_eq!(play(1, 0x31, 0x32), (0x21, 0x12));
         assert_eq!(play(2, 0, 0), (0x31, 0x22));
+    }
+
+    /// Neither file can be written: the message has both reasons, and names the shared one.
+    #[test]
+    fn both_failures_of_a_datach_save_are_named() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut nes = datach(1);
+        let mut save = BatterySave::attach(&mut nes, dir.path()).unwrap().unwrap();
+        let unit = shared_save::shared_path(save.path());
+        std::fs::create_dir_all(&unit).unwrap(); // in the way
+        nes.save_data_mut()[..256].fill(1);
+        let alone = save.flush(&mut nes, true).unwrap_err().to_string();
+        assert!(alone.starts_with("the Datach's memory: "), "{alone}");
+        std::fs::create_dir_all(save.path()).unwrap();
+        nes.save_data_mut().fill(2);
+        let both = save.flush(&mut nes, true).unwrap_err().to_string();
+        let (own, shared) = both.split_once("; ").expect("two reasons");
+        assert!(!own.contains("Datach") && shared == alone, "{both}");
     }
 
     /// A write of the shared file that fails is reported once and tried again, and the

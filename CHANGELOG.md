@@ -156,10 +156,22 @@ races and netplay partners of v3.8.2 and earlier are refused, with the reason.
 - **iOS** waits for a disk save that is still being written when the app goes to the background, and
   a save from iCloud does not replace a newer one on the phone.
 - **RetroArch** keeps no disk write from frames that run-ahead, rewind or netplay took back.
+- **Messages on Android** are shown over a running game and on phones: that a ROM, a state, a movie or a
+  cloud copy could not be loaded or saved, and what was just done. Nearly all of them went into a line
+  that only the idle screen of a tablet shows.
+- **A save that Android cannot write is told**, once, with the reason and what you can do: the game's
+  save, its disk, the place where you are and the achievements' progress. Until now only the system's
+  log had it. When the storage has room again and the save is written, that is told too. On iOS the
+  alert tells it for the save, the disk and the achievements' progress, and an error no longer
+  replaces the one before it.
+- **Android shows the library again** when a game is closed. On a phone the game's last picture stayed.
+- **Datach games:** when neither of the two save files can be written, the message has both reasons.
+  In RetroArch a write that fails after a state was loaded is tried again in the next frame.
 - **Cloud saves on Android:** a copy from another device never gets into the running game by itself:
   you are asked which one to keep. It is stored here before it counts as taken, and nothing in the
   cloud is replaced that this device has not sent, taken or been told to replace. Two phones that both
   played offline no longer lose one of the two: Play Games used to keep the one with the later time.
+  Only the automatic state goes to the cloud; the numbered slots stay on the device.
 - **Android:** opening the running game again no longer loses the moment in between, and is refused
   while its save cannot be written.
 - **Phones:** loading a state restarts a game that an internal error had stopped, and no old sound is
@@ -182,7 +194,8 @@ races and netplay partners of v3.8.2 and earlier are refused, with the reason.
   program is ended while a quit waits for an A/V recording, unsaved work is recovered.
 - HD packs: a tile is named by the bytes the game drew it with, also when CHR banks change inside
   a picture; the first tiles after a load are not missing; the row is right in the last column;
-  parallax and conditions go with the picture shown, under run-ahead and in the rewind; with
+  parallax and conditions go with the picture shown, under run-ahead, in the rewind and after a step
+  in the debugger; with
   netplay a pack's volume, fade and effects work.
 - A state that is refused, or a movie that ends, no longer loses the sound still to be played, the
   reason a disk could not be written or a cabinet's history.
@@ -194,14 +207,16 @@ races and netplay partners of v3.8.2 and earlier are refused, with the reason.
 - UPS patches that change the last byte work, a zipped `.nsfe` opens, and a session can be started
   with an `.nsf` or `.nsfe` from the command line.
 - NES 2.0 images of 4 MiB and more, or of odd sizes, are found in the game database and the cheat
-  list. The header editor cannot write numbers the format has no room for.
+  list. The header editor cannot write numbers the format has no room for, and leaves a very large
+  ROM size as it is until you change it.
 - Android: a cheat that is refused no longer deletes the ones saved.
 - **Dendy:** the sound is made at the console's own clock; it was 0.9 % too short.
 - The extra-scanline overclock adds as many lines as asked for, the tape does not run faster with an
   overclocked CPU, and a palette file does not change what a light gun sees.
 - **Boards:** banks out of reach in images whose size is between two powers of two (MMC3, UxROM,
   CNROM, 185), CHR-RAM past 8 KiB (176, 268), images with a trainer (some showed nothing), four UNIF
-  boards and their mirroring, and QD disk images. Disabled MMC3 RAM is open bus. The MMC5's CHR
+  boards (the NINA ones under both of their names) and their mirroring, SZROM with 24 or 48 KiB of
+  CHR, and QD disk images. Disabled MMC3 RAM is open bus. The MMC5's CHR
   registers, the Namco 163's write protection, `$5800` and interrupt, the X1-005 and mapper 117
   follow their pages.
 - **Disk writes** that are cut off, or shorter than before, keep the finished blocks and what lies
@@ -213,7 +228,8 @@ races and netplay partners of v3.8.2 and earlier are refused, with the reason.
 ### Security
 
 - A damaged `config.toml` is no longer quoted on the terminal or in the system log. The faulty line
-  could be the one with the RetroAchievements login.
+  could be the one with the RetroAchievements login. The message names only settings that RustyNES has,
+  so a login pasted in the place of a name is not printed either.
 - A save state made to hang or crash the emulator is refused: a sample rate, a frame-counter
   position or clocks no console could have, a tape that fills for hours. The two consoles of a Vs.
   cabinet can no longer hang it by standing far apart. A movie file cannot ask for more than 1 GiB
@@ -236,10 +252,12 @@ races and netplay partners of v3.8.2 and earlier are refused, with the reason.
   listed as passes (`dma_2007_read`, `dma_4016_read` and `double_2007_read`). A fourth
   program, `read_joy3/thorough_test`, says "Failed" too; we compared its picture and never read it.
   The four are fixed, see the next entry. The full account is in `docs/STATUS.md`.
-- **Reading the controller while a sampled sound plays goes wrong about half as often.** A real
+- **Reading the controller while a sampled sound plays goes wrong less often.** A real
   console can misread the controller, or a byte of picture memory, in the instant in which it
   fetches a piece of sampled sound. RustyNES did so in two neighbouring instants where the console
-  does in one. A game that reads the controller while samples play can behave a little differently
+  does in one, by blargg's test programs. In the one game we traced, 1,141 frames with only START
+  pressed, a "Right" that nobody pressed came 22 times before and comes 12 times now; those follow
+  the console's rule. A game that reads the controller while samples play can behave a little differently
   from v3.8.2, and nearer to the console (`T-DMC-DMA-READ-ALIGNMENT`).
 - **Two reads of picture memory (`$2007`) in immediate succession** return the same byte twice and
   skip one, as on the console. Few programs do this.
@@ -310,6 +328,11 @@ races and netplay partners of v3.8.2 and earlier are refused, with the reason.
 - **As in this emulator,** with epoch 16: two `$2007` accesses in a row, the Disk System's envelopes
   under `$4083` bit 7, and two rules of the MMC5 and the Namco 163.
 - **Save states of v3.8.0 to v3.8.2 load.**
+- **Ladders:** 424 passed, 0 failed, 2 expected failures on the die (Lite), and 531, 0 and 8 off it, no
+  gate skipped; v3.8.2 had 412 / 0 / 2 and 510 / 0 / 7. One off-die gate failed in the run, against a
+  reference file from before this emulator's epoch 16, and passes against the new one. The core is held to
+  367 golden stems, 1,724 artifacts, and `VERIFY=1` made them again byte for byte. Two of v3.8.2's 345
+  stems moved, both with the epoch, and 22 are new.
 
 ### Known issues
 
@@ -323,8 +346,7 @@ races and netplay partners of v3.8.2 and earlier are refused, with the reason.
 - **Four Vs. System games with a protection chip** (*RBI Baseball*, *TKO Boxing*, *Super Xevious* and the
   Japanese *Ice Climber*) load without that chip, and nothing says so, here and on the MiSTer core
   (`T-MISTER-VS-PROTECTION`).
-- **HD packs:** if the debugger steps past the end of a frame, some tiles can be drawn wrong until the next one
-  (`T-HDPACK-IDS-AFTER-STEP`). The music files' NSF2 metadata is skipped (`T-NSF2-METADATA`).
+- **Music files:** the metadata behind an NSF2 tune is skipped (`T-NSF2-METADATA`).
 - **RetroArch:** after a disk write of more than about eight seconds, a step back to before it can
   leave the later content in the save file (`T-LIBRETRO-FILED-HASHES`).
 - **MiSTer:** KI-1 stays: a battery save is cut short when a game is started before the "Saving..." message has
@@ -339,11 +361,12 @@ races and netplay partners of v3.8.2 and earlier are refused, with the reason.
 - #853 (the plan)
 - #854 (dependencies)
 - #855 (accuracy tests that can fail)
-- #856 (browser, phones, RetroArch, services)
+- #856 and #862 (browser, phones, RetroArch, services)
 - #857 and #861 (the desktop)
 - #858 and #860 (building, testing, describing)
 - #859 (core and boards, without a change of output)
 - #863 (emulation epoch 16)
+- #864 (the last points of the reviews)
 
 ## [3.8.2] - 2026-12-27 - "Fairlead" (ghost races that keep their speed and draw a ghost only when something says who the player is, save states and cheats without an achievements login, saves that come back after a movie, breakpoints and HD packs that work, emulation epoch 15, and a MiSTer core in which a reset or a load no longer spoils a save)
 

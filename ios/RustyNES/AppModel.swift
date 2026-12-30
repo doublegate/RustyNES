@@ -62,8 +62,63 @@ final class AppModel: ObservableObject {
     /// file goes to `installFdsBios(from:)`, which re-opens `pendingFdsEntry`.
     @Published var needsFdsBios = false
     private var pendingFdsEntry: LibraryEntry?
-    /// A transient error to surface to the user (load/import failures).
-    @Published var errorMessage: String?
+    /// A transient error to surface to the user (load/import failures). v3.8.3: one that comes
+    /// while another is shown waits for it, where it replaced it; `nil` puts the shown one away.
+    var errorMessage: String? {
+        get { shownError }
+        set {
+            guard let message = newValue else {
+                shownError = nil
+                showWaitingError()
+                return
+            }
+            if shownError == nil, !alertIsGoing {
+                shownError = message
+            } else if shownError != message, !waitingErrors.contains(message), waitingErrors.count < 8 {
+                waitingErrors.append(message)
+            }
+        }
+    }
+
+    /// v3.8.3: tells of the running session's saves that could not be written, and when they are.
+    private var saveReports: SaveReports?
+
+    /// The last warning that told of saves which are written now.
+    private var savedAgain: String?
+
+    private func makeSaveReports(title: String) -> SaveReports {
+        SaveReports(title: title) { [weak self] text, failed in
+            // The main queue keeps the order of the writes; tasks need not.
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    // "It is saved now" would be shown after the next failure, when it is not.
+                    if self.warningMessage == self.savedAgain { self.warningMessage = nil }
+                    self.savedAgain = failed ? nil : text
+                    if failed { self.errorMessage = text } else { self.warningMessage = text }
+                }
+            }
+        }
+    }
+
+    /// The next one, when the alert of the last is gone: SwiftUI shows no alert anew whose
+    /// condition was never false. What comes in between waits behind the others.
+    private func showWaitingError() {
+        guard !alertIsGoing else { return }
+        alertIsGoing = true
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            guard let self else { return }
+            self.alertIsGoing = false
+            if !self.waitingErrors.isEmpty { self.shownError = self.waitingErrors.removeFirst() }
+        }
+    }
+
+    /// The last alert was just put away, and is still on its way out.
+    private var alertIsGoing = false
+    @Published private var shownError: String?
+    private var waitingErrors: [String] = []
+
     /// A transient, non-blocking *notice* to surface to the user — distinct from
     /// `errorMessage` (an operation succeeded, but the host wants to caveat it).
     /// v2.0.5 "Landfall": carries the drained `HostWarning` text (e.g. a pre-Timebase
@@ -344,6 +399,8 @@ final class AppModel: ObservableObject {
         // changes (no-op when no game is running). v1.9.9.
         audioDepth.onChange = { [weak self] in self?.applyAudioDepth() }
 
+        ra.onProgressWritten = { [weak self] error in self?.saveReports?.wrote(.progress, error: error) }
+
         // Check the iCloud account status at launch so the save-state sync indicator
         // and reconciliation are ready by the time a game opens (a no-op when the
         // sync toggle is off / iCloud is unavailable).
@@ -393,15 +450,19 @@ final class AppModel: ObservableObject {
             // v2.7.4 (MOB-05): the outgoing game's final battery write (done above,
             // with its disk), then the incoming game's `.sav`, loaded before its
             // first frame.
-            let batteryNotice = attachBattery(core: core, sha: entry.sha)
+            let reports = makeSaveReports(title: entry.name)
+            let batteryNotice = attachBattery(core: core, sha: entry.sha, reports: reports)
             // Tear any prior session's connectivity state down before freeing its core
             // (RA persists per-game progress; netplay ends on a ROM swap).
             ra.detachFromGame()
+            // Its progress was the last write of the game that goes.
+            saveReports?.ended()
+            saveReports = reports
             netplay.detach()
             emulator?.shutdown()
             emulator = core
             startWarningPoll()
-            if let notice = batteryNotice ?? diskNotice { errorMessage = notice }
+            for notice in [batteryNotice, diskNotice].compactMap({ $0 }) { errorMessage = notice }
             currentEntry = entry
             // After `emulator` and `currentEntry` name the new game, so the
             // first tick keys and reads its disk (v3.6.0).
@@ -470,6 +531,12 @@ final class AppModel: ObservableObject {
         return library.finishMigration(of: identity, from: legacy) ?? current
     }
 
+    /// The player closed the picker without a file (v3.8.3): say what the disk needs, as on Android.
+    func cancelFdsBios() {
+        pendingFdsEntry = nil
+        errorMessage = "FDS disks need the BIOS: open the disk again and choose disksys.rom."
+    }
+
     /// v2.9.7 "Tandem" (plan item 6): store the FDS BIOS the user picked (checked at
     /// 8 KiB, kept in Application Support) and re-open the disk that needed it.
     func installFdsBios(from url: URL) async {
@@ -514,6 +581,8 @@ final class AppModel: ObservableObject {
         batteryTimer = nil
         // Persist RA progress + end any netplay session while the core is still alive.
         ra.detachFromGame()
+        saveReports?.ended()
+        saveReports = nil
         netplay.detach()
         cloudSaveStates.setCurrentGame(sha: nil)
         warningTimer?.invalidate()
@@ -1120,8 +1189,14 @@ final class AppModel: ObservableObject {
         guard let core = emulator, let sha = currentEntry?.sha else { return }
         if let why = core.diskSaveRefusal(closing: closing) {
             NSLog("%@", "RustyNES: the last FDS disk write was not saved: \(why)")
+            saveReports?.said(String(
+                format: String(localized: "The game's last write to its disk was not kept: %@"), why
+            ))
         }
-        fdsSaver.flush(core, sha: sha, to: AppModel.fdsSaveUrl(forSha: sha), wait: wait)
+        fdsSaver.flush(
+            core, sha: sha, to: AppModel.fdsSaveUrl(forSha: sha), wait: wait,
+            onWritten: { [saveReports] in saveReports?.wrote(.disk, error: $0) }
+        )
     }
 
     /// v3.6.0 (`T-IOS-FDS-PERIODIC`): check the running disk once a second, as
@@ -1142,15 +1217,18 @@ final class AppModel: ObservableObject {
     /// Bind `core`'s battery RAM to its `.sav` and load it. Returns a message
     /// when an existing save could not be used (that session is then not saved,
     /// so the file is never overwritten).
-    private func attachBattery(core: EmulatorCore, sha: String) -> String? {
+    private func attachBattery(core: EmulatorCore, sha: String, reports: SaveReports) -> String? {
         battery = nil
         batteryTimer?.invalidate()
         batteryTimer = nil
         guard core.hasBattery else { return nil }
         let url = BatterySaver.url(forSha: sha)
-        let saver = BatterySaver(url: url, storeShared: core.storeMainUnit) { [weak self] why in
-            Task { @MainActor in self?.errorMessage = why }
-        }
+        let saver = BatterySaver(
+            url: url,
+            storeShared: core.storeMainUnit,
+            onWritten: { reports.wrote(.battery, error: $0) },
+            onShared: { reports.sharedWrote($0) }
+        )
         var notice: String?
         var usable = true
         // v3.8.3: a save that an earlier version made longer is copied first.
@@ -1190,6 +1268,7 @@ final class AppModel: ObservableObject {
     /// away with this call: a disk write it leaves half done counts as lost. While
     /// it goes on (the app in the background), `flushBatteryInBackground`.
     private func flushBatteryNow() {
+        saveReports?.ending()
         flushFdsDiskIfDirty(closing: true)
         guard let saver = battery, let core = emulator else { return }
         saver.flushNow(core.batteryRam())

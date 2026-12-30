@@ -27,6 +27,46 @@
         "es" : { "stringUnit" : { "state" : "translated", "value" : "Diagnósticos" } }
       }
     },
+    "Your save could not be written" : {
+      "localizations" : {
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "No se pudo guardar la partida del juego" } }
+      }
+    },
+    "The disk save could not be written" : {
+      "localizations" : {
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "No se pudo guardar el disco del juego" } }
+      }
+    },
+    "Your achievement progress could not be kept" : {
+      "localizations" : {
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "No se pudo conservar el progreso de los logros" } }
+      }
+    },
+    "the storage is full, please free some space" : {
+      "localizations" : {
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "el almacenamiento está lleno, libera espacio" } }
+      }
+    },
+    "RustyNES will try again. If you close the game before that works, new progress is lost." : {
+      "localizations" : {
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Se volverá a intentar; si cierras el juego, se pierde lo nuevo." } }
+      }
+    },
+    "What could not be saved before is saved now." : {
+      "localizations" : {
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Lo que antes no se pudo guardar ya está guardado." } }
+      }
+    },
+    "The game's last write to its disk was not kept: %@" : {
+      "localizations" : {
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "No se conservó lo último que el juego escribió en su disco: %@" } }
+      }
+    },
+    "The game is closed, and the new progress is lost." : {
+      "localizations" : {
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "El juego se ha cerrado y lo nuevo se ha perdido." } }
+      }
+    },
     "No crash logs." : {
       "localizations" : {
         "es" : { "stringUnit" : { "state" : "translated", "value" : "No hay registros de fallos." } }

@@ -566,10 +566,10 @@ each, are in the sibling's `docs/audit-v3.8.3.md`. No board has run it.
 - [x] **S3.1 to S3.3** (sibling #112): saves that could be lost, loads that meet a save, every
       memory clear for a new game; `T-MISTER-FDS-MENU-SIDES`, `T-MISTER-OSD-REFUSAL-MESSAGES`,
       `T-MISTER-DIVIDERS`.
-- [~] **The gates that measured nothing** (sibling #114).
-- [~] **S3.4, S3.5 in part** (on the features' branch): NSFe and NSF2 (`T-MISTER-NSFE-NSF2`), mappers 67,
+- [x] **The gates that measured nothing** (sibling #114).
+- [~] **S3.4, S3.5 in part** (sibling #115): NSFe and NSF2 (`T-MISTER-NSFE-NSF2`), mappers 67,
       75 and 151 (`T-MISTER-VS-BOARDS`).
-- [~] **The oracle's epoch 16** (the same branch): two `$2007` accesses in a row, `$4083` bit 7, and
+- [~] **The oracle's epoch 16** (sibling #115): two `$2007` accesses in a row, `$4083` bit 7, and
       two board rules.
 - [ ] **S3.6**, the re-pin at the oracle's release commit, both ladders, the mutants, the seeds
       and the pair.
