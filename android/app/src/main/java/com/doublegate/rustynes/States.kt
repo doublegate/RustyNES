@@ -44,7 +44,7 @@ fun StatesSheet(
     // v1.8.8 "Atlas" (Workstreams D+E): notified with the slot id after a successful
     // user save, so the host can fire the "first save-state" PGS achievement and push
     // the slot to the cloud (both no-ops behind their default-off gates).
-    onSlotSaved: (String) -> Unit = {},
+    onSlotSaved: () -> Unit = {},
     // v3.7.0 (MOB-08): the current 256x240 ARGB frame for the slot thumbnail, read
     // on the main thread when Save is pressed (null with no frame).
     currentFrame: () -> IntArray? = { null },
@@ -125,7 +125,7 @@ fun StatesSheet(
                                             }
                                         }
                                     }
-                                        .onSuccess { onStatus(NoticeKind.DONE, "Saved slot $slot"); refresh++; onSlotSaved(slot) }
+                                        .onSuccess { onStatus(NoticeKind.DONE, "Saved slot $slot"); refresh++; onSlotSaved() }
                                         .onFailure { onStatus(NoticeKind.FAILED, "Save failed: ${it.message}") }
                                 }
                             }

@@ -211,7 +211,7 @@ class MainActivity : AppCompatActivity() {
         // no-op shells when their gates (PGS_ENABLED / PLAY_INTEGRITY_ENABLED) are
         // off — the default build constructs them but they do nothing.
         playGames = PlayGamesManager(applicationContext)
-        cloudSave = CloudSaveManager(applicationContext, playGames)
+        cloudSave = CloudSaveManager(playGames)
         integrity = IntegrityManager(applicationContext)
         playUpdates = PlayUpdatesManager(applicationContext)
         // PGS v2 auto-sign-in (no-op when off). Initialize early; sign-in is silent.
@@ -496,7 +496,7 @@ class MainActivity : AppCompatActivity() {
         if (!cloudSave.isActive(cfg)) return
         val push = session.cloud.startPush() ?: return
         cloudSave.pushSlot(
-            session.sha, SaveStateStore.AUTO_SLOT, cfg, push,
+            session.sha, cfg, push,
             // A copy that is not this device's is asked about when the game is opened the next
             // time: nobody is looking now.
             onDone = { if (session.cloud.sent(it)) sendToCloud(session, cfg) },
@@ -1191,9 +1191,8 @@ private fun publishRom(
     return "Running" + (prepared.name?.let { " · $it" } ?: "")
 }
 
-/** A question between two copies: of [session]'s automatic state, or of a numbered slot (null),
- *  and the [game] they are of. */
-private data class CloudQuestion(val session: GameSession?, val conflict: SaveConflict, val game: NoticeGame?)
+/** A question between two copies of [session]'s automatic state. */
+private data class CloudQuestion(val session: GameSession, val conflict: SaveConflict)
 
 /**
  * Put the cloud's [copy], which the player has chosen, into [session]'s game and its files, as
@@ -1633,7 +1632,7 @@ private fun EmulatorScreen(
     // v1.8.8 "Atlas" (Workstream D): a surfaced cloud-save conflict awaiting the user's
     // keep-local / keep-cloud choice (null = none). Set by a Snapshots open/push that
     // diverged; cleared once resolved or dismissed.
-    // (v3.8.3) with the session whose automatic state it is about, if it is.
+    // (v3.8.3) with the session whose automatic state it is about.
     var cloudConflict by remember { mutableStateOf<CloudQuestion?>(null) }
 
     /** Ask [next]. A question that is still open gives way, and its two copies are let go. */
@@ -1877,7 +1876,7 @@ private fun EmulatorScreen(
                     openedGames++
                     // What was asked about the game before; it is asked again with that game.
                     cloudChoice = null
-                    cloudConflict?.takeIf { it.session != null }?.let {
+                    cloudConflict?.let {
                         host?.cloudSave?.leaveConflict(it.conflict)
                         cloudConflict = null
                     }
@@ -2475,11 +2474,11 @@ private fun EmulatorScreen(
             // CloudSync's; a call for a game that is no longer open changes nothing.
             scope.launch {
                 val past = withContext(Dispatchers.IO) { session.cloud.past() }
-                host.cloudSave.pullSlot(session.sha, SaveStateStore.AUTO_SLOT, settings, past) { pulled ->
+                host.cloudSave.pullSlot(session.sha, settings, past) { pulled ->
                     when (pulled) {
                         is Pulled.Conflict ->
                             if (session.cloud.conflict() && emulator.session === session) {
-                                askConflict(CloudQuestion(session, pulled.conflict, emulator.noticeGame))
+                                askConflict(CloudQuestion(session, pulled.conflict))
                             } else {
                                 host.cloudSave.leaveConflict(pulled.conflict)
                             }
@@ -2829,7 +2828,7 @@ private fun EmulatorScreen(
                 if (settings.raEnabled) runCatching { ctrl?.raUnloadGame() }
             }
             cloudChoice = null
-            cloudConflict?.takeIf { it.session != null }?.let {
+            cloudConflict?.let {
                 host?.cloudSave?.leaveConflict(it.conflict)
                 cloudConflict = null
             }
@@ -3291,22 +3290,10 @@ private fun EmulatorScreen(
                     IntArray(NES_WIDTH * NES_HEIGHT).also { b.getPixels(it, 0, NES_WIDTH, 0, 0, NES_WIDTH, NES_HEIGHT) }
                 }
             },
-            onSlotSaved = { slot ->
+            onSlotSaved = {
                 // v1.8.8 "Atlas" (Workstream E): "first save-state" PGS achievement
                 // (idempotent; no-op behind the default-off gate). DISTINCT from RA.
                 host?.playGames?.unlock(PgsIds.ACH_FIRST_SAVE_STATE)
-                // v1.8.8 "Atlas" (Workstream D): push the just-saved slot to the cloud
-                // as its own Snapshot (one independently-updatable unit). No-op unless
-                // cloud saves are active; a divergent conflict surfaces the picker.
-                val sha = emulator.romSha
-                if (sha != null && host?.cloudSave?.isActive(settings) == true) {
-                    val game = emulator.noticeGame
-                    host.cloudSave.pushSlot(
-                        sha, slot, settings,
-                        onConflict = { c -> askConflict(CloudQuestion(null, c, game)) },
-                        onDone = { if (it == Sent.YES) host.playGames.unlock(PgsIds.ACH_FIRST_CLOUD_SYNC) },
-                    )
-                }
             },
             onDismiss = { showStates = false },
         )
@@ -3354,17 +3341,16 @@ private fun EmulatorScreen(
         // Two copies again, one of which nobody has seen: a new question.
         val another: (SaveConflict) -> Unit = { next ->
             askedAgain = true
-            if (session == null || emulator.session === session) {
-                askConflict(CloudQuestion(session, next, question.game))
+            if (emulator.session === session) {
+                askConflict(CloudQuestion(session, next))
             } else {
                 host?.cloudSave?.leaveConflict(next)
             }
         }
-        // Said over whatever game runs by then, with this one's name: a numbered slot is never
-        // asked about again. That of a closed game's automatic state is, with that game.
+        // A closed game's question comes again with that game.
         val sayOf: (Chosen) -> Unit = { done ->
-            val comesAgain = session != null && emulator.session !== session
-            done.toldOf(askedAgain, comesAgain)?.let { say(NoticeKind.FAILED, context.getString(it), question.game) }
+            val comesAgain = emulator.session !== session
+            done.toldOf(askedAgain, comesAgain)?.let { say(NoticeKind.FAILED, context.getString(it), session.saves.game) }
         }
         androidx.compose.material3.AlertDialog(
             onDismissRequest = {
@@ -3379,7 +3365,7 @@ private fun EmulatorScreen(
                     host?.cloudSave?.resolveConflict(conflict, keepLocal = true, another) { done ->
                         if (done != Chosen.YES) {
                             sayOf(done)
-                        } else if (session?.cloud?.keepMine(conflict.localBytes) == false && emulator.session === session) {
+                        } else if (!session.cloud.keepMine(conflict.localBytes) && emulator.session === session) {
                             say(NoticeKind.FAILED, context.getString(R.string.notice_choice_not_noted))
                         }
                     }
@@ -3393,7 +3379,7 @@ private fun EmulatorScreen(
                         // its own, and its next state replaced the one just chosen.
                         if (done != Chosen.YES) {
                             sayOf(done)
-                        } else if (session != null) {
+                        } else {
                             takeChosen(session, conflict.cloudBytes)
                         }
                     }

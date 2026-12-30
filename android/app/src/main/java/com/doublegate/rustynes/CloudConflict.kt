@@ -2,7 +2,7 @@
 package com.doublegate.rustynes
 
 /*
- * v3.8.3: two copies of one slot in the cloud. Play Games opens with the policy "manual", so it
+ * v3.8.3: two copies of one state in the cloud. Play Games opens with the policy "manual", so it
  * decides nothing: two devices that both wrote while they were offline leave two copies, and
  * each is handed over. What is done with them is decided here, without the service, and
  * `docs/android.md` has the table; `CloudConflictTest` compares it with this file.
@@ -105,51 +105,31 @@ internal fun <S> settleChoice(
     done(if (other) Opened.Unsettled else it)
 }
 
-/** Whether a chosen copy may go into a slot that holds [now]: only if that is still what it
- *  [asked] about, held when the player got the question. */
-internal fun mayReplaceSlot(now: ByteArray?, asked: ByteArray?): Boolean =
-    now != null && asked != null && now.contentEquals(asked)
-
 /** What became of the player's choice between two copies. */
 enum class Chosen {
-    /** The cloud has the chosen one, and so has this device, where it was to. */
+    /** The cloud has the chosen one. */
     YES,
 
     /** The cloud still has both, or another has come: nothing was changed anywhere. */
-    NOT_SETTLED,
-
-    /** The cloud has the chosen one, and the other is gone there; this device's slot could not
-     *  be written and still has its own. */
-    NOT_HERE;
+    NOT_SETTLED;
 
     /** What the player is told, if anything. */
     val notice: Int?
         get() = when (this) {
             YES -> null
             NOT_SETTLED -> R.string.notice_choice_not_settled
-            NOT_HERE -> R.string.notice_choice_not_here
         }
 
     /**
      * What to tell when the choice was [askedAgain], as a new question about two copies, or
-     * [comesAgain] with the game it is about. That speaks for itself while nothing is settled.
+     * [comesAgain] with the game it is about. That speaks for itself.
      * Another question that is open meanwhile is no reason to say nothing.
      */
     fun toldOf(askedAgain: Boolean, comesAgain: Boolean): Int? =
-        notice.takeUnless { this == NOT_SETTLED && (askedAgain || comesAgain) }
+        notice.takeUnless { askedAgain || comesAgain }
 }
 
-/** [store] the copy the cloud was just given. That is settled, whatever happens here. */
-internal fun storeChosen(failed: (Exception) -> Unit, store: () -> Unit): Chosen =
-    try {
-        store()
-        Chosen.YES
-    } catch (e: Exception) {
-        failed(e)
-        Chosen.NOT_HERE
-    }
-
-/** The answer to asking the cloud for a slot. */
+/** The answer to asking the cloud for its copy. */
 sealed interface Pulled {
     /** There is no copy, or it could not be had. */
     data object Nothing : Pulled

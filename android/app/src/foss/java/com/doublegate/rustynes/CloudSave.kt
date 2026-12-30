@@ -7,7 +7,6 @@
 // (it treats `SaveConflict` opaquely: it holds one and hands it back to `resolveConflict`).
 package com.doublegate.rustynes
 
-import android.content.Context
 
 /**
  * FOSS `SaveConflict`: the same public shape the `play` twin exposes, minus the internal
@@ -16,8 +15,6 @@ import android.content.Context
  * so its fields being inert is invisible. A conflict is never actually surfaced in FOSS.
  */
 class SaveConflict(
-    val sha: String,
-    val slot: String,
     /** The locally-modified copy's bytes (this device). */
     val localBytes: ByteArray,
     /** The server copy's bytes — always empty in FOSS (no cloud). */
@@ -26,27 +23,16 @@ class SaveConflict(
 
 /** No-op FOSS cloud-save manager: never active; every push/pull/resolve reports failure. */
 @Suppress("UNUSED_PARAMETER")
-class CloudSaveManager(
-    context: Context,
-    private val pgs: PlayGamesManager,
-) {
+class CloudSaveManager(private val pgs: PlayGamesManager) {
     /** Cloud sync is never active in FOSS. */
     fun isActive(settings: AppSettings): Boolean = false
 
-    fun pushSlot(
-        sha: String,
-        slot: String,
-        settings: AppSettings,
-        push: Push? = null,
-        onConflict: (SaveConflict) -> Unit = {},
-        onDone: (Sent) -> Unit = {},
-    ) {
+    fun pushSlot(sha: String, settings: AppSettings, push: Push, onDone: (Sent) -> Unit) {
         onDone(Sent.FAILED)
     }
 
     fun pullSlot(
         sha: String,
-        slot: String,
         settings: AppSettings,
         past: Collection<String>,
         onDone: (Pulled) -> Unit,

@@ -156,6 +156,7 @@ Each release section opens with a theme in its heading, and the longest ones wit
   you are asked which one to keep. It is stored here before it counts as taken, and nothing in the
   cloud is replaced that this device has not sent, taken or been told to replace. Two phones that both
   played offline no longer lose one of the two: Play Games used to keep the one with the later time.
+  Only the automatic state goes to the cloud; the numbered slots stay on the device.
 - **Android:** opening the running game again no longer loses the moment in between, and is refused
   while its save cannot be written.
 - **Phones:** loading a state restarts a game that an internal error had stopped, and no old sound is
@@ -165,8 +166,6 @@ Each release section opens with a theme in its heading, and the longest ones wit
 - **A movie whose file could not be written** is kept and can be saved again (iOS and the web), and on
   Android a kept one no longer takes the place of a later recording.
 - **Disk games on phones:** loading a state also updates the disk's save file.
-- **Cloud saves on Android:** a choice between two copies that cannot be stored on the device is said,
-  and a full storage no longer ends the app at that moment.
 - **Red and blue were swapped** by the iOS picture, and by Android's optional GPU renderer on some
   devices.
 - **PAL and Dendy games** ran 20 % too fast on iOS, and on Android with the sound off.

@@ -164,7 +164,7 @@ and rendering decisions (UniFFI bridge plus the hybrid wgpu/Compose host).
   file) finds the identical copy under the new key and finishes the move. Equal keys
   (an FDS disk, an NSF or a UNIF board opened unzipped) do nothing.
   `RomKeyMigrationTest` pins the rules on the JVM. **Not migrated:** Play Games
-  cloud snapshots (`rns.<k>.<slot>`, remote); the next push writes the slot
+  cloud snapshots (`rns.<k>.auto`, remote); the next push writes the state
   under the new key. The RA progress sidecar is now read from the same key it is
   written to (`emulator.romSha`), where it used to read the whole-file hash.
   Device rows: M1-M4 of `docs/mobile-v2.9.3-run-sheet.md`.
@@ -246,9 +246,8 @@ another pair is a new question instead, unless both copies are the same or one i
 choice counts as carried out only when the copy that is kept has the chosen bytes. The automatic push
 settles nothing: it leaves the two as they are, and the next opening of the game sees to them.
 
-The numbered slots are only sent, never fetched. A conflict that turns up there is asked about
-too; the cloud's copy, if chosen, goes into the slot only if that still holds what it held when
-the player was asked, and this device's copy in the conflict never does.
+The numbered slots stay on the device. Copies of them that an earlier private build may have
+put into a cloud are not used any more, and RustyNES does not delete them.
 
 None of it has run against the Play Games service. Run-sheet rows R9 and R10 of
 `docs/mobile-v2.9.3-run-sheet.md` are to do that.

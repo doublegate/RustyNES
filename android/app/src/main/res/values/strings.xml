@@ -172,7 +172,7 @@
     <!-- ===== Play Games / cloud saves (Workstream D+E) — DISTINCT from RetroAchievements ===== -->
     <string name="settings_play_games">Play Games</string>
     <string name="settings_cloud_saves">Cloud saves (Play Games)</string>
-    <string name="settings_cloud_saves_hint">Sync your save-states across devices via Google Play Games. When the cloud has another device\'s copy, you are asked which one to keep. Separate from RetroAchievements.</string>
+    <string name="settings_cloud_saves_hint">Sync the automatic state of each game across devices via Google Play Games. When the cloud has another device\'s copy, you are asked which one to keep. Separate from RetroAchievements.</string>
     <string name="settings_play_games_signin">Sign in to Play Games</string>
     <string name="settings_play_games_signin_hint">Sign in to Google Play Games to enable cloud-synced save-states and Play achievements.</string>
 
@@ -249,7 +249,6 @@
     <string name="save_written_again">What could not be saved before is saved now</string>
     <string name="save_disk_refused">The game\'s last write to its disk was not kept: %1$s</string>
     <string name="notice_choice_not_settled">the choice between the two copies could not be carried out; both are left as they are</string>
-    <string name="notice_choice_not_here">the cloud has the copy you chose, but it could not be stored on this device: this slot still has its own state here, and saving to it replaces the one in the cloud</string>
     <string name="notice_choice_not_noted">your choice could not be stored on this device; nothing is sent, and the question comes again when the game is opened</string>
     <string name="notice_older_resume">not resumed where you left it: the game has saved since, so it starts from its save</string>
     <string name="notice_hardcore_resume">started from power-on: RetroAchievements hardcore does not allow resuming a saved state</string>
