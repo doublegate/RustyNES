@@ -57,7 +57,7 @@ use core::fmt::Write as _;
 
 use crate::Region;
 use crate::controller::Buttons;
-use crate::movie::{FrameInput, Movie, StartPoint};
+use crate::movie::{FrameInput, MAX_IMPORTED_FRAMES, Movie, StartPoint, TOO_LONG};
 use thiserror::Error;
 
 /// The filename of the header member inside a `.bk2` ZIP.
@@ -432,6 +432,9 @@ fn parse_input_log(input_log: &str) -> Result<Vec<FrameInput>, Bk2Error> {
         if line.starts_with('|') {
             let cols = columns.as_ref().ok_or(Bk2Error::MissingLogKey)?;
             frame_line_no += 1;
+            if frames.len() == MAX_IMPORTED_FRAMES {
+                return Err(Bk2Error::Unsupported(TOO_LONG));
+            }
             frames.push(parse_input_line(line, &cols.0, &cols.1, frame_line_no)?);
         }
         // Any other line (comments / unknown sections) is ignored.
@@ -555,6 +558,18 @@ mod tests {
                 Buttons::UP | Buttons::DOWN | Buttons::LEFT | Buttons::RIGHT,
             ),
         ]
+    }
+
+    /// The same limit as the other importers' (`MAX_IMPORTED_FRAMES`).
+    #[test]
+    fn a_movie_past_the_limit_is_refused() {
+        let text = |frames| alloc::format!("LogKey:#Reset|#P1 A|\n{}", "|.|.|\n".repeat(frames));
+        let frames = parse_input_log(&text(MAX_IMPORTED_FRAMES)).unwrap();
+        assert_eq!(frames.len(), MAX_IMPORTED_FRAMES);
+        assert!(matches!(
+            parse_input_log(&text(MAX_IMPORTED_FRAMES + 1)),
+            Err(Bk2Error::Unsupported(TOO_LONG))
+        ));
     }
 
     #[test]

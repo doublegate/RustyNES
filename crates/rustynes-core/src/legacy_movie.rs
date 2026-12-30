@@ -47,7 +47,7 @@ use alloc::vec::Vec;
 
 use crate::Region;
 use crate::controller::Buttons;
-use crate::movie::{FrameInput, Movie, StartPoint};
+use crate::movie::{FrameInput, MAX_IMPORTED_FRAMES, Movie, StartPoint, TOO_LONG};
 use thiserror::Error;
 
 /// `.fcm` signature: `FCM` + the DOS EOF byte.
@@ -215,30 +215,35 @@ pub fn import_fcm(
     ))
 }
 
+/// Refuse a movie longer than [`MAX_IMPORTED_FRAMES`].
+const fn within_length(format: &'static str, frames: usize) -> Result<(), LegacyMovieError> {
+    if frames > MAX_IMPORTED_FRAMES {
+        return Err(LegacyMovieError::Unsupported {
+            format,
+            reason: TOO_LONG,
+        });
+    }
+    Ok(())
+}
+
 /// Decode the `.fcm` toggle/delta stream into a dense per-frame input log.
 ///
 /// The running state of both controllers is held across records; a controller
 /// update flips one button bit, a control command (bit7 set) is consumed but not
-/// represented. `frame_hint` is the header's frame count; we honour it as a cap
-/// (the tighter of it and the hard `1 << 24` output cap) and stop early if the
-/// stream ends. The hard cap applies even when `frame_hint` is 0, so a crafted
-/// header/stream cannot force an unbounded output allocation.
+/// represented. `frame_hint` is the header's frame count; the movie ends there, or
+/// where the stream does. Without one (0) only the stream says how long it is, and a
+/// movie of more than [`MAX_IMPORTED_FRAMES`] is refused (until v3.8.4 it was cut at
+/// 16.7 million frames, 900 MB, which four bytes could ask for).
 fn decode_fcm_stream(
     stream: &[u8],
     frame_hint: usize,
 ) -> Result<Vec<FrameInput>, LegacyMovieError> {
     const FMT: &str = "fcm";
-    // Hard output cap (~16.7M frames ≈ 77+ hours at 60 fps): a crafted `.fcm`
-    // with a tiny stream but a huge delta-advance (or a missing/zero header
-    // frame count) must not be able to force an unbounded allocation. The cap is
-    // enforced *unconditionally* — when the header declares a frame count we use
-    // the tighter of the two, but a `frame_hint` of 0 (absent/zero header count)
-    // still falls back to the hard cap rather than running uncapped.
-    const HARD_CAP: usize = 1 << 24;
+    // One more than the limit, so that a stream which passes it is seen to.
     let cap = if frame_hint == 0 {
-        HARD_CAP
+        MAX_IMPORTED_FRAMES + 1
     } else {
-        frame_hint.min(HARD_CAP)
+        frame_hint.min(MAX_IMPORTED_FRAMES + 1)
     };
     let mut frames: Vec<FrameInput> = Vec::with_capacity(cap.min(4096));
     // Running held state for P1/P2.
@@ -302,6 +307,7 @@ fn decode_fcm_stream(
         emit(&mut frames, &held, 1);
     }
 
+    within_length(FMT, frames.len())?;
     Ok(frames)
 }
 
@@ -391,6 +397,7 @@ pub fn import_fmv(
 
     let body = &bytes[FMV_HEADER_LEN..];
     let frame_count = body.len() / bpf;
+    within_length(FMT, frame_count)?;
     let mut frames = Vec::with_capacity(frame_count);
     for f in 0..frame_count {
         let base = f * bpf;
@@ -526,6 +533,7 @@ pub fn import_vmv(
     } else {
         frame_count.min(derived)
     };
+    within_length(FMT, frame_count)?;
     let mut frames = Vec::with_capacity(frame_count);
     for f in 0..frame_count {
         let base = f * ctrl_count;
@@ -805,18 +813,44 @@ mod tests {
     #[test]
     fn fcm_oversized_advance_is_capped_not_unbounded() {
         // frame_count = 0 (no hint) + a control byte with a 3-byte delta of
-        // 0xFFFFFF would, uncapped, try to emit ~16M frames. With the hard cap
-        // enforced regardless of frame_hint, the output stays bounded (<= 1<<24)
-        // and the import does not hang or OOM.
+        // 0xFFFFFF asks for 16.7 million frames, 900 MB of them. Refused, and never
+        // more than the limit is built on the way (v3.8.4; it was cut at 1 << 24).
         // update = 1110_0000 = 0xE0 -> bit7 set (command), delta_bytes = 3.
         let stream = [0xE0u8, 0xFFu8, 0xFFu8, 0xFFu8];
         let b = synth_fcm(0x02, 0, &stream);
+        assert!(matches!(
+            import_fcm(&b, TEST_SHA),
+            Err(LegacyMovieError::Unsupported {
+                reason: TOO_LONG,
+                ..
+            })
+        ));
+        // A header that says how long the movie is ends it there.
+        let b = synth_fcm(0x02, 1000, &stream);
         let (movie, _) = import_fcm(&b, TEST_SHA).expect("fcm import");
-        assert!(
-            movie.frames.len() <= (1 << 24),
-            "output must be capped at the hard limit, got {}",
-            movie.frames.len()
-        );
+        assert_eq!(movie.frames.len(), 1000);
+        // The longest one taken: an advance, and the record's own frame.
+        let [lo, mid, hi, ..] = (MAX_IMPORTED_FRAMES - 1).to_le_bytes();
+        let b = synth_fcm(0x02, 0, &[0xE0, lo, mid, hi]);
+        let (movie, _) = import_fcm(&b, TEST_SHA).expect("fcm import");
+        assert_eq!(movie.frames.len(), MAX_IMPORTED_FRAMES);
+        let b = synth_fcm(0x02, 0, &[0xE0, lo, mid, hi, 0x80]);
+        assert!(import_fcm(&b, TEST_SHA).is_err());
+    }
+
+    /// The formats with a byte per pad and frame have the same limit.
+    #[test]
+    fn fmv_and_vmv_refuse_a_movie_past_the_limit() {
+        for (len, taken) in [
+            (MAX_IMPORTED_FRAMES, true),
+            (MAX_IMPORTED_FRAMES + 1, false),
+        ] {
+            assert_eq!(within_length("vmv", len).is_ok(), taken);
+            let b = synth_vmv((1u32 << 6) | 1, 0, 0, &vec![0u8; len]);
+            assert_eq!(import_vmv(&b, TEST_SHA).is_ok(), taken, "vmv {len}");
+            let b = synth_fmv(0x00, 0x80, &vec![0u8; len]);
+            assert_eq!(import_fmv(&b, TEST_SHA).is_ok(), taken, "fmv {len}");
+        }
     }
 
     #[test]

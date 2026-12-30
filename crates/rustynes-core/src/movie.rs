@@ -873,6 +873,17 @@ pub enum StartPoint {
 /// [`Movie::deserialize_within`] reads under another.
 pub const MAX_DECODED_MOVIE_BYTES: u64 = 1 << 30;
 
+/// v3.8.4 — the longest movie an importer of another emulator's format takes: over 19 hours
+/// at 60 frames a second.
+///
+/// Those files are untrusted too, and some are denser than ours: four bytes of an `.fcm` can
+/// stand for 16 million frames, which is most of a gibibyte once decoded. No published movie
+/// comes near this length. A longer one is refused; it is not cut.
+pub const MAX_IMPORTED_FRAMES: usize = 1 << 22;
+
+/// What the importers say then.
+pub const TOO_LONG: &str = "longer than 19 hours";
+
 /// Errors produced by movie encode / decode / playback.
 #[derive(Debug, Error)]
 #[non_exhaustive]

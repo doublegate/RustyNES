@@ -48,7 +48,7 @@ use core::fmt::Write as _;
 
 use crate::Region;
 use crate::controller::Buttons;
-use crate::movie::{FrameInput, Movie, StartPoint};
+use crate::movie::{FrameInput, MAX_IMPORTED_FRAMES, Movie, StartPoint, TOO_LONG};
 use thiserror::Error;
 
 /// The only FCEUX `.fm2` format version this module understands.
@@ -202,6 +202,9 @@ pub fn import_fm2(text: &str, rom_sha256: [u8; 32]) -> Result<(Movie, Fm2Meta), 
             // Input-log line.
             input_line_no += 1;
             let input = parse_input_line(line, input_line_no, meta.fourscore)?;
+            if frames.len() == MAX_IMPORTED_FRAMES {
+                return Err(Fm2Error::Unsupported(TOO_LONG));
+            }
             frames.push(input);
             continue;
         }
@@ -512,6 +515,19 @@ mod tests {
                 Buttons::UP | Buttons::DOWN | Buttons::LEFT | Buttons::RIGHT,
             ),
         ]
+    }
+
+    /// The same limit as the other importers' (`MAX_IMPORTED_FRAMES`).
+    #[test]
+    fn a_movie_past_the_limit_is_refused() {
+        let text =
+            |frames| alloc::format!("version 3\n{}", "|0|........|........||\n".repeat(frames));
+        let (movie, _) = import_fm2(&text(MAX_IMPORTED_FRAMES), [0; 32]).unwrap();
+        assert_eq!(movie.frames.len(), MAX_IMPORTED_FRAMES);
+        assert!(matches!(
+            import_fm2(&text(MAX_IMPORTED_FRAMES + 1), [0; 32]),
+            Err(Fm2Error::Unsupported(TOO_LONG))
+        ));
     }
 
     #[test]
