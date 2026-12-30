@@ -172,6 +172,7 @@ artifacts/
 *.rns
 *.sav
 *.srm
+*.before-v3.8.3*
 *.state
 *.savestate
 *.snapshot

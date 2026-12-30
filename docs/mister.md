@@ -116,9 +116,9 @@ summary:
 |---|---|---|
 | Cartridge memory | off the die, in the SDRAM add-on (`USE_SDRAM` = 1) | on the die, in M10K (`USE_SDRAM` = 0) |
 | SDRAM add-on on a DE10-Nano | required | not required |
-| Boards (v3.8.0) | all 37 mapper numbers the core implements, the **Famicom Disk System**, the Vs. System's own board (99) | the 28 it had at v3.4.1; the rest are refused as "Unsupported mapper" |
+| Boards | all 40 mapper numbers the core implements (37 up to v3.8.2; 67, 75 and 151 are new in v3.8.3), the **Famicom Disk System**, the Vs. System's own board (99) | the 28 it had at v3.4.1; the rest are refused as "Unsupported mapper" |
 | Expansion sound (v3.8.0) | Sunsoft 5B, MMC5, VRC6, **VRC7 (FM)**, Namco 163, Disk System | Sunsoft 5B |
-| Vs. System (v3.8.0) | the cabinet on mappers 1, 2, 206 and 99 | the cabinet on mappers 1, 2 and 206 |
+| Vs. System (v3.8.0) | the cabinet on mappers 1, 2, 206 and 99, and since v3.8.3 on 67, 75 and 151 | the cabinet on mappers 1, 2 and 206 |
 | Size limit | bounded by the SDRAM | 256 KiB PRG / 128 KiB CHR |
 | More than eight sprites per line | no | yes |
 | `releases/` file | `RustyNES_YYYYMMDD.rbf` | `RustyNES_Lite_YYYYMMDD.rbf` |
@@ -200,16 +200,34 @@ Two of v3.8.1's 339 stems moved: `frame140mississippi221` (the sprite at x = 255
 core had been right) and `mapper69s5btimed349` (the 5B's timing and noise). Both had been
 expected failures and are ordinary gates now.
 
+**What v3.8.3 changes in the core** (the detail is in the sibling's `CHANGELOG.md`):
+
+- **New:** the Konami VRC1 (mappers 75 and 151) and the Sunsoft-3 (67) on the headline build, in
+  the Vs. System too; NSFe files, and the NSF2 tunes that need the timer interrupt, an INIT that
+  stays, or no PLAY, on both builds.
+- **Saves:** bytes of a disk were lost while its save was loaded, a state loaded over another
+  disk side could write on it, and a save that the card did not take whole counted as done.
+  Every load clears every memory now, not work RAM alone.
+- **Messages** for a missing disk BIOS, a refused disk and a refused save state, and all sides
+  of a disk in the menu.
+- **From emulation epoch 16:** two `$2007` accesses in successive cycles, the Disk System's
+  envelopes under `$4083` bit 7, and two rules of the MMC5 and the Namco 163.
+- **Known limits:** the MMC5 saves the first 8 KiB of its RAM (`T-MISTER-MMC5-SAVE`), and blargg's
+  `dma_2007_read` fails on the headline build (`T-MISTER-OFFDIE-PD-DMA`). Vs. games with a
+  protection chip (four, by the NES 2.0 header's types) load without it, and nothing says so
+  (`T-MISTER-VS-PROTECTION`).
+
 What the core gained in v3.8.0, in short (the sibling's `CHANGELOG.md` has the
 detail and the ledger rows):
 
 - **NSF playback** on both builds (the OSD's **Load NSF**), with each expansion
   chip at the addresses the format's page lists; NSFe and the NSF2 features that
-  change playback are refused with a message (`T-MISTER-NSFE-NSF2`).
+  change playback were refused with a message until v3.8.3 (`T-MISTER-NSFE-NSF2`).
 - **The Vs. System**: the cabinet around mappers 1, 2 and 206 on both builds and
   mapper 99 on the headline build, the nine PPU types with the four 2C04
   palettes, DIP switches, **Coin** and **Service**. Not built: the DualSystem,
-  the Vs. light gun, mappers 67, 75 and 151, and the protection chips.
+  the Vs. light gun and the protection chips (`T-MISTER-VS-DUAL`, `T-MISTER-VS-GUN`,
+  `T-MISTER-VS-PROTECTION`); mappers 67, 75 and 151 came with v3.8.3.
 - **The VRC7's FM sound** (headline build), written from Yamaha's and the NESdev
   wiki's documents and equal to this emulator's sound sample for sample.
 - **A band-limited sound option**, off by default on both builds, until it has

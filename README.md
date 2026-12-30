@@ -245,6 +245,8 @@ the frontend's unit tests cannot obtain the real config path at all
 
 - **Netplay:** GGPO-style rollback for two to four players over UDP or browser
   WebRTC, with a deployable signaling bundle in [`deploy/`](deploy/).
+  The phone apps have three and four players since v3.8.3, on a local network or by
+  address; no device has tried it.
   Spectators can join a match mid-session through the hosted relay, which
   carries only the players' confirmed inputs. An opt-in desync report names
   the frame, part of the console and byte where two peers first differed
@@ -325,7 +327,8 @@ the frontend's unit tests cannot obtain the real config path at all
   models.
 - An optional model of the console's board-level composite output stage
   (amplifier and RC network) in the raw-signal decode pass.
-- An NSF / NSFe player through the real APU and expansion synths.
+- An NSF / NSFe player through the real APU and expansion synths, NSF2's timer interrupt
+  included (v3.8.3).
 - A 5- or 20-band graphic equalizer on the output (a flat setting leaves the
   audio bit-identical).
 - Every display option is off the core's path, so the emulated framebuffer is
@@ -519,7 +522,9 @@ release in [`to-dos/plans/`](to-dos/plans/README.md) (shipped plans in
 [`to-dos/archive/plans/`](to-dos/archive/plans/README.md)), indexed by the
 [v3.1-to-v4.0 line plan](to-dos/plans/v3.1-to-v4.0-line-plan.md). In outline:
 
-- **v3.9.0** (next): the MiSTer RTL feature freeze and its release-candidate pair.
+- **v3.8.4:** what v3.8.3 leaves open, another outside audit, and more of the Vs. System
+  (two-console cabinets, the light gun, the protection chips).
+- **v3.9.0:** the MiSTer RTL feature freeze and its release-candidate pair.
 - **The hardware release** (the last v3.9.x): the MiSTer core on a SuperStation
   One and the mobile apps on real devices, with the fixes each produces
   ([`v3.x-hardware-verification-plan.md`](to-dos/plans/v3.x-hardware-verification-plan.md)).

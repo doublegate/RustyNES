@@ -69,6 +69,13 @@ Each release section opens with a theme in its heading, and the longest ones wit
 
 ## [Unreleased]
 
+**In brief.** A release about checking what we measure against. 41 of our accuracy tests could not
+fail, and behind them and a picture nobody had read, four test programs did fail; they are
+fixed. A second audit of both projects by two outside tools found more ways to lose progress, and
+they are closed on the desktop, in the browser, on the phones and in RetroArch. A number of
+boards follow their pages more closely, so **the emulation epoch rises to 16**: movies, shared
+races and netplay partners of v3.8.2 and earlier are refused, with the reason.
+
 ### Added
 
 - The Netplay window shows the time to the furthest player and back.
@@ -82,7 +89,8 @@ Each release section opens with a theme in its heading, and the longest ones wit
 - **Phones:** netplay for three and four players, on a local network or by address. Nobody has tried
   it on devices yet.
 - **Online races** say which cartridge board they are for, and a copy of the game with another
-  header is told before the start (once the online service is updated).
+  header is told before the start (once the online service is updated). For that the service gets a
+  fingerprint of the board and region ([PRIVACY.md](PRIVACY.md)).
 - NSF2: the timer interrupt, an INIT routine that keeps running, and tunes without a PLAY routine.
 - VRC6: every banking style of `$B003`, with nametables from CHR-ROM. The licensed games use one
   style and look as before; a homebrew demo that sets another shows a seam, as the
@@ -105,6 +113,12 @@ Each release section opens with a theme in its heading, and the longest ones wit
   not written over.
 - Disk System: the envelopes run four times as fast while the wave is halted (`$4083` bit 7). This
   follows loopy's measurement of 2019 on the hardware; we have no recording that confirms it.
+
+### Removed
+
+- The Cargo feature `mmc3-a12-phase-probe` of the core and mapper crates, a measuring probe that
+  nothing used ([ADR 0002](docs/adr/0002-irq-timing-coordination.md)). Nothing else is gone from the
+  public Rust API since v3.8.2.
 
 ### Fixed
 
@@ -133,7 +147,8 @@ Each release section opens with a theme in its heading, and the longest ones wit
 - **Settings:** one wrong value in `config.toml` no longer resets every setting, the Netplay and
   Turbo settings are kept, and the shortcuts window shows the keys as they are bound.
 - Lua's `emu:setScreenBuffer` is shown on the desktop.
-- `rustynes nsf-rip` no longer calls a rip verified when it stops early or is silent.
+- `rustynes nsf-rip` no longer calls a rip verified when it stops early or is silent, and finds an
+  init routine that is called from an interrupt.
 - **Android** no longer resumes a state that is older than the game's own save, or one taken in a
   movie or a netplay match.
 - **The web version** never replaces a save that it could not read, and finds a save that the
@@ -165,7 +180,6 @@ Each release section opens with a theme in its heading, and the longest ones wit
   signalling server, and gamepad and touch input survive an error at the start.
 - **Quitting** holds the game from the last write of its save until the program has ended. If the
   program is ended while a quit waits for an A/V recording, unsaved work is recovered.
-- `rustynes nsf-rip` finds an init routine that is called from an interrupt.
 - HD packs: a tile is named by the bytes the game drew it with, also when CHR banks change inside
   a picture; the first tiles after a load are not missing; the row is right in the last column;
   parallax and conditions go with the picture shown, under run-ahead and in the rewind; with
@@ -278,6 +292,58 @@ Each release section opens with a theme in its heading, and the longest ones wit
   with its older rounds is long, and `pr-thread-answer.sh` takes no number with a leading zero.
 - Before a release, `scripts/ci/api_compat.py` compares the public Rust API of the library crates
   with the release before, and fails when something is gone or could not be compared.
+
+### The MiSTer core (`RustyNES_MiSTer`)
+
+**No hardware has run any bitstream** (ADR 0043). What follows was checked in simulation.
+
+- **New: three more boards** on the headline build, the Konami VRC1 (mappers 75 and 151) and the
+  Sunsoft-3 (67), in home cartridges and in the Vs. System; 40 mapper numbers in all.
+- **New: NSFe files play,** and NSF2 tunes with the timer interrupt, an INIT that stays, or no PLAY,
+  on both builds. An NSFe's times, playlists and track names are not shown.
+- **Saves that could be lost.** Bytes of a disk were lost while its save was loaded and the game
+  was drawing. A state loaded over another disk side could write on it. A save that the card did not take
+  whole counted as done, and a save file that was too short was written over.
+- **Every memory is clear for a new game,** not work RAM alone.
+- **A missing disk BIOS, a refused disk and a refused save state say why,** and the menu offers every side of a
+  disk (it had four).
+- **As in this emulator,** with epoch 16: two `$2007` accesses in a row, the Disk System's envelopes
+  under `$4083` bit 7, and two rules of the MMC5 and the Namco 163.
+- **Save states of v3.8.0 to v3.8.2 load.**
+
+### Known issues
+
+- **Two corrections follow a document that no recording of ours confirms:** the Disk System's envelopes under `$4083`
+  bit 7, and the seam that one VRC6 banking style shows. No licensed game we have looks
+  different with the second.
+- **v3.8.2 opened later** shows the Datach adapter's memory as it was before v3.8.3, and refuses the
+  8 KiB save of a cartridge with two RAM chips; the copy beside it, `.before-v3.8.3`, is for that version.
+- **Cloud saves on Android** are off in every build we make, and have never run against Play Games or
+  on a phone. No phone has run the Android and iOS apps of this version.
+- **Four Vs. System games with a protection chip** (*RBI Baseball*, *TKO Boxing*, *Super Xevious* and the
+  Japanese *Ice Climber*) load without that chip, and nothing says so, here and on the MiSTer core
+  (`T-MISTER-VS-PROTECTION`).
+- **HD packs:** if the debugger steps past the end of a frame, some tiles can be drawn wrong until the next one
+  (`T-HDPACK-IDS-AFTER-STEP`). The music files' NSF2 metadata is skipped (`T-NSF2-METADATA`).
+- **RetroArch:** after a disk write of more than about eight seconds, a step back to before it can
+  leave the later content in the save file (`T-LIBRETRO-FILED-HASHES`).
+- **MiSTer:** KI-1 stays: a battery save is cut short when a game is started before the "Saving..." message has
+  gone. An MMC5 game's save holds the first 8 KiB of its RAM (`T-MISTER-MMC5-SAVE`). The Vs.
+  DualSystem and the Vs. light gun are not built (`T-MISTER-VS-DUAL`, `T-MISTER-VS-GUN`).
+- **Carried from v3.8.2:** "Find my character" often finds nobody or somebody else; ghosts are not drawn
+  under the Bisqwit NTSC filter, shaders that read the console's colour numbers, or HD packs; an older netplay host stays
+  silent; the EPSM items of v3.7.5; the PPU type of one Vs. game (`T-PROV-VSDB-PENDING`).
+
+### Pull requests
+
+- #853 (the plan)
+- #854 (dependencies)
+- #855 (accuracy tests that can fail)
+- #856 (browser, phones, RetroArch, services)
+- #857 and #861 (the desktop)
+- #858 and #860 (building, testing, describing)
+- #859 (core and boards, without a change of output)
+- #863 (emulation epoch 16)
 
 ## [3.8.2] - 2026-12-27 - "Fairlead" (ghost races that keep their speed and draw a ghost only when something says who the player is, save states and cheats without an achievements login, saves that come back after a movie, breakpoints and HD packs that work, emulation epoch 15, and a MiSTer core in which a reset or a load no longer spoils a save)
 

@@ -3,7 +3,7 @@ RustyNES es un emulador de ciclo exacto de la Nintendo Entertainment System escr
 PRECISIÓN ANTE TODO
 - El núcleo de emulación obtiene el 100% en la suite de precisión de hardware AccuracyCoin.
 - Supera las baterías de ROM de prueba blargg, kevtris y MMC3.
-- 172 familias de mappers, por lo que funciona una enorme biblioteca de títulos.
+- 265 familias de mappers, por lo que funciona una enorme biblioteca de títulos.
 - Determinista por diseño: la misma entrada siempre produce el mismo resultado.
 
 CARACTERÍSTICAS
@@ -21,6 +21,6 @@ TRAE TUS PROPIOS JUEGOS
 RustyNES no incluye ningún dato de juego con derechos de autor. Carga tus propios archivos ROM .nes / NES 2.0 obtenidos legalmente desde el almacenamiento del dispositivo.
 
 CÓDIGO ABIERTO
-RustyNES es libre y de código abierto (MIT OR Apache-2.0). El código fuente, el gestor de incidencias y la documentación están en GitHub en github.com/doublegate/RustyNES.
+RustyNES es libre y de código abierto (GPL-3.0-only). El código fuente, el gestor de incidencias y la documentación están en GitHub en github.com/doublegate/RustyNES.
 
 Esta es una versión candidata en un canal de pruebas interno/cerrado mientras validamos la estabilidad en dispositivos antes del lanzamiento público.

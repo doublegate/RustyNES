@@ -95,8 +95,15 @@
 --   (it locates a record), so a zero there changes no verdict; it only
 --   loses the locator.
 
+-- An environment variable, or nil when it is unset or EMPTY: Lua takes "" for true, and an empty
+-- XDG_RUNTIME_DIR would put the trace into the root of the file system.
+local function env_dir(name)
+    local v = os.getenv(name)
+    if v ~= "" then return v end
+end
+
 local CONFIG = {
-    OUT_PATH    = os.getenv("MESEN2_PPU_TRACE_OUT") or (os.getenv("XDG_RUNTIME_DIR") or os.getenv("HOME") or ".") .. "/mesen2_ppu_trace.bin",
+    OUT_PATH    = os.getenv("MESEN2_PPU_TRACE_OUT") or (env_dir("XDG_RUNTIME_DIR") or env_dir("HOME") or ".") .. "/mesen2_ppu_trace.bin",
     -- Frames to capture (inclusive). AccuracyCoin's test runner
     -- starts around frame 306 (after a 300-frame splash + menu
     -- + 6-frame Start press), so 310..=350 is a typical

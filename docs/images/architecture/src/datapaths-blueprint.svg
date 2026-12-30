@@ -1,11 +1,11 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- SPDX-FileCopyrightText: 2026 DoubleGate -->
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
-<!-- Source of docs/images/architecture/datapaths-blueprint.png (v3.8.0; epoch, version and date set to v3.8.2 on 2026-12-27). Drawn as SVG by the agy CLI (print mode, 2026-12-20) from the fact sheet beside it (datapaths-blueprint-facts.txt), written from the code and cargo metadata; every label checked against it. Render: rsvg-convert -w 1600 -h 900 datapaths-blueprint.svg -o ../datapaths-blueprint.png -->
+<!-- Source of docs/images/architecture/datapaths-blueprint.png (v3.8.0; epoch, version and date set to v3.8.3 on 2026-12-30). Drawn as SVG by the agy CLI (print mode, 2026-12-20) from the fact sheet beside it (datapaths-blueprint-facts.txt), written from the code and cargo metadata; every label checked against it. Render: rsvg-convert -w 1600 -h 900 datapaths-blueprint.svg -o ../datapaths-blueprint.png -->
 <svg xmlns="http://www.w3.org/2000/svg"
      width="1600" height="900" viewBox="0 0 1600 900">
   <title>STATES, MOVIES, NETPLAY AND THE EPOCH</title>
-  <desc>v3.8.2 "Fairlead" - what is kept, what is checked, what is refused. Technical blueprint of the emulation epoch, save state, movie (.rnm, format 10), netplay (protocol 10, "RN10"), and ghost race data paths and gates.</desc>
+  <desc>v3.8.3 "Straightedge" - what is kept, what is checked, what is refused. Technical blueprint of the emulation epoch, save state, movie (.rnm, format 10), netplay (protocol 10, "RN10"), and ghost race data paths and gates.</desc>
 
   <defs>
     <!-- Faint engineering blueprint grid -->
@@ -74,10 +74,10 @@
     <line x1="1260" y1="40" x2="1260" y2="116" stroke="#FFFFFF" stroke-width="1.2"/>
 
     <text x="64" y="73" class="title-main">STATES, MOVIES, NETPLAY AND THE EPOCH</text>
-    <text x="64" y="100" class="title-sub">v3.8.2 <tspan style="font-weight:700">"Fairlead"</tspan> - what is kept, what is checked, what is refused</text>
+    <text x="64" y="100" class="title-sub">v3.8.3 <tspan style="font-weight:700">"Straightedge"</tspan> - what is kept, what is checked, what is refused</text>
 
-    <text x="1408" y="73" text-anchor="middle" class="spec-big">EMULATION_EPOCH = 15</text>
-    <text x="1408" y="99" text-anchor="middle" class="spec-sub">v3.8.2 <tspan style="font-weight:700">"Fairlead"</tspan></text>
+    <text x="1408" y="73" text-anchor="middle" class="spec-big">EMULATION_EPOCH = 16</text>
+    <text x="1408" y="99" text-anchor="middle" class="spec-sub">v3.8.3 <tspan style="font-weight:700">"Straightedge"</tspan></text>
   </g>
 
   <!-- ==================== PANEL 0: THE EMULATION EPOCH ==================== -->
@@ -112,7 +112,7 @@
 
       <rect x="316" y="146" width="350" height="50" rx="2" class="chip-box" style="fill:#2B5D96;fill-opacity:1"/>
       <rect x="321" y="151" width="340" height="40" rx="1" class="gate-inner" style="fill:#BFE3F7;fill-opacity:1"/>
-      <text x="491" y="176.47" text-anchor="middle" class="box-bold" style="fill:#24242B">EMULATION_EPOCH = 15 since v3.8.2</text>
+      <text x="491" y="176.47" text-anchor="middle" class="box-bold" style="fill:#24242B">EMULATION_EPOCH = 16 since v3.8.3</text>
     </g>
 
     <!-- Dashed connector to epoch rule box -->
@@ -281,10 +281,10 @@
     <text x="800.2" y="92.0" style="font-family:'DejaVu Sans Mono', Menlo, Consolas, 'Liberation Mono', monospace;font-size:12.5px;font-weight:700;letter-spacing:0.5px;fill:#FFFFFF;opacity:1">RNE-DATA-001</text>
     <rect x="905.5" y="50.0" width="141.4" height="56.0" style="fill:#1A4475;fill-opacity:1;stroke:#FFFFFF;stroke-width:1.1;stroke-dasharray:none"/>
     <text x="914.5" y="73.5" style="font-family:'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif;font-size:9.5px;font-weight:400;letter-spacing:1px;fill:#D3D8E0;opacity:1">VERSION</text>
-    <text x="914.5" y="92.0" style="font-family:'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif;font-size:12.5px;font-weight:700;letter-spacing:0px;fill:#FFFFFF;opacity:1">v3.8.2 &quot;Fairlead&quot;</text>
+    <text x="914.5" y="92.0" style="font-family:'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif;font-size:11.5px;font-weight:700;letter-spacing:0px;fill:#FFFFFF;opacity:1">v3.8.3 &quot;Straightedge&quot;</text>
     <rect x="1046.9" y="50.0" width="98.3" height="56.0" style="fill:#1A4475;fill-opacity:1;stroke:#FFFFFF;stroke-width:1.1;stroke-dasharray:none"/>
     <text x="1055.9" y="73.5" style="font-family:'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif;font-size:9.5px;font-weight:400;letter-spacing:1px;fill:#D3D8E0;opacity:1">DATE</text>
-    <text x="1055.9" y="92.0" style="font-family:'DejaVu Sans Mono', Menlo, Consolas, 'Liberation Mono', monospace;font-size:12.5px;font-weight:700;letter-spacing:0.5px;fill:#FFFFFF;opacity:1">2026-12-27</text>
+    <text x="1055.9" y="92.0" style="font-family:'DejaVu Sans Mono', Menlo, Consolas, 'Liberation Mono', monospace;font-size:12.5px;font-weight:700;letter-spacing:0.5px;fill:#FFFFFF;opacity:1">DATE</text>
     <rect x="1145.2" y="50.0" width="98.8" height="56.0" style="fill:#1A4475;fill-opacity:1;stroke:#FFFFFF;stroke-width:1.1;stroke-dasharray:none"/>
     <text x="1154.2" y="73.5" style="font-family:'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif;font-size:9.5px;font-weight:400;letter-spacing:1px;fill:#D3D8E0;opacity:1">LICENSE</text>
     <text x="1154.2" y="92.0" style="font-family:'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif;font-size:12.5px;font-weight:700;letter-spacing:0px;fill:#FFFFFF;opacity:1">GPL-3.0-only</text>

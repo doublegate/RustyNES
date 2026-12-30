@@ -135,6 +135,15 @@ ask: `<time>.rnm`, `<time>.rnmproj`, `<time>-hd-pack/`), and — with the
 RetroAchievements feature built — `ra-progress/`. Each
 is created on demand.
 
+The in-game saves of cartridges are in `battery/<rom_sha256>.sav`. Two kinds of file
+beside them are new in v3.8.3:
+
+- `datach-main-unit.sav`: the memory of the Bandai Datach adapter, which all of its games
+  share.
+- `<rom_sha256>.sav.before-v3.8.3`: the 16 KiB save of a cartridge with two RAM chips, as an older
+  version wrote it. RustyNES saves only the chip with the battery now, 8 KiB. To go back to
+  v3.8.2, give it this copy under the save's own name.
+
 ### Ghost racing files (v3.8.0, desktop only)
 
 Ghost racing keeps its files in the data directory, per game (by the ROM's

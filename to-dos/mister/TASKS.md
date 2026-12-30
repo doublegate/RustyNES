@@ -558,6 +558,25 @@ something as blocked, check the blocker applies to the WHOLE item.**
       Measured: 13 rows, R1 to R10 with R1a, R9d and R10b, all CAUGHT on
       their expected lines.
 
+## v3.8.3 "Straightedge" — saves again, and the features that had no release
+
+The plan is the oracle's `to-dos/plans/v3.8.3-plan.md`, sprint S3; the audit's findings, one row
+each, are in the sibling's `docs/audit-v3.8.3.md`. No board has run it.
+
+- [x] **S3.1 to S3.3** (sibling #112): saves that could be lost, loads that meet a save, every
+      memory clear for a new game; `T-MISTER-FDS-MENU-SIDES`, `T-MISTER-OSD-REFUSAL-MESSAGES`,
+      `T-MISTER-DIVIDERS`.
+- [~] **The gates that measured nothing** (sibling #114).
+- [~] **S3.4, S3.5 in part** (on the features' branch): NSFe and NSF2 (`T-MISTER-NSFE-NSF2`), mappers 67,
+      75 and 151 (`T-MISTER-VS-BOARDS`).
+- [~] **The oracle's epoch 16** (the same branch): two `$2007` accesses in a row, `$4083` bit 7, and
+      two board rules.
+- [ ] **S3.6**, the re-pin at the oracle's release commit, both ladders, the mutants, the seeds
+      and the pair.
+- [ ] Planned for v3.8.4: `T-MISTER-VS-DUAL`, `T-MISTER-VS-GUN`, `T-MISTER-VS-PROTECTION`,
+      `T-MISTER-OFFDIE-PD-DMA`, `T-MISTER-MMC5-SAVE`, `T-MISTER-LOAD-FOLLOWUPS`,
+      `T-MISTER-BENCH-ZERO-COUNTS`, `T-MISTER-FDS-WRITE-CORNERS` and `T-MISTER-SYNC-COLUMN`.
+
 ## v3.8.2 "Fairlead" — saves, resets and loads
 
 The plan is the oracle's `to-dos/plans/v3.8.2-plan.md`, sprints S6, S7 and S8.3; its
@@ -580,10 +599,11 @@ has run it.
       it, each compiled three times to the same bytes. Released, with the pair on both
       repositories' releases and the four downloads checked by hash.
 - [ ] **New features** (NSFe and NSF2, the Vs. boards, gun and protection, the EPSM, the
-      hazard check through the RTL): moved to a later release (maintainer, 2026-12-26).
-      v3.9.0's freeze has to say where they go.
-- [ ] Left from S6.18: `T-MISTER-FDS-MENU-SIDES`, `T-MISTER-OSD-REFUSAL-MESSAGES`,
-      `T-MISTER-DIVIDERS`; and `T-MISTER-SYNC-COLUMN`.
+      hazard check through the RTL): moved to a later release (maintainer, 2026-12-26):
+      v3.8.3 has NSFe, NSF2 and three boards, v3.8.4 is to have the rest of the Vs. System; the EPSM
+      has no release.
+- [x] Left from S6.18, and done in v3.8.3: `T-MISTER-FDS-MENU-SIDES`,
+      `T-MISTER-OSD-REFUSAL-MESSAGES`, `T-MISTER-DIVIDERS`. `T-MISTER-SYNC-COLUMN` is open.
 
 ## v3.8.1 "Whetstone" — the remediation release (2026-12-23)
 

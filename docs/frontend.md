@@ -1840,8 +1840,8 @@ Keyboard Shortcuts windows), the Settings sections (`debugger/settings_panel.rs`
 input bindings (`debugger/input_rebind_panel.rs`), netplay (native
 `debugger/netplay_panel.rs` and the browser lobby `wasm_lobby.rs`), cheats
 (`debugger/cheat_panel.rs`), ROM Info (`debugger/rom_info_panel.rs`) and the
-header editor (`debugger/header_editor.rs`). The catalog holds 647 keys at
-v3.8.2 (498 at v2.9.7), of which 645 have a Spanish string (the two by-design
+header editor (`debugger/header_editor.rs`). The catalog holds 686 keys at
+v3.8.3 (647 at v3.8.2), of which 684 have a Spanish string (the two by-design
 fallbacks, "Shaders" and "Audio", are loanwords). **Debugger-internal panels stay English** — CPU, PPU,
 APU, memory, watch, trace, TAStudio, provenance, perf and the rest — and so do
 the Debug-menu entries that open them, so each entry matches the English

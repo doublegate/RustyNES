@@ -59,8 +59,15 @@
 --   flags    : u8 (bit 0 = PPU NMI line high)
 --   pad      : 5 bytes of zero
 
+-- An environment variable, or nil when it is unset or EMPTY: Lua takes "" for true, and an empty
+-- XDG_RUNTIME_DIR would put the trace into the root of the file system.
+local function env_dir(name)
+    local v = os.getenv(name)
+    if v ~= "" then return v end
+end
+
 local CONFIG = {
-    OUT_PATH    = os.getenv("MESEN2_CPU_BOOT_TRACE_OUT") or (os.getenv("XDG_RUNTIME_DIR") or os.getenv("HOME") or ".") .. "/mesen2_cpu_boot_trace.bin",
+    OUT_PATH    = os.getenv("MESEN2_CPU_BOOT_TRACE_OUT") or (env_dir("XDG_RUNTIME_DIR") or env_dir("HOME") or ".") .. "/mesen2_cpu_boot_trace.bin",
     START_CYCLE = tonumber(os.getenv("MESEN2_CPU_BOOT_TRACE_START_CYCLE") or "0"),
     END_CYCLE   = tonumber(os.getenv("MESEN2_CPU_BOOT_TRACE_END_CYCLE")   or "200000"),
     LOG_EVERY   = 10000,

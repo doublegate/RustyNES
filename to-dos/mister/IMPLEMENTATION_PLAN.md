@@ -42,20 +42,21 @@ complete core; the phase table below is in the new order. The narrative for the 
 <!-- Present tense, so it goes stale silently. Update it in the same change as
      the thing it describes, or delete the row. Source for every row: the
      sibling README's Status section at v3.8.0 (released 2026-12-20), the
-     sibling CHANGELOG for v3.8.1 and v3.8.2 (fixes only), and the T-MISTER-* rows of to-dos/ROADMAP.md. -->
+     sibling CHANGELOG for v3.8.1 to v3.8.3, and the T-MISTER-* rows of to-dos/ROADMAP.md. -->
 
 | Component | State |
 |---|---|
 | Rungs 0-5 | Closed: a cycle-exact 6502, the 2C02, the 2A03 and a whole console running AccuracyCoin identically to the oracle across all 147 scored entries |
 | Rung 7 | The banking half verified and shipped; the SDRAM controller passes every off-die gate in simulation, but no board has run it (pins provisional) |
 | Rung 6 (hardware) | **Open.** **No hardware has run any bitstream** (ADR 0043) |
-| Mappers | 28 iNES mapper numbers on both builds and 9 more on the off-die (headline) build, 37 in all (mapper 99, the Vs. System's own board, is new in v3.8.0), plus the FDS (headline build only) |
+| Mappers | 28 iNES mapper numbers on both builds and 12 more on the off-die (headline) build, 40 in all (67, 75 and 151 are new in v3.8.3), plus the FDS (headline build only) |
 | Expansion audio | The Sunsoft 5B on both builds; MMC5, VRC6, Namco 163, the FDS wavetable and (new in v3.8.0) the VRC7's FM on the headline build. Not built: the EPSM (`T-MISTER-EPSM`, unscheduled) |
 | Platform | DDR3 save states (four slots) and rewind; NTSC, PAL and Dendy; battery saves and FDS disk writes to `.sav` |
 | Input | Two pads, the Four Score, the Zapper, the Arkanoid controller, the Family BASIC keyboard, the Power Pad, the microphone; Game Genie cheats |
 | New in v3.8.0 | NSF playback, the Vs. UniSystem, the band-limited output option, the VRC7's FM, four-screen boards, Disk System saves that answer `00`, the power-on frame and what Reset leaves the PPU (Phase F4c and the carried fixes; `TASKS.md`, "v3.8.0") |
 | Since v3.8.2 | A reset, a save and a load wait for one another; every load starts with clean memory; a file cut short is refused; the Reset button leaves the CPU and the APU as a console's does |
-| Absent | NSFe and the NSF2 playback features (`T-MISTER-NSFE-NSF2`), the Vs. boards and guns beyond FB-15 (`T-MISTER-VS-BOARDS`, `-VS-GUN`, `-VS-PROTECTION`), the EPSM. Optional in v3.8.2's plan and moved to a later release (maintainer, 2026-12-26); the freeze at v3.9.0 has to say where they go |
+| New in v3.8.3 | The Konami VRC1 and the Sunsoft-3, NSFe files, NSF2's playback features, every side of a disk in the menu, a message for every refused disk and state; saves that a load, a state or a slow card could damage |
+| Absent | The Vs. DualSystem, light gun and protection chips (`T-MISTER-VS-DUAL`, `-VS-GUN`, `-VS-PROTECTION`), planned for v3.8.4; the metadata of NSFe and NSF2; the EPSM |
 | CI | The module gates and the pinned-oracle rung-1 gates in CI; the full ladder runs from a frozen worktree, pooled (`T-MISTER-LADDER-PARALLEL`) |
 
 <details>
