@@ -62,8 +62,26 @@ final class AppModel: ObservableObject {
     /// file goes to `installFdsBios(from:)`, which re-opens `pendingFdsEntry`.
     @Published var needsFdsBios = false
     private var pendingFdsEntry: LibraryEntry?
-    /// A transient error to surface to the user (load/import failures).
-    @Published var errorMessage: String?
+    /// A transient error to surface to the user (load/import failures). v3.8.3: one that comes
+    /// while another is shown waits for it, where it replaced it; `nil` puts the shown one away.
+    var errorMessage: String? {
+        get { shownError }
+        set {
+            guard let message = newValue else {
+                shownError = waitingErrors.isEmpty ? nil : waitingErrors.removeFirst()
+                return
+            }
+            if shownError == nil {
+                shownError = message
+            } else if shownError != message, !waitingErrors.contains(message), waitingErrors.count < 8 {
+                waitingErrors.append(message)
+            }
+        }
+    }
+
+    @Published private var shownError: String?
+    private var waitingErrors: [String] = []
+
     /// A transient, non-blocking *notice* to surface to the user — distinct from
     /// `errorMessage` (an operation succeeded, but the host wants to caveat it).
     /// v2.0.5 "Landfall": carries the drained `HostWarning` text (e.g. a pre-Timebase
