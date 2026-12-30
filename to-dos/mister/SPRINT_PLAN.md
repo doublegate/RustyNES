@@ -3,7 +3,8 @@
 > **Summary (v3.8.3).** M21 to M27 are released (sibling v3.1.0 to
 > v3.7.0; M23 slipped to v3.4.0), and M28, Phase F4c, in the sibling's v3.8.0
 > (dated 2026-12-20, published 2026-12-21); v3.8.1 to v3.8.3 have no
-> sprint of their own here. Next: M29, the RTL feature freeze (v3.9.0), then
+> sprint of their own here. Next: v3.8.4 (the tickets are
+> in [`TASKS.md`](TASKS.md)), then M29, the RTL feature freeze (v3.9.0), then
 > M16, the board session, on the frozen pair, M20, the contribution decision,
 > and M30, feature parity, at v4.0.0. **No hardware has run any bitstream**
 > (ADR 0043). Ticket detail: [`TASKS.md`](TASKS.md) and the `T-MISTER-*` rows
@@ -31,7 +32,7 @@ The rows are in execution order.
 | M26 | v3.6.0 | Phase F4a: PAL and Dendy, VMODE | PAL goldens gated | **Released in sibling v3.6.0** "Octave" (2026-11-04): PAL and Dendy, the Region option, `new_vmode` (`T-MISTER-VMODE`) |
 | M27 | v3.7.0 | Phase F4b: FDS with its audio | FDS goldens gated; a disk write round-tripped through the HPS | **Released in sibling v3.7.0** "Spindle" (2026-11-12): the FDS with its audio |
 | M28 | v3.8.0 | Phase F4c: NSF, Vs. System, band-limited audio | Each gated against the oracle | **Released** in the sibling's v3.8.0 (dated 2026-12-20, like the oracle's; published 2026-12-21): `T-MISTER-NSF`, `T-MISTER-VS`, `T-MISTER-BAND-LIMITED`, `T-MISTER-VRC7-OPLL`, with `T-MISTER-FDS-SAVE` |
-| M29 | v3.9.0 | **The RTL feature freeze** (D29); the parity re-measure; the RC pair the board session runs on | Two clean compiles of each build byte-identical; the freeze recorded | Next (v3.9.0) |
+| M29 | v3.9.0 | **The RTL feature freeze** (D29); the parity re-measure; the RC pair the board session runs on | Two clean compiles of each build byte-identical; the freeze recorded | After v3.8.4 (v3.9.0) |
 | M16 | HW, the last v3.9.x (D1, D29) | **Hardware bring-up on the SuperStation One** (D11) on M29's frozen pair: Strands A-F, HW-O6, the fixes as gates, the anchors flipped | Every `bringup-log.md` row PASS against the console's md5; the ladder green on the tagged commit. **Rung 6 closes** | Waits for M29; no longer blocked on a second board |
 | M20 | after HW | The contribution decision (D10): the feature delta, the incumbent number, then public repository and submission yes or no | The maintainer's decision recorded | — |
 | M30 | v4.0.0 | **Feature parity** (D3) | The parity table complete, with the re-measured incumbent | — |

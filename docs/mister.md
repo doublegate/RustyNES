@@ -119,7 +119,7 @@ summary:
 | SDRAM add-on on a DE10-Nano | required | not required |
 | Boards | all 40 mapper numbers the core implements (37 up to v3.8.2; 67, 75 and 151 are new in v3.8.3), the **Famicom Disk System**, the Vs. System's own board (99) | the 28 it had at v3.4.1; the rest are refused as "Unsupported mapper" |
 | Expansion sound (v3.8.0) | Sunsoft 5B, MMC5, VRC6, **VRC7 (FM)**, Namco 163, Disk System | Sunsoft 5B |
-| Vs. System (v3.8.0) | the cabinet on mappers 1, 2, 206 and 99, and since v3.8.3 on 67, 75 and 151 | the cabinet on mappers 1, 2 and 206 |
+| Vs. System | the cabinet on mappers 1, 2, 206 and 99, and since v3.8.3 on 67, 75 and 151 | the cabinet on mappers 1, 2 and 206 |
 | Size limit | bounded by the SDRAM | 256 KiB PRG / 128 KiB CHR |
 | More than eight sprites per line | no | yes |
 | `releases/` file | `RustyNES_YYYYMMDD.rbf` | `RustyNES_Lite_YYYYMMDD.rbf` |
@@ -172,7 +172,7 @@ compares `palette.sv`'s output entry for entry).
 | `RustyNES_Lite` (on-die) | 8 | 261230 | +0.270 / +0.109 | 24,841 | 476 | 37 |
 
 Their md5 sums are `ad15fea0aa32f2de54a16a964560cb34` (off-die) and
-`f283d2e60cf045ff7a8973914f5e4046` (on-die). They are built from the sibling's RTL
+`f283d2e60cf045ff7a8973914f5e4046` (on-die), each compiled twice to the same bytes. They are built from the sibling's RTL
 `0e651f9`. v3.8.2's pair was seed 8 off the die at +0.327 / +0.116 ns with 28,481 ALMs, and
 seed 10 on it at +0.279 / +0.117 ns with 24,274 (`BUILD_DATE` 261226).
 

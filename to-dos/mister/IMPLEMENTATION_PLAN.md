@@ -9,7 +9,8 @@
 > | F2 (memory platform) | v3.3.0 | Released in sibling v3.4.0 |
 > | F3 (big boards, audio) | v3.4.0-v3.5.0 | Released (sibling v3.4.0, v3.5.0); the VRC7's FM moved to F4c |
 > | F4 (region and media) | v3.6.0-v3.8.0 | F4a and F4b released (sibling v3.6.0, v3.7.0); F4c released (sibling v3.8.0, dated 2026-12-20, published 2026-12-21); v3.8.1 to v3.8.3 fix the defects review found in it and before it |
-> | Freeze | v3.9.0 | Next |
+> | The rest of the Vs. System, and what v3.8.3 leaves open | v3.8.4 | Next |
+> | Freeze | v3.9.0 | After v3.8.4 |
 > | H (hardware) | the last v3.9.x | Planned; no board has run any bitstream |
 > | Parity | v4.0.0 | Planned |
 

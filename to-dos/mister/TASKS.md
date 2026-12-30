@@ -6,7 +6,7 @@ passing, not released) · `[x]` done
 > **Summary (v3.8.3).** Rungs 0 to 5 are closed, rung 7's banking
 > half is green, and rung 6 (hardware) is open: **no board has run any
 > bitstream** (ADR 0043). Phase F4c is released (sibling v3.8.0); v3.8.1 to v3.8.3,
-> below, fix the defects review found in it and before it, and v3.8.3 adds three boards and NSFe. What is next: the v3.9.0 freeze (M29) and
+> below, fix the defects review found in it and before it, and v3.8.3 adds three boards and NSFe. What is next: v3.8.4, then the v3.9.0 freeze (M29) and
 > the board session (M16). Sprint
 > order: [`SPRINT_PLAN.md`](SPRINT_PLAN.md).
 

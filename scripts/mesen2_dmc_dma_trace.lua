@@ -50,13 +50,13 @@
 
 -- An environment variable, or nil when it is unset or EMPTY: Lua takes "" for true, and an empty
 -- XDG_RUNTIME_DIR would put the trace into the root of the file system.
-local function env_dir(name)
+local function env_nonempty(name)
     local v = os.getenv(name)
     if v ~= "" then return v end
 end
 
 local CONFIG = {
-    OUT_PATH    = os.getenv("MESEN2_DMC_TRACE_OUT") or (env_dir("XDG_RUNTIME_DIR") or env_dir("HOME") or ".") .. "/mesen2_dmc_dma_trace.csv",
+    OUT_PATH    = env_nonempty("MESEN2_DMC_TRACE_OUT") or (env_nonempty("XDG_RUNTIME_DIR") or env_nonempty("HOME") or ".") .. "/mesen2_dmc_dma_trace.csv",
     MAX_FRAMES  = tonumber(os.getenv("MESEN2_DMC_TRACE_MAX_FRAMES") or "120"),
     RESULT_ADDR = tonumber(os.getenv("MESEN2_DMC_TRACE_RESULT_ADDR") or "0"),
     DMC_EVENTS  = tonumber(os.getenv("MESEN2_DMC_TRACE_DMC_EVENTS") or "4000"),

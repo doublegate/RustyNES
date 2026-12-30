@@ -21,7 +21,7 @@ parity), then the v4.x power-user and agents-and-scale lines.
 |---|---|---|
 | [`ROADMAP.md`](ROADMAP.md) | The planning entry point: status, every ticket (`T-...`) with its slot and evidence | Living |
 | [`DEFERRED-AND-CARRYOVER-FEATURES.md`](DEFERRED-AND-CARRYOVER-FEATURES.md) | Every deferred, carried-over and manual-verify item, closed entries kept and cited | Living |
-| [`plans/`](plans/README.md) | The plans for v3.8.0 to v3.8.2 (shipped), v3.8.3 (in progress), v3.9.x, the hardware release, v4.0.0 and the line plans | Frozen once written |
+| [`plans/`](plans/README.md) | The plans for v3.8.0 to v3.8.3 (shipped), v3.9.x, the hardware release, v4.0.0 and the line plans | Frozen once written |
 | [`mister/`](mister/TASKS.md) | The MiSTer core's task board, sprint plan, implementation plan and contribution checklist | Living |
 | [`libretro/SPRINT_PLAN.md`](libretro/SPRINT_PLAN.md) | The libretro core's v3.x sprints | Living |
 | [`images/`](images/README.md) | The figures used on these pages, with the scripts and data that make them | Generated |

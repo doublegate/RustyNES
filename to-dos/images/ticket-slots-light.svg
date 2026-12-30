@@ -408,8 +408,8 @@ z
    <g id="patch_11">
     <path d="M 300.827092 276.202359
 L 323.264155 276.202359
-L 323.264155 91.402359
-L 300.827092 91.402359
+L 323.264155 93.490495
+L 300.827092 93.490495
 z
 " clip-path="url(#p5c530a856b)" style="fill: #17874a"/>
    </g>
@@ -574,8 +574,8 @@ z
 " clip-path="url(#p5c530a856b)" style="fill: url(#h2319a148d9); stroke: #58575e; stroke-width: 0.6; stroke-linejoin: miter"/>
    </g>
    <g id="patch_32">
-    <path d="M 300.827092 91.402359
-L 323.264155 91.402359
+    <path d="M 300.827092 93.490495
+L 323.264155 93.490495
 L 323.264155 60.080325
 L 300.827092 60.080325
 z
@@ -712,7 +712,7 @@ L 688.988281 276.202359
     <text style="font-size: 6.5px; font-family: 'DejaVu Sans', 'Verdana', 'Bitstream Vera Sans', sans-serif; text-anchor: middle; fill: #55545e" x="283.999295" y="165.431344" transform="rotate(-0 283.999295 165.431344)">99/104</text>
    </g>
    <g id="text_37">
-    <text style="font-size: 6.5px; font-family: 'DejaVu Sans', 'Verdana', 'Bitstream Vera Sans', sans-serif; text-anchor: middle; fill: #55545e" x="312.045624" y="57.892361" transform="rotate(-0 312.045624 57.892361)">177/207</text>
+    <text style="font-size: 6.5px; font-family: 'DejaVu Sans', 'Verdana', 'Bitstream Vera Sans', sans-serif; text-anchor: middle; fill: #55545e" x="312.045624" y="57.892361" transform="rotate(-0 312.045624 57.892361)">175/207</text>
    </g>
    <g id="text_38">
     <text style="font-size: 6.5px; font-family: 'DejaVu Sans', 'Verdana', 'Bitstream Vera Sans', sans-serif; text-anchor: middle; fill: #55545e" x="340.091953" y="266.705921" transform="rotate(-0 340.091953 266.705921)">0/7</text>
