@@ -42,9 +42,10 @@ fn reserve_hint(claimed: u64) -> usize {
 /// The entry extensions the desktop loads from an archive.
 pub const DESKTOP_ROM_EXTENSIONS: &[&str] = &["nes", "fds", "nsf", "nsfe", "unf", "unif"];
 
-/// The entry extensions the browser builds load from an archive: the
-/// desktop's less `.nsf`, which the browser load path does not play (the same
-/// list as `drop_route::is_rom_name`'s images).
+/// The entry extensions the browser builds load from an archive: the desktop's less music.
+///
+/// The page's file picker and `drop_route::is_rom_name` leave it out too. A music file that is
+/// picked by itself all the same plays (`app::console_to_start`, v3.8.3).
 pub const WEB_ROM_EXTENSIONS: &[&str] = &["nes", "fds", "unf", "unif"];
 
 /// Whether `bytes` begin like a ZIP archive.

@@ -4553,6 +4553,33 @@ fn sha256_of(bytes: &[u8]) -> [u8; 32] {
 mod tests {
     use super::*;
 
+    /// `LDA $2007` ends with that read, so a state taken behind it holds the byte that a read
+    /// in the very next cycle would get again: through whole instructions and `snapshot`, and
+    /// not only where a test sets the cycle by hand.
+    #[test]
+    fn a_state_behind_a_2007_read_holds_its_byte() {
+        let mut rom = b"NES\x1A\x02\x01\0\0\0\0\0\0\0\0\0\0".to_vec();
+        rom.resize(16 + 0x8000, 0xEA);
+        rom.extend((0x10u8..=0xFF).cycle().take(0x2000));
+        // LDA $2007 / LDA $2007 / NOP
+        rom[16..22].copy_from_slice(&[0xAD, 0x07, 0x20, 0xAD, 0x07, 0x20]);
+        rom[16 + 0x7FFC..16 + 0x7FFE].copy_from_slice(&[0x00, 0x80]);
+        let mut nes = Nes::from_rom(&rom).unwrap();
+        let held = |nes: &Nes| nes.bus.bus_misc_state().ppudata_held;
+        assert_eq!(held(&nes), None);
+        nes.step_instruction();
+        nes.step_instruction();
+        assert_eq!(held(&nes), Some(0x10), "the byte of the first read's fetch");
+        let mut other = Nes::from_rom(&rom).unwrap();
+        other.restore(&nes.snapshot()).unwrap();
+        assert_eq!(held(&other), Some(0x10));
+        assert!(nes.snapshot() == other.snapshot());
+        for nes in [&mut nes, &mut other] {
+            nes.step_instruction();
+            assert_eq!(held(nes), None, "a NOP later there is nothing");
+        }
+    }
+
     /// 16-byte iNES header for a synthetic NROM ROM with `prg_kib`/`chr_kib`
     /// content, vertical mirroring.
     fn synth_nrom(prg_kib: usize, chr_kib: usize) -> Vec<u8> {

@@ -446,6 +446,7 @@ fn parse_nsfe(bytes: &[u8]) -> Result<Nsf, MapperError> {
             // NTSC, then PAL and Dendy, both optional: "If the PAL speed is omitted, its
             // default rate should be used". No tune plays on a Dendy here.
             b"RATE" => {
+                rate = [0; 2];
                 for (speed, word) in rate.iter_mut().zip(body.as_chunks::<2>().0) {
                     *speed = u16::from_le_bytes(*word);
                 }
@@ -2463,6 +2464,20 @@ mod tests {
         assert_eq!(speed(1, &fast), PAL_STD_SPEED_US, "PAL left out");
         assert_eq!(speed(0, &[]), NTSC_STD_SPEED_US);
         assert_eq!(speed(0, &[0x8B]), NTSC_STD_SPEED_US, "half a word");
+    }
+
+    /// The last chunk counts, whole: what a shorter one leaves out is not the first one's.
+    #[test]
+    fn a_second_nsfe_rate_takes_the_place_of_the_first() {
+        let words = |words: [u16; 2]| words.map(u16::to_le_bytes).concat();
+        let file = nsfe_of(&[
+            (b"INFO", &nsfe_info(1)),
+            (b"DATA", &[0x60; 8]),
+            (b"RATE", &words([5003, 40_000])),
+            (b"RATE", &words([6000, 0])[..2]),
+        ]);
+        let nsf = parse_nsf(&file).expect("plays");
+        assert_eq!((nsf.play_speed_ntsc, nsf.play_speed_pal), (6000, 0));
     }
 
     /// And the player calls PLAY by it: the period is the chunk's.

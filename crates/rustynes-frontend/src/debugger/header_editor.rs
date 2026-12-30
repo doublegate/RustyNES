@@ -231,31 +231,36 @@ fn row(ui: &mut egui::Ui, label: &str, value: &str) {
     ui.end_row();
 }
 
+/// A field for a size of up to `max` units. A larger one, which a file has in the other
+/// notation, stays until it is changed.
+fn units(value: &mut u16, max: u16) -> egui::DragValue<'_> {
+    egui::DragValue::new(value)
+        .range(0..=max)
+        .clamp_existing_to_range(false)
+}
+
 /// The editor: combo boxes + numeric fields over the directly-bit-mapped
 /// header fields. Sizes are edited in their unit counts (16 KiB / 8 KiB) so
 /// the re-serialization stays in the standard (non-exponent) notation.
 fn editor(ui: &mut egui::Ui, loaded: &mut Loaded) {
     let h = &mut loaded.header;
     ui.checkbox(&mut h.is_nes2, crate::t!(HdrNes2Toggle));
-    // iNES 1.0 has eight bits for the mapper and for each size. A larger number was
-    // offered and written as its low byte, another mapper or no ROM (v3.8.3).
     let (max_mapper, max_units) = if h.is_nes2 {
         (4095, 0xEFF)
     } else {
+        // iNES 1.0 has eight bits for the mapper and for each size. A larger number was
+        // offered and written as its low byte, another mapper or no ROM (v3.8.3).
+        h.mapper_id = h.mapper_id.min(255);
+        if loaded.prg_units > 0xFF {
+            loaded.prg_units = 0xFF;
+            h.prg_size = 0xFF * 16 * 1024;
+        }
+        if loaded.chr_units > 0xFF {
+            loaded.chr_units = 0xFF;
+            h.chr_size = 0xFF * 8 * 1024;
+        }
         (255, 0xFF)
     };
-    if h.mapper_id > max_mapper {
-        h.mapper_id = max_mapper;
-    }
-    if loaded.prg_units > max_units {
-        loaded.prg_units = max_units;
-        h.prg_size = usize::from(max_units) * 16 * 1024;
-    }
-    if loaded.chr_units > max_units {
-        loaded.chr_units = max_units;
-        h.chr_size = usize::from(max_units) * 8 * 1024;
-    }
-
     ui.horizontal(|ui| {
         ui.label("Mapper:");
         ui.add(egui::DragValue::new(&mut h.mapper_id).range(0..=max_mapper));
@@ -278,19 +283,13 @@ fn editor(ui: &mut egui::Ui, loaded: &mut Loaded) {
 
     ui.horizontal(|ui| {
         ui.label(crate::t!(HdrPrgUnits));
-        if ui
-            .add(egui::DragValue::new(&mut loaded.prg_units).range(0..=max_units))
-            .changed()
-        {
+        if ui.add(units(&mut loaded.prg_units, max_units)).changed() {
             h.prg_size = usize::from(loaded.prg_units) * 16 * 1024;
         }
     });
     ui.horizontal(|ui| {
         ui.label(crate::t!(HdrChrUnits));
-        if ui
-            .add(egui::DragValue::new(&mut loaded.chr_units).range(0..=max_units))
-            .changed()
-        {
+        if ui.add(units(&mut loaded.chr_units, max_units)).changed() {
             h.chr_size = usize::from(loaded.chr_units) * 8 * 1024;
         }
     });
@@ -404,6 +403,11 @@ fn editor(ui: &mut egui::Ui, loaded: &mut Loaded) {
     ui.weak(crate::t!(HdrEditNote));
 }
 
+/// `size` in units of `kib` KiB, as far as the number goes.
+fn units_of(size: usize, kib: usize) -> u16 {
+    u16::try_from(size / (kib * 1024)).unwrap_or(u16::MAX)
+}
+
 /// Parse the header of the file that was opened, and seed the editor state.
 fn show_opened(state: &mut HeaderEditorState, (path, read): Opened) {
     match read {
@@ -413,8 +417,8 @@ fn show_opened(state: &mut HeaderEditorState, (path, read): Opened) {
                     path,
                     header,
                     original: bytes,
-                    prg_units: (header.prg_size / (16 * 1024)) as u16,
-                    chr_units: (header.chr_size / (8 * 1024)) as u16,
+                    prg_units: units_of(header.prg_size, 16),
+                    chr_units: units_of(header.chr_size, 8),
                 });
                 state.status = crate::t!(HdrStatusLoaded).into();
             }
@@ -485,6 +489,40 @@ fn overwrite_header(path: &std::path::Path, header: &[u8; HEADER_LEN]) -> std::i
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Draw the editor for `header`, twice; what it is then, and its unit counts.
+    fn drawn(header: [u8; HEADER_LEN], ines: bool) -> (Header, u16, u16) {
+        let mut state = HeaderEditorState::default();
+        show_opened(&mut state, ("x.nes".into(), Ok(header)));
+        let mut loaded = state.loaded.expect("a header");
+        if ines {
+            loaded.header.is_nes2 = false;
+        }
+        let ctx = egui::Context::default();
+        for _ in 0..2 {
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| editor(ui, &mut loaded));
+            out.textures_delta.clear();
+        }
+        (loaded.header, loaded.prg_units, loaded.chr_units)
+    }
+
+    /// Opening a file changes nothing in it. A size over the 0xEFF units that the plain
+    /// notation has was cut to that when the editor was first drawn (review on #859).
+    #[test]
+    fn a_header_that_is_only_looked_at_stays_as_it_is() {
+        let mut header = [0u8; HEADER_LEN];
+        header[..8].copy_from_slice(b"NES\x1A\0\0\0\x08");
+        // PRG 2^26 bytes and CHR 2^25, "exponent-multiplier notation".
+        (header[4], header[5], header[9]) = (26 << 2, 25 << 2, 0xFF);
+        let (h, prg, chr) = drawn(header, false);
+        assert_eq!((h.prg_size, h.chr_size), (1 << 26, 1 << 25));
+        assert_eq!((prg, chr), (4096, 4096));
+        assert_eq!(serialize_header_preserving(&h, &header), header);
+        // iNES 1.0 cannot say it, and its two bytes are not cut off (v3.8.3).
+        let (h, prg, chr) = drawn(header, true);
+        assert_eq!((h.prg_size, h.chr_size), (0xFF << 14, 0xFF << 13));
+        assert_eq!((prg, chr), (0xFF, 0xFF));
+    }
 
     /// A FIFO would block `open` on the window thread until a writer
     /// appears; it is refused before `open` is reached (Antigravity on #630).

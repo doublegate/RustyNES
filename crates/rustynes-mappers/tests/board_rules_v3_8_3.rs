@@ -427,7 +427,9 @@ fn unif_boards_are_the_ones_named() {
         (cart.mapper_id, cart.submapper)
     };
     assert_eq!(mapper("NES-TKSROM"), (118, 0));
-    assert_eq!(mapper("NES-NINA-001"), (34, 1));
+    for name in ["NES-NINA-001", "NINA-002", "AVE-NINA-01", "AVE-NINA-02"] {
+        assert_eq!(mapper(name), (34, 1), "{name}");
+    }
     assert_eq!(mapper("NES-BNROM"), (34, 0));
 }
 

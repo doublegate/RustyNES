@@ -3032,11 +3032,9 @@ impl App {
             shown.frame = seen.frame;
             *scroll = seen.scroll;
             chr.bytes.clone_from(&seen.chr);
-            chr.ids.clear();
-            chr.ids.extend_from_slice(nes.hd_tile_content_ids());
+            chr.ids.clone_from(&seen.ids);
             watched.clone_from(&seen.watched);
-            tiles.clear();
-            tiles.extend_from_slice(nes.hd_tile_source());
+            tiles.clone_from(&seen.tiles);
         } else {
             let frame = nes.frame();
             shown.new |= core::mem::replace(&mut shown.frame, frame) != frame;
@@ -15992,6 +15990,41 @@ mod tests {
         app.produce_one_frame();
         hd_redraw(&mut app);
         assert!(app.present_chr_snapshot != marked, "the next frame is");
+    }
+
+    /// v3.8.3 (`T-HDPACK-IDS-AFTER-STEP`) — a redraw goes by the numbers of the tiles as they
+    /// were captured. Read from the console again after the debugger had stepped on, they
+    /// named tiles that the captured bytes do not have, or other ones.
+    #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
+    #[test]
+    fn a_redraw_after_a_step_has_the_captured_tiles() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut app = app_with_hd_pack(dir.path());
+        for _ in 0..10 {
+            app.produce_one_frame();
+        }
+        hd_redraw(&mut app);
+        let (tiles, shown) = (
+            app.present_hd_tiles.clone(),
+            app.present_chr_snapshot.clone(),
+        );
+        assert!(shown.ids.iter().any(|&id| id != shown.ids[0]), "a picture");
+        {
+            let mut core = app.emu.lock();
+            let nes = core.nes.as_mut().expect("a game");
+            for tile in 0x2000..0x23C0 {
+                nes.debug_poke_ppu(tile, 0x30 | tile.to_le_bytes()[0] & 0x0F);
+            }
+            let frame = nes.frame();
+            while nes.frame() == frame {
+                nes.step_instruction();
+            }
+            assert_ne!(nes.hd_tile_content_ids(), shown.ids, "the console went on");
+            core.present_fb[0] ^= 0xFF;
+        }
+        hd_redraw(&mut app);
+        assert!(app.present_chr_snapshot == shown, "the captured ones");
+        assert!(app.present_hd_tiles == tiles, "and their records");
     }
 
     /// What a redraw costs under the emulator lock with a pack loaded:

@@ -18,8 +18,13 @@
 
 use rustynes_core::Nes;
 
-/// What the second half holds until the frontend has filled it.
-const MARK: &[u8; 32] = b"RustyNES: no save was loaded yet";
+/// What the second half holds until the frontend has filled it: an erased chip.
+///
+/// A frontend that leaves before the first frame writes it into the `.srm`, and does not say so
+/// before; so it has to be something a save may hold (it was a text; review on #863). It is
+/// taken for "nothing came" at the next start, like a file of 8 KiB. The one file misread is a
+/// v3.8.2 one whose save is erased from end to end: its first chip's bytes are then the save.
+const MARK: u8 = 0xFF;
 
 /// What the frontend is shown of such a board.
 pub struct Shown {
@@ -38,11 +43,11 @@ impl Shown {
         if !nes.has_battery() || len == 0 || nes.longer_save_len() != Some(2 * len) {
             return None;
         }
-        let left: Box<[u8]> = MARK.iter().copied().cycle().take(len).collect();
-        let bytes = std::iter::repeat_n(0, len).chain(left.iter().copied());
+        let mut bytes = vec![0; 2 * len];
+        bytes[len..].fill(MARK);
         Some(Self {
-            bytes: bytes.collect(),
-            left,
+            bytes: bytes.into(),
+            left: vec![MARK; len].into(),
             waits: true,
         })
     }

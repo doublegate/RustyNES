@@ -706,7 +706,7 @@ pub struct BoardDescription {
     pub vs_dual_system: bool,
     /// PRG-RAM bytes (volatile + battery).
     pub prg_ram_size: u32,
-    /// CHR-RAM bytes.
+    /// CHR-RAM bytes (volatile + what the header says keeps its contents).
     pub chr_ram_size: u32,
     /// Battery-backed save RAM present.
     pub has_battery: bool,
@@ -759,7 +759,8 @@ impl BoardDescription {
             console_type: c.console_type,
             vs_dual_system: c.vs_dual_system,
             prg_ram_size: c.prg_ram_size,
-            chr_ram_size: c.chr_ram_size,
+            // Both parts of it, as of the PRG-RAM: mappers 176 and 268 wrap at the sum (v3.8.3).
+            chr_ram_size: c.chr_ram_size.saturating_add(c.chr_nvram_size),
             has_battery: c.has_battery,
             has_trainer: c.has_trainer,
             prg_rom_len: c.prg_rom.len() as u32,
@@ -1368,6 +1369,19 @@ mod tests {
             assert_eq!(usual.first_difference(&board), Some(name));
             assert_ne!(digest, other);
         }
+        // Mappers 176 and 268 size their CHR-RAM by both of the header's numbers.
+        let chr_ram = |byte11: u8| {
+            let mut rom = alloc::vec![0xEA; 16 + 0x2_0000];
+            rom[..16].fill(0);
+            rom[..8].copy_from_slice(b"NES\x1A\x08\x00\x00\xB8");
+            (rom[10], rom[11]) = (0x07, byte11);
+            let nes = Nes::from_rom(&rom).unwrap();
+            assert_eq!(nes.cartridge().mapper_id, 176);
+            (BoardDescription::capture(&nes), config_digest(&nes))
+        };
+        let ((volatile, a), (more, b)) = (chr_ram(0x07), chr_ram(0x77));
+        assert_eq!(volatile.first_difference(&more), Some("CHR-RAM size"));
+        assert_ne!(a, b);
         // Two extended console types: the EPSM's, 4, and one that adds nothing.
         let ((epsm, with), (none, without)) = (machine(true, 3, 7, 4), machine(true, 3, 7, 5));
         assert_eq!(epsm.first_difference(&none), Some("EPSM"));
