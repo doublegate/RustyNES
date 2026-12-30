@@ -76,7 +76,8 @@ fail, and behind them and a picture nobody had read, four test programs did fail
 fixed. A second audit of both projects by two outside tools found more ways to lose progress, and
 they are closed on the desktop, in the browser, on the phones and in RetroArch. A number of
 boards follow their pages more closely, so **the emulation epoch rises to 16**: movies, shared
-races and netplay partners of v3.8.2 and earlier are refused, with the reason.
+races and netplay partners of v3.8.2 and earlier are refused, with the reason. (A player who joins
+a netplay host on v3.8.1 or earlier sees a time-out instead: that version does not answer.)
 
 ### Added
 
@@ -112,7 +113,7 @@ races and netplay partners of v3.8.2 and earlier are refused, with the reason.
 - Movies and netplay tell apart headers that build different machines from the same ROM.
 - MMC1 boards with two RAM chips (SOROM, SZROM) save only the chip with the battery. Older saves load
   and are kept beside the new one as `.before-v3.8.3`; if such a copy cannot be made, the old save is
-  not written over.
+  not written over. In RetroArch the `.srm` keeps its 16 KiB and no copy is made.
 - Disk System: the envelopes run four times as fast while the wave is halted (`$4083` bit 7). This
   follows loopy's measurement of 2019 on the hardware; we have no recording that confirms it.
 
@@ -369,7 +370,8 @@ Measured on one quiet desktop against v3.8.2, twice each
   bit 7, and the seam that one VRC6 banking style shows. No licensed game we have looks
   different with the second.
 - **v3.8.2 opened later** shows the Datach adapter's memory as it was before v3.8.3, and refuses the
-  8 KiB save of a cartridge with two RAM chips; the copy beside it, `.before-v3.8.3`, is for that version.
+  8 KiB save of a cartridge with two RAM chips; the copy beside it, `.before-v3.8.3`, is for that version. In
+  RetroArch v3.8.2 does not find the save of an SZROM board in a `.srm` written since.
 - **Cloud saves on Android** are off in every build we make, and have never run against Play Games or
   on a phone. No phone has run the Android and iOS apps of this version.
 - **Four Vs. System games with a protection chip** (*RBI Baseball*, *TKO Boxing*, *Super Xevious* and the

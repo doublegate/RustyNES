@@ -499,7 +499,8 @@ programs behind them and behind one picture did; they pass now. Quitting, closin
 opening games lose no work, saves are safer in the browser, on phones and in RetroArch,
 and a number of boards follow their documentation more closely. The emulation epoch is
 16, so movies, shared races and netplay partners of v3.8.2 and earlier are refused with a
-reason; saves and save states load. v3.8.0 brought ghost racing
+reason (a player who joins a host on v3.8.1 or earlier sees a time-out); saves and save
+states load. v3.8.0 brought ghost racing
 with same-seed and daily challenges, 43 more mapper families (265), the VRC7's FM
 sound and four-screen cartridges, and put the whole under the GNU GPL, version 3 only
 ([ADR 0054](docs/adr/0054-the-geranes-ports-and-gpl-version-3-only.md)).
