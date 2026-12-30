@@ -93,6 +93,11 @@ class SaveReportsTest {
         saves.tell(lost("a", BATTERY, over = true), "battery, lost")
         saves.tell(lost("a", STATE, over = true), "state, lost")
         assertEquals(listOf("battery, lost", "state, lost"), shown())
+        // Also one that waits behind another failure.
+        notices.say(Notice(NoticeKind.FAILED, "another", null))
+        saves.tell(lost("a", PROGRESS), "progress, goes on")
+        saves.tell(lost("a", PROGRESS, over = true), "progress, lost")
+        assertEquals(listOf("another", "progress, lost"), shown())
         // Not suppressed as a repetition, although it is the same moment.
         saves.tell(lost("a", BATTERY), "battery, goes on")
         assertEquals("battery, goes on", notices.current?.text)
