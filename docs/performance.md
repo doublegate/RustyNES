@@ -7269,7 +7269,8 @@ Its stages:
 > from now on): `nestest` +21.76% faster by the medians of seven copies and +23.38% by the
 > fastest ones, `flowing_palette` +16.21% and +16.15%, and the 361 committed ROMs gave the
 > same hashes. These are times of the same crates in the training program, not of the
-> shipped binary. A second trial (run 52510966885) gave +21.7% and +16.3%.
+> shipped binary. A second trial (run 52510966885) gave
+> +21.7% and +16.3% by the medians.
 >
 > **The release v3.8.3** (run 52781493537, 2026-12-30, an AMD EPYC 7763): `nestest` +19.99% by the
 > medians and +20.56% by the fastest copies, `flowing_palette` +9.75% and +10.15%, all three

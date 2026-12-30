@@ -54,7 +54,7 @@ the rest; no phone and no Mac was used, and the Swift side was read and audited 
 | The browser's achievement memory read went round at the top | A-P PL-13, A-C-P M-05 | real, low; not by zeros, as the reports propose: the native client gives a short read | Fixed: `ra-glue.test.ts` |
 | The self-hosted achievement proxy's casual-only rule and limits | A-P PL-04, A-U UN-02 | real for who hosts it; the hosted service has its own code and is switched off | Fixed: it now takes what the hosted one takes, and refuses the rest |
 | The self-hosted signalling relay had no limits | C-P PL-16 | real | Fixed: `tests/signaling_limits.rs` |
-| The spectator relay counted a match's time from the last input and not from the leaving | C-P PL-14 | real | Fixed in the code. NOT deployed |
+| The spectator relay counted a match's time from the last input and not from the leaving | C-P PL-14 | real | Fixed in the code, and live since 2026-12-30 |
 | Two copies of a game with other headers met on one online board | C-U UN-07, `T-RACE-ONLINE-MACHINE` | real | Fixed in client and service. The service was updated on 2026-12-30, after the release |
 | Browser netplay began with the guest's number of players, did not notice a closed server, and ended a running match with it | A-P PL-05 | real | Fixed: the room's number; a match ends when its connections do. The last two tested in a browser |
 | Phones: a mistyped code or a port in use ended the running match | C-U UN-10, A-U UN-05 | real | Fixed: read and opened first |

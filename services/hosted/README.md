@@ -689,8 +689,8 @@ a match; a wrong spectate id was answered 400, `/spectate/x` 426 and a `GET` for
 **Not tried live:** a session relayed between two networks, credentials that expire, and the switches
 (step 4).
 
-There is no migration and no secret. The deploy adds the `/challenge` routes, the
-`CHALLENGE_*` vars, and, in the `Budget` class, the methods behind them; the data
+There is no migration and no secret. The first deploy of the challenge service, for v3.8.0,
+added the `/challenge` routes, the `CHALLENGE_*` vars, and, in the `Budget` class, the methods behind them; the data
 is in a new instance of that class named `challenge`, created on first use.
 
 It was first deployed switched off (`CHALLENGE_ENABLED` `"false"`, deployment
@@ -743,15 +743,16 @@ Then, in order:
 ### Rolling it back
 
 In this order: switch the feature off first, and roll the whole Worker back only in
-an emergency, because an older version never deletes the IPv6 /48 day counts
-(below).
+an emergency. A version from before v3.8.0 never deletes the IPv6 /48 day counts
+(below); `f2b96b7e`, the version before the one that is live, does, and it knows the stored
+challenge runs too.
 
 - **Stop it now:** `CHALLENGE_ENABLED` to `false` in the dashboard. Clients show
   the message and carry on with local racing.
 - **Lift one /48 limit:** its variable to `0` ("Whom a limit counts" above).
 - **Undo the deploy, in an emergency only:** `npx wrangler rollback <version-id>`. It is allowed, because
-  the deploy creates no Durable Object class. Two things are then left in storage that
-  the older code does not delete. One is the day's counts for each IPv6 /48
+  the deploy creates no Durable Object class. With a version from before v3.8.0, two things
+  are then left in storage that the older code does not delete. One is the day's counts for each IPv6 /48
   (`net:<day>:...`, pseudonymous), which `PRIVACY.md` says are gone within an hour
   after the day ends. They go when this version or a later one is deployed again, but
   each instance of `Budget` sweeps only once its own service is used: TURN for

@@ -92,7 +92,7 @@ a netplay host on v3.8.1 or earlier sees a time-out instead: that version does n
 - **Phones:** netplay for three and four players, on a local network or by address. Nobody has tried
   it on devices yet.
 - **Online races** say which cartridge board they are for, and a copy of the game with another
-  header is told before the start. The online service does this since 2026-12-30. For that it gets a
+  header is told before the start. The online service has done this since 2026-12-30. For that it gets a
   fingerprint of the board and region ([PRIVACY.md](PRIVACY.md)).
 - NSF2: the timer interrupt, an INIT routine that keeps running, and tunes without a PLAY routine.
 - VRC6: every banking style of `$B003`, with nametables from CHR-ROM. The licensed games use one
