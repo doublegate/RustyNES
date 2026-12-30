@@ -217,8 +217,7 @@ Measured on one quiet desktop against v3.8.2, twice each
 - HD packs: a tile is named by the bytes the game drew it with, also when CHR banks change inside
   a picture; the first tiles after a load are not missing; the row is right in the last column;
   parallax and conditions go with the picture shown, under run-ahead, in the rewind and after a step
-  in the debugger; with
-  netplay a pack's volume, fade and effects work.
+  in the debugger; with netplay a pack's volume, fade and effects work.
 - A state that is refused, or a movie that ends, no longer loses the sound still to be played, the
   reason a disk could not be written or a cabinet's history.
 - The TAS editor keeps every state when one is stored out of order.
@@ -384,8 +383,8 @@ Measured on one quiet desktop against v3.8.2, twice each
 - **RetroArch:** after a disk write of more than about eight seconds, a step back to before it can
   leave the later content in the save file (`T-LIBRETRO-FILED-HASHES`).
 - **MiSTer:** KI-1 stays: a battery save is cut short when a game is started before the "Saving..." message has
-  gone. An MMC5 game's save holds the first 8 KiB of its RAM (`T-MISTER-MMC5-SAVE`). The Vs.
-  DualSystem and the Vs. light gun are not built (`T-MISTER-VS-DUAL`, `T-MISTER-VS-GUN`).
+  gone. An MMC5 game's save holds the first 8 KiB of its RAM (`T-MISTER-MMC5-SAVE`). blargg's
+  `dma_2007_read` fails on the headline build, as in v3.8.2 (`T-MISTER-OFFDIE-PD-DMA`). The Vs. DualSystem and the Vs. light gun are not built (`T-MISTER-VS-DUAL`, `T-MISTER-VS-GUN`).
 - **Carried from v3.8.2:** "Find my character" often finds nobody or somebody else; ghosts are not drawn
   under the Bisqwit NTSC filter, shaders that read the console's colour numbers, or HD packs; an older netplay host stays
   silent; the EPSM items of v3.7.5; the PPU type of one Vs. game (`T-PROV-VSDB-PENDING`).
