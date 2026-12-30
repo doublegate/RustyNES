@@ -182,7 +182,6 @@ impl Tracer {
 
         // The writes the instruction made belong to the context it ran in:
         // the stack as it was before this step's own call or return.
-        let chain: Vec<u32> = self.stack.iter().map(|&(i, _)| i).collect();
         for a in nes.accesses() {
             if a.write && is_apu_register(a.addr) {
                 self.writes.push(ApuWrite {
@@ -190,7 +189,7 @@ impl Tracer {
                     addr: a.addr,
                     value: a.value,
                     pc,
-                    chain: chain.clone(),
+                    chain: self.stack.iter().map(|&(i, _)| i).collect(),
                 });
             }
         }
@@ -208,14 +207,12 @@ impl Tracer {
         // code that falls through onto the address a vector names (nothing).
         // `BRK` makes the same push onto the IRQ vector and is recorded as
         // the IRQ entry it is.
-        let nmi = Self::vector(nes, 0xFFFA);
-        let irq = Self::vector(nes, 0xFFFE);
         let pushed_three = s_before.wrapping_sub(s_after) == 3;
         let entered = if !pushed_three {
             None
-        } else if pc_after == nmi {
+        } else if pc_after == Self::vector(nes, 0xFFFA) {
             Some(CallKind::Nmi)
-        } else if pc_after == irq {
+        } else if pc_after == Self::vector(nes, 0xFFFE) {
             Some(CallKind::Irq)
         } else {
             None

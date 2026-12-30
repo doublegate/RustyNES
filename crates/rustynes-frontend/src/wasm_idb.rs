@@ -60,7 +60,8 @@ use web_sys::{
 
 use crate::save_state::hex_sha256;
 use crate::wasm_io::log;
-use crate::web_store::{Indexed, Place, Session, StoreError, pick};
+use crate::web_battery::Home;
+use crate::web_store::{Indexed, Local, Place, Session, StoreError, pick};
 
 /// IndexedDB database name.
 const DB_NAME: &str = "rustynes";
@@ -232,6 +233,11 @@ fn begin(db: &Db, mode: IdbTransactionMode) -> Result<(IdbTransaction, IdbObject
 /// Read the record `key`. `Ok(None)` only when there is none.
 async fn read_record(db: &Db, key: &str) -> Result<Option<Vec<u8>>, StoreError> {
     let (_tx, store) = begin(db, IdbTransactionMode::Readonly)?;
+    stored_bytes(&store, key).await
+}
+
+/// The same in an open transaction.
+async fn stored_bytes(store: &IdbObjectStore, key: &str) -> Result<Option<Vec<u8>>, StoreError> {
     let request = store
         .get(&JsValue::from_str(key))
         .map_err(|_| "IndexedDB get failed")?;
@@ -245,18 +251,57 @@ async fn read_record(db: &Db, key: &str) -> Result<Option<Vec<u8>>, StoreError> 
         .map_err(|_| StoreError::Unusable("not a byte array".into()))
 }
 
-/// Store the raw bytes under `key` (no base64: IndexedDB is binary-safe). With
-/// `only_new`, a record that is there already stays, and that is an error.
-async fn write_record(db: &Db, key: &str, bytes: &[u8], only_new: bool) -> Result<(), String> {
+/// What a write may take the place of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Over {
+    /// Whatever is there.
+    Anything,
+    /// Nothing: a record that is there already stays, and that is an error.
+    Nothing,
+    /// Nothing, or a record as long as the new one. Another one stays, and that is an error:
+    /// it is damaged, or not what it is taken for (the Datach's memory, v3.8.3).
+    SameLength,
+}
+
+/// Store raw bytes under each key (no base64: IndexedDB is binary-safe), all of them in one
+/// transaction: all are stored or none, and what [`Over`] asks is asked in it.
+///
+/// This is the place for further records of one step, such as a copy of a save that goes
+/// with its first write in a new form.
+async fn write_records(db: &Db, records: &[(&str, &[u8], Over)]) -> Result<(), String> {
     let (tx, store) = begin(db, IdbTransactionMode::Readwrite)?;
-    let (value, key) = (js_sys::Uint8Array::from(bytes), JsValue::from_str(key));
-    if only_new {
-        store.add_with_key(value.as_ref(), &key)
-    } else {
-        store.put_with_key(value.as_ref(), &key)
+    for (key, bytes, over) in records {
+        // Nothing but requests of `store` may be waited for here: the browser ends a
+        // transaction that has none.
+        let written = match over {
+            Over::SameLength => match stored_bytes(&store, key).await {
+                Ok(held) if held.as_ref().is_none_or(|h| h.len() == bytes.len()) => Ok(()),
+                Ok(_) => Err("the record there has another length and is not replaced".into()),
+                Err(why) => Err(format!("the record there is not replaced: {why}")),
+            },
+            Over::Anything | Over::Nothing => Ok(()),
+        }
+        .and_then(|()| {
+            let (value, key) = (js_sys::Uint8Array::from(*bytes), JsValue::from_str(key));
+            if *over == Over::Nothing {
+                store.add_with_key(value.as_ref(), &key)
+            } else {
+                store.put_with_key(value.as_ref(), &key)
+            }
+            .map_err(|_| "IndexedDB write failed".to_string())
+        });
+        if let Err(why) = written {
+            // The ones before it must not be stored alone.
+            let _ = tx.abort();
+            return Err(why);
+        }
     }
-    .map_err(|_| "IndexedDB write failed")?;
     committed(&tx).await
+}
+
+/// [`write_records`] for one.
+async fn write_record(db: &Db, key: &str, bytes: &[u8], over: Over) -> Result<(), String> {
+    write_records(db, &[(key, bytes, over)]).await
 }
 
 /// What IndexedDB says of `key`, and the connection if there is one.
@@ -286,7 +331,7 @@ pub async fn put_state(rom_sha256: [u8; 32], slot: u8, blob: Vec<u8>) -> Result<
         return crate::wasm_io::local_write(&local_key, &blob, true)
             .map_err(|why| format!("browser storage unavailable or full ({why})"));
     };
-    if let Err(why) = write_record(&db, &idb_key(&rom_sha256, slot), &blob, false).await {
+    if let Err(why) = write_record(&db, &idb_key(&rom_sha256, slot), &blob, Over::Anything).await {
         log(&format!("save state: not stored ({why})"));
         return Err(format!(
             "the browser did not store it ({why}; is its storage full?)"
@@ -331,7 +376,7 @@ pub async fn get_state(rom_sha256: [u8; 32], slot: u8) -> Result<Option<Vec<u8>>
     // `only_new`: the player may have saved to the slot since it was read.
     if let Some(db) = db
         && empty
-        && write_record(&db, &key, &bytes, true).await.is_ok()
+        && write_record(&db, &key, &bytes, Over::Nothing).await.is_ok()
     {
         log(&format!(
             "slot {} moved from localStorage to IndexedDB",
@@ -414,7 +459,7 @@ thread_local! {
     /// What each game of this page knows about the two stores, from its read on
     /// ([`Session`]). By game, because a write can be tried again after the next
     /// game has been loaded.
-    static SESSIONS: core::cell::RefCell<std::collections::HashMap<[u8; 32], Session>> =
+    static SESSIONS: core::cell::RefCell<std::collections::HashMap<Home, Session>> =
         core::cell::RefCell::default();
 }
 
@@ -433,7 +478,7 @@ thread_local! {
 /// this page left in memory (`WebBattery::goes_on`).
 ///
 /// What the read found out about the two stores comes with it and is not this game's
-/// session yet: another read of the same game may have been faster, and the game then goes on
+/// session yet: another read of the same record may have been faster, and the game then goes on
 /// from that one. [`begin_session`] makes it so once the game has accepted the read.
 ///
 /// # Errors
@@ -441,27 +486,26 @@ thread_local! {
 /// The IndexedDB request failed, or a record is there that is no byte array or no
 /// valid base64.
 pub async fn get_battery(
-    rom_sha256: [u8; 32],
+    home: Home,
     goes_on: bool,
 ) -> Result<(Option<Vec<u8>>, Session), StoreError> {
-    let key = crate::web_battery::battery_key(&rom_sha256);
-    let (indexed, _db) = read_indexed(&key).await?;
+    let (indexed, _db) = read_indexed(&home.key()).await?;
     let indexed = indexed.with_a_store(crate::wasm_io::has_local_storage())?;
     let has_record = matches!(indexed, Indexed::Read(Some(_)));
-    let local =
-        crate::wasm_io::local_read(&crate::web_battery::localstorage_battery_key(&rom_sha256));
+    let local = crate::wasm_io::local_read(&home.local_key());
     if has_record && matches!(&local, Ok(Some(l)) if !l.newer) {
         log("battery save: localStorage holds another save of this game; it is left there");
     }
     let (bytes, session) = pick(indexed, local)?;
-    let earlier = SESSIONS.with(|s| s.borrow().get(&rom_sha256).copied().filter(|_| goes_on));
+    let earlier = SESSIONS.with(|s| s.borrow().get(&home).copied().filter(|_| goes_on));
     Ok((bytes, session.going_on_from(earlier)))
 }
 
-/// The game of `rom_sha256` goes on from the read that `session` came with.
-pub fn begin_session(rom_sha256: [u8; 32], session: Session) {
-    SESSIONS.with(|s| s.borrow_mut().insert(rom_sha256, session));
-    if session.missed() {
+/// The game goes on from the read of `home` that `session` came with.
+pub fn begin_session(home: Home, session: Session) {
+    SESSIONS.with(|s| s.borrow_mut().insert(home, session));
+    // Said once a game: the Datach's memory has a session beside its own.
+    if session.missed() && matches!(home, Home::Game(_)) {
         push_battery_notice(
             "The browser's save store did not open: this session saves in its other store".into(),
         );
@@ -475,24 +519,36 @@ pub fn begin_session(rom_sha256: [u8; 32], session: Session) {
 /// baseline only on success, so a rejected write (a full quota) is retried at
 /// the next comparison.
 pub async fn put_battery(write: &crate::web_battery::WebBatteryWrite) -> bool {
-    let sha = write.rom_sha256();
-    let Some(session) = SESSIONS.with(|s| s.borrow().get(sha).copied()) else {
+    let home = write.home();
+    let Some(session) = SESSIONS.with(|s| s.borrow().get(&home).copied()) else {
         log("battery save: the store was never read for this game, so nothing is written");
         return false;
     };
     let db = open_db().await;
     let place = session.place(db.is_ok());
-    let local_key = crate::web_battery::localstorage_battery_key(sha);
+    let local_key = home.local_key();
+    let over = match home {
+        Home::Game(_) => Over::Anything,
+        // Also one that was damaged after the game began (v3.8.3).
+        Home::MainUnit => Over::SameLength,
+    };
     let stored = match (place, &db) {
         (Place::Indexed { retire_local }, Ok(db)) => {
-            let stored = write_record(db, &write.key(), write.bytes(), false).await;
+            let stored = write_record(db, &home.key(), write.bytes(), over).await;
             if stored.is_ok() && retire_local {
                 crate::wasm_io::local_remove(&local_key);
             }
             stored
         }
         (Place::Local { newer }, _) => {
-            crate::wasm_io::local_write(&local_key, write.bytes(), newer)
+            // Nothing waits here, so nothing comes between.
+            let fits =
+                |held: Option<Local>| held.is_none_or(|h| h.bytes.len() == write.bytes().len());
+            if over == Over::Anything || crate::wasm_io::local_read(&local_key).is_ok_and(fits) {
+                crate::wasm_io::local_write(&local_key, write.bytes(), newer)
+            } else {
+                Err("the record in localStorage is damaged and is not replaced".into())
+            }
         }
         (Place::Indexed { .. }, Err(_)) => Err("IndexedDB did not open".into()),
     };
@@ -501,7 +557,7 @@ pub async fn put_battery(write: &crate::web_battery::WebBatteryWrite) -> bool {
         return false;
     }
     SESSIONS.with(|s| {
-        if let Some(session) = s.borrow_mut().get_mut(sha) {
+        if let Some(session) = s.borrow_mut().get_mut(&home) {
             session.stored(place);
         }
     });

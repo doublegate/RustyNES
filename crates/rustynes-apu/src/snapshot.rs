@@ -28,7 +28,7 @@ use alloc::vec::Vec;
 use thiserror::Error;
 
 use crate::Region;
-use crate::apu::Apu;
+use crate::apu::{Apu, cpu_hz};
 use crate::blip::BlipBuf;
 use crate::dmc::Dmc;
 use crate::envelope::Envelope;
@@ -127,6 +127,16 @@ pub enum ApuSnapshotError {
         value: u8,
         /// The largest value the hardware register can hold.
         max: u8,
+    },
+    /// The frame counter stood past the last step of its sequence (v3.8.3). The
+    /// sequencer compares for equality, so it would never reach a step again until
+    /// the counter wrapped.
+    #[error("APU snapshot frame-counter position is {value}, past its last step {max}")]
+    PositionOutOfRange {
+        /// The position found in the blob.
+        value: u32,
+        /// The last position of the restored mode and region.
+        max: u32,
     },
     /// A floating-point resampler or filter field was not usable.
     ///
@@ -569,7 +579,7 @@ fn write_fc(w: &mut W, fc: &FrameCounter) {
     // visibility).
     w.bool(fc.irq_line_active);
 }
-fn read_fc(r: &mut R<'_>) -> Result<FrameCounter, ApuSnapshotError> {
+fn read_fc(r: &mut R<'_>, region: Region) -> Result<FrameCounter, ApuSnapshotError> {
     let mode = mode_from_u8(r.u8()?)?;
     let irq_inhibit = r.bool()?;
     let irq_flag = r.bool()?;
@@ -591,6 +601,12 @@ fn read_fc(r: &mut R<'_>) -> Result<FrameCounter, ApuSnapshotError> {
     fc.pending_inhibit = pending_inhibit;
     fc.apu_aligned = apu_aligned;
     fc.irq_flag_clear_cycle = irq_flag_clear_cycle;
+    // PAL's sequence is longer. The selector is not stored: it follows the region.
+    fc.pal = matches!(region, Region::Pal);
+    let max = fc.last_position();
+    if cycle > max {
+        return Err(ApuSnapshotError::PositionOutOfRange { value: cycle, max });
+    }
     Ok(fc)
 }
 
@@ -834,13 +850,7 @@ impl Apu {
         self.triangle = read_triangle(&mut r)?;
         self.noise = read_noise(&mut r)?;
         self.dmc = read_dmc(&mut r, self.region)?;
-        self.frame_counter = read_fc(&mut r)?;
-        // v2.1.5: the frame counter's PAL step-position selector is derived
-        // from region, not persisted (the snapshot format is unchanged). Re-
-        // derive it here from the just-restored region so a restored PAL state
-        // keeps the PAL sequencer positions. `read_fc` returns a counter with
-        // `pal = false` (NTSC), which is correct for NTSC/Dendy.
-        self.frame_counter.pal = matches!(self.region, Region::Pal);
+        self.frame_counter = read_fc(&mut r, self.region)?;
         let mut blip = read_blip(&mut r, &self.blip)?;
         // The expansion board's input is not in this section: it stays attached,
         // silent, until the board's own section fills it in.
@@ -851,7 +861,15 @@ impl Apu {
         self.cpu_cycle = r.u64()?;
         self.pending_dmc_dma = r.bool()?;
         self.dmc_dma_addr = r.u16()?;
+        // The resampler above carries the same rate. This copy is the one the next power
+        // cycle builds a resampler from, at the region's clock and not the state's, so
+        // both are held to that clock too (v3.8.3).
         self.sample_rate = r.u32()?;
+        if self.sample_rate != self.blip.sample_rate
+            || f64::from(self.sample_rate) > cpu_hz(self.region)
+        {
+            return Err(ApuSnapshotError::InvalidResampler("apu.sample_rate"));
+        }
         self.dmc_dma_delay = r.u8()?;
         self.dmc_dma_is_load = r.bool()?;
         self.pending_dmc_abort = r.bool()?;
@@ -895,6 +913,7 @@ impl Apu {
 mod tests {
     use super::*;
     use crate::blip::CPU_HZ_NTSC;
+    use crate::frame_counter::Mode;
 
     /// Locate a field's bytes in the blob by DIFFERENCE: snapshot two APUs that
     /// differ only in that field, and the differing bytes are the field. This
@@ -1087,6 +1106,69 @@ mod tests {
         // Finite but out of range: a high-pass gain above 1 diverges.
         for bad in [1.5f32, -0.25] {
             assert_float_rejected("filter.coeff", cp(), &bad.to_le_bytes());
+        }
+    }
+
+    /// v3.8.3: the rate is in the state twice, and only the resampler's own copy was
+    /// checked. The other one builds the next power cycle's resampler, where a huge
+    /// one makes thousands of samples a cycle and a zero one a state that is refused.
+    #[test]
+    fn the_second_copy_of_the_sample_rate_must_be_the_first() {
+        let span = || field_span(|a| a.sample_rate = 44_100, |a| a.sample_rate = !44_100);
+        for bad in [0u32, 1, 44_101, 48_000, u32::MAX] {
+            assert_float_rejected("apu.sample_rate", span(), &bad.to_le_bytes());
+        }
+        let (mut good, at, end) = span();
+        good[at..end].copy_from_slice(&44_100u32.to_le_bytes());
+        Apu::new(Region::Ntsc, 48_000)
+            .restore(&good)
+            .expect("equal");
+    }
+
+    /// v3.8.3: both rates are the file's, so their ratio alone lets a rate through that
+    /// no console's clock can feed.
+    #[test]
+    fn a_sample_rate_above_the_regions_clock_is_refused() {
+        let mut a = Apu::new(Region::Ntsc, 44_100);
+        a.sample_rate = u32::MAX;
+        a.blip.sample_rate = u32::MAX;
+        a.blip.cpu_rate = 1.0e10;
+        match Apu::new(Region::Ntsc, 44_100).restore(&a.snapshot()) {
+            Err(ApuSnapshotError::InvalidResampler(f)) => assert_eq!(f, "apu.sample_rate"),
+            other => panic!("accepted: {other:?}"),
+        }
+    }
+
+    /// v3.8.3: the sequencer tests its position for equality only. One past the last
+    /// step is never met: no envelope, no length counter and no frame interrupt until
+    /// the counter wraps, which in a checked build is a panic.
+    #[test]
+    fn a_frame_counter_past_its_last_step_is_refused() {
+        for (region, mode, last) in [
+            (Region::Ntsc, Mode::FourStep, 29_829),
+            (Region::Ntsc, Mode::FiveStep, 37_281),
+            (Region::Dendy, Mode::FourStep, 29_829),
+            (Region::Pal, Mode::FourStep, 33_253),
+            (Region::Pal, Mode::FiveStep, 41_565),
+        ] {
+            let at = |cycle: u32| {
+                let mut a = Apu::new(region, 44_100);
+                a.frame_counter.mode = mode;
+                a.frame_counter.cycle = cycle;
+                a.snapshot()
+            };
+            let mut apu = Apu::new(region, 44_100);
+            apu.restore(&at(last)).expect("the last step is reached");
+            apu.tick();
+            assert_eq!(apu.frame_counter.cycle, 0, "and the next one wraps");
+            for bad in [last + 1, u32::MAX] {
+                match Apu::new(region, 44_100).restore(&at(bad)) {
+                    Err(ApuSnapshotError::PositionOutOfRange { value, max }) => {
+                        assert_eq!((value, max), (bad, last));
+                    }
+                    other => panic!("{region:?} {mode:?} {bad}: {other:?}"),
+                }
+            }
         }
     }
 

@@ -36,6 +36,8 @@ mod emphasis;
 mod emphasis_delta_table;
 #[cfg(feature = "ppu-fetch-trace")]
 pub mod fetch_trace;
+#[cfg(feature = "hd-pack")]
+mod hd_contents;
 mod palette;
 mod palette_decoder;
 mod palette_gen;
@@ -50,6 +52,8 @@ pub mod state_trace;
 
 pub use bus::{BgSplitState, ExAttribute, PpuBus};
 pub use composite_board::{BOARD_FIR_TAPS, BoardStage, COMPOSITE_SAMPLE_HZ, NTSC_SUBCARRIER_HZ};
+#[cfg(feature = "hd-pack")]
+pub use hd_contents::HdTileBytes;
 pub use palette::{
     NES_PALETTE, PpuPalette, build_rgba_lut, build_rgba_lut_from_base, nes_color_to_rgba,
     palette_color_to_rgba,
@@ -63,8 +67,6 @@ pub use palette_gen::{NtscPaletteParams, generate_base_palette};
 pub use ppu::MASK_WRITE_DELAY;
 #[cfg(feature = "phi2-write-sweep")]
 pub use ppu::OAM2_GATE_LAG;
-#[cfg(feature = "debug-hooks")]
-pub use ppu::ProvBgAddrs;
 #[cfg(feature = "phi2-write-sweep")]
 pub use ppu::RENDER_GATE_LAG;
 #[cfg(feature = "phi2-write-sweep")]
@@ -77,6 +79,8 @@ pub use ppu::SPRITE_REARM_LAG;
 pub use ppu::VBL_SET_DOT;
 pub use ppu::octal_trace;
 pub use ppu::read2007_diag;
+#[cfg(feature = "debug-hooks")]
+pub use ppu::{DrawingMarks, ProvBgAddrs};
 pub use ppu::{
     FRAMEBUFFER_LEN, FRAMEBUFFER_PIXELS, OPEN_BUS_DECAY_DEFAULT_NTSC_CYCLES,
     OPEN_BUS_DECAY_LEGACY_NTSC_CYCLES, OPEN_BUS_DECAY_MAX_NTSC_CYCLES,

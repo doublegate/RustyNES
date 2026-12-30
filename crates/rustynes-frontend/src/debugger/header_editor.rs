@@ -237,10 +237,28 @@ fn row(ui: &mut egui::Ui, label: &str, value: &str) {
 fn editor(ui: &mut egui::Ui, loaded: &mut Loaded) {
     let h = &mut loaded.header;
     ui.checkbox(&mut h.is_nes2, crate::t!(HdrNes2Toggle));
+    // iNES 1.0 has eight bits for the mapper and for each size. A larger number was
+    // offered and written as its low byte, another mapper or no ROM (v3.8.3).
+    let (max_mapper, max_units) = if h.is_nes2 {
+        (4095, 0xEFF)
+    } else {
+        (255, 0xFF)
+    };
+    if h.mapper_id > max_mapper {
+        h.mapper_id = max_mapper;
+    }
+    if loaded.prg_units > max_units {
+        loaded.prg_units = max_units;
+        h.prg_size = usize::from(max_units) * 16 * 1024;
+    }
+    if loaded.chr_units > max_units {
+        loaded.chr_units = max_units;
+        h.chr_size = usize::from(max_units) * 8 * 1024;
+    }
 
     ui.horizontal(|ui| {
         ui.label("Mapper:");
-        ui.add(egui::DragValue::new(&mut h.mapper_id).range(0..=4095));
+        ui.add(egui::DragValue::new(&mut h.mapper_id).range(0..=max_mapper));
         if h.is_nes2 {
             ui.label("Submapper:");
             ui.add(egui::DragValue::new(&mut h.submapper).range(0..=15));
@@ -261,7 +279,7 @@ fn editor(ui: &mut egui::Ui, loaded: &mut Loaded) {
     ui.horizontal(|ui| {
         ui.label(crate::t!(HdrPrgUnits));
         if ui
-            .add(egui::DragValue::new(&mut loaded.prg_units).range(0..=0xEFF))
+            .add(egui::DragValue::new(&mut loaded.prg_units).range(0..=max_units))
             .changed()
         {
             h.prg_size = usize::from(loaded.prg_units) * 16 * 1024;
@@ -270,7 +288,7 @@ fn editor(ui: &mut egui::Ui, loaded: &mut Loaded) {
     ui.horizontal(|ui| {
         ui.label(crate::t!(HdrChrUnits));
         if ui
-            .add(egui::DragValue::new(&mut loaded.chr_units).range(0..=0xEFF))
+            .add(egui::DragValue::new(&mut loaded.chr_units).range(0..=max_units))
             .changed()
         {
             h.chr_size = usize::from(loaded.chr_units) * 8 * 1024;
@@ -313,6 +331,17 @@ fn editor(ui: &mut egui::Ui, loaded: &mut Loaded) {
                         ui.selectable_value(hw, t, format!("{t:?}"));
                     }
                 });
+            egui::ComboBox::from_label("Vs. PPU")
+                .selected_text(format!("{:?}", h.vs_ppu_type))
+                .show_ui(ui, |ui| {
+                    for code in 0..=0xF {
+                        let t = VsPpuType::from_byte13_low_nibble(code);
+                        // Several codes are reserved and read as the first one.
+                        if code == 0 || t != VsPpuType::from_byte13_low_nibble(0) {
+                            ui.selectable_value(&mut h.vs_ppu_type, t, format!("{t:?}"));
+                        }
+                    }
+                });
         } else {
             h.vs_ppu_type = VsPpuType::None;
             h.vs_hardware_type = None;
@@ -333,15 +362,21 @@ fn editor(ui: &mut egui::Ui, loaded: &mut Loaded) {
             h.extended_console_type = None;
         }
         for (label, size) in [
-            ("PRG-RAM (bytes):", &mut h.prg_ram_size),
-            ("PRG-NVRAM (bytes):", &mut h.prg_nvram_size),
-            ("CHR-RAM (bytes):", &mut h.chr_ram_size),
-            ("CHR-NVRAM (bytes):", &mut h.chr_nvram_size),
+            ("PRG-RAM (bytes)", &mut h.prg_ram_size),
+            ("PRG-NVRAM (bytes)", &mut h.prg_nvram_size),
+            ("CHR-RAM (bytes)", &mut h.chr_ram_size),
+            ("CHR-NVRAM (bytes)", &mut h.chr_nvram_size),
         ] {
-            ui.horizontal(|ui| {
-                ui.label(label);
-                ui.add(egui::DragValue::new(size));
-            });
+            // The sizes a header can state (v3.8.3); any number could be typed, and
+            // most were written as another.
+            egui::ComboBox::from_label(label)
+                .selected_text(size.to_string())
+                .show_ui(ui, |ui| {
+                    for shift in 0..=15 {
+                        let bytes = if shift == 0 { 0 } else { 64u32 << shift };
+                        ui.selectable_value(size, bytes, bytes.to_string());
+                    }
+                });
         }
         ui.horizontal(|ui| {
             ui.label("Misc. ROMs:");

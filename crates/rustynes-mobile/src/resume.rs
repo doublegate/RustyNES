@@ -44,11 +44,15 @@ pub struct AutoState {
     pub battery: Vec<u8>,
 }
 
-/// The save that `nes` holds: its battery RAM and its disk, as far as it has them.
+/// The save that `nes` holds: its battery RAM and its disk, as far as it has them. Without
+/// the Datach's memory: that is the adapter's, and the host gives it to the game after a
+/// resume ([`NesController::open_main_unit`]).
 type Save = (Option<Vec<u8>>, Option<Vec<u8>>);
 
 fn save_in(nes: &Nes) -> Save {
-    let battery = nes.has_battery().then(|| nes.save_data().to_vec());
+    let battery = nes
+        .has_battery()
+        .then(|| nes.save_data()[nes.shared_save_len()..].to_vec());
     (battery, disk_in(nes))
 }
 
@@ -134,6 +138,7 @@ impl NesController {
             return None;
         }
         let battery = Self::held_battery(&g).unwrap_or_default();
+        let battery = rustynes_core::shared_save::image(&g.own_head, &battery);
         let state = with_cabinet(&mut g, |cab| cab.snapshot()).unwrap_or_else(|| g.nes.snapshot());
         drop(g);
         Some(AutoState { state, battery })

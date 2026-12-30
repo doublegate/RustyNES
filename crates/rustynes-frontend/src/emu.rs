@@ -847,9 +847,14 @@ pub(crate) fn without_breakpoints<R>(nes: &mut Nes, replay: impl FnOnce(&mut Nes
 #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
 #[derive(Debug, Default)]
 pub struct HdSeen {
-    /// The CHR pattern space, `$0000`-`$1FFF`; empty if no frame was captured, and then
-    /// the rest means nothing.
+    /// Whether a frame was captured; if not, the rest means nothing.
+    pub captured: bool,
+    /// The bytes of the tiles the pixel records name, 16 a tile
+    /// ([`Nes::hd_tile_contents`]).
     pub chr: Vec<u8>,
+    /// Where the background was scrolled to ([`Nes::hd_bg_scroll`]). Read from the console
+    /// after a rollback or a step back, it was another frame's (v3.8.3).
+    pub scroll: (i32, i32),
     /// The memory the pack's conditions watch ([`EmuCore::hd_watched`]).
     pub watched: crate::hdpack::WatchedMemory,
     /// The frame's number.
@@ -1467,6 +1472,7 @@ impl EmuCore {
     pub fn set_hd_capture(&mut self, wanted: bool) {
         self.hd_capture = wanted;
         if !wanted {
+            self.hd_seen.captured = false;
             self.hd_seen.chr.clear();
         }
         if let Some(nes) = self.nes.as_mut() {
@@ -2406,17 +2412,15 @@ impl EmuCore {
     /// v1.8.9 — peek the HD-pack HD-audio register file `$4100..=$4106`
     /// (side-effect-free) into the array `apply_registers` expects.
     #[cfg(feature = "hd-pack")]
-    fn peek_hd_audio_regs(nes: &mut Nes) -> [u8; 7] {
+    pub fn peek_hd_audio_regs(nes: &mut Nes) -> [u8; 7] {
         core::array::from_fn(|i| {
             nes.cpu_bus_peek(crate::hd_audio::HD_AUDIO_CONTROL + u16::try_from(i).unwrap_or(0))
         })
     }
 
-    /// v1.8.9 — snapshot the 8 KiB CHR pattern space from the VISIBLE frame at
-    /// produce time, so the HD-pack composite hashes tiles against the same frame
-    /// it presents (`present_fb`). Without this, run-ahead rolls `nes` back after
-    /// the visible frame is harvested and a present-time CHR peek would be stale,
-    /// flickering animated HD tiles. No-op unless a pack is loaded (`hd_capture`).
+    /// v1.8.9 — what an HD pack needs beside the picture, taken from the VISIBLE frame as
+    /// it is made: run-ahead rolls `nes` back afterwards, and read at present time the
+    /// tiles flickered. No-op unless a pack is loaded (`hd_capture`).
     #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
     pub(crate) fn capture_hd(seen: &mut HdSeen, watched: &[u32], capture: bool, nes: &mut Nes) {
         if !capture {
@@ -2424,22 +2428,23 @@ impl EmuCore {
         }
         Self::peek_chr(&mut seen.chr, nes);
         Self::peek_watched(watched, &mut seen.watched, nes);
+        seen.scroll = nes.hd_bg_scroll();
+        seen.captured = true;
         seen.frame = nes.frame();
         seen.taken += 1;
     }
 
-    /// Read the 8 KiB CHR pattern space, free of side effects; whether it was not what
+    /// Copy the bytes of the tiles the pixel records name; whether they were not what
     /// `chr` held.
     #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
-    pub(crate) fn peek_chr(chr: &mut Vec<u8>, nes: &mut Nes) -> bool {
-        let mut new = chr.len() != 0x2000;
-        chr.resize(0x2000, 0);
-        for (addr, slot) in (0u16..0x2000).zip(chr.iter_mut()) {
-            let byte = nes.peek_ppu(addr);
-            new |= *slot != byte;
-            *slot = byte;
+    pub(crate) fn peek_chr(chr: &mut Vec<u8>, nes: &Nes) -> bool {
+        let tiles = nes.hd_tile_contents().as_flattened();
+        if chr == tiles {
+            return false;
         }
-        new
+        chr.clear();
+        chr.extend_from_slice(tiles);
+        true
     }
 
     /// Read a pack's watched addresses (Mesen's `WatchedAddressValues`). Bit 31
@@ -2776,17 +2781,22 @@ impl EmuCore {
             // and `Movie::verify` would report `Mismatch` on an honest
             // recording. Drop the attestation instead: "not attested" is the
             // truthful outcome. (Review catch on PR #356.)
-            if nes.rewind_step_back() {
+            // v3.8.3 — an HD pack goes by the picture that is shown, and that is the one
+            // the console draws from the state it is put back to. So it is looked at while
+            // the console stands at that picture's end.
+            #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
+            let stepped = nes.rewind_step_back_with(|nes| {
+                Self::capture_hd(&mut self.hd_seen, &self.hd_watched, self.hd_capture, nes);
+            });
+            #[cfg(not(all(feature = "hd-pack", not(target_arch = "wasm32"))))]
+            let stepped = nes.rewind_step_back();
+            if stepped {
                 self.movie.invalidate_attestation();
                 // v3.8.2 — a frame a breakpoint split is left behind. (With nothing
                 // to step back to, the machine is still in it.)
                 self.split_frame = None;
                 #[cfg(all(not(target_arch = "wasm32"), feature = "av-record"))]
                 self.av_split_audio.clear();
-                // v3.8.2 — an HD pack's tiles and conditions go by the machine
-                // stepped back to, not by the last frame played.
-                #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
-                Self::capture_hd(&mut self.hd_seen, &self.hd_watched, self.hd_capture, nes);
                 // v2.9.9 (NF-13) — and the history viewer's timeline, whose
                 // input log no longer describes the machine's past.
                 self.history.clear();
@@ -3636,7 +3646,8 @@ impl EmuCore {
     /// A Vs. `DualSystem` cabinet is not persisted (it installs through
     /// [`Self::set_dual`], and the four `DualSystem` boards carry no battery).
     ///
-    /// Returns the reason when an existing `.sav` could not be used, so the
+    /// Returns the reason when an existing `.sav` could not be used (or, v3.8.3, the
+    /// Datach's shared one: that session saves, but its own file only), so the
     /// caller can show it: that session's save is not written, and a player
     /// who only finds out from stderr loses progress without knowing why
     /// (review on #551).
@@ -3649,10 +3660,14 @@ impl EmuCore {
             return None;
         };
         match crate::battery_save::BatterySave::attach(nes, dir) {
-            Ok(Some(save)) => {
+            Ok(Some(mut save)) => {
                 eprintln!("rustynes: battery save -> {}", save.path().display());
+                let trouble = save.take_trouble();
+                if let Some(trouble) = &trouble {
+                    eprintln!("rustynes: {trouble}");
+                }
                 self.battery = Some(save);
-                None
+                trouble
             }
             Ok(None) => None,
             Err(e) => {
@@ -3693,7 +3708,7 @@ impl EmuCore {
         let first = self
             .battery
             .as_mut()
-            .is_some_and(|save| save.written(write, result));
+            .is_some_and(|save| save.written(write));
         match result {
             Err(e) if first => Some(format!("Battery save failed ({e}); retrying")),
             _ => None,
@@ -3786,7 +3801,7 @@ impl EmuCore {
         #[cfg(not(target_arch = "wasm32"))]
         let _ = self.write_save_now();
         #[cfg(target_arch = "wasm32")]
-        if let Some(write) = self.web_battery_due(true) {
+        for write in self.web_battery_due(true) {
             crate::wasm_idb::spawn_battery_write(write);
         }
         !self.save_unwritten
@@ -3813,6 +3828,22 @@ impl EmuCore {
         self.split_frame = None;
         #[cfg(all(not(target_arch = "wasm32"), feature = "av-record"))]
         self.av_split_audio.clear();
+    }
+
+    /// v3.8.3 — a seek of a movie ran the machine without a capture, so its tiles are not
+    /// those an HD pack's inputs were captured with: the next redraw reads both anew. (A
+    /// loaded state leaves the tiles as they were, and the capture with them.)
+    // `const` and `self` only in a build without `hd-pack`.
+    #[allow(
+        clippy::missing_const_for_fn,
+        clippy::needless_pass_by_ref_mut,
+        clippy::unused_self
+    )]
+    pub(crate) fn seeked(&mut self) {
+        #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
+        {
+            self.hd_seen.captured = false;
+        }
     }
 
     /// v3.8.0 — how many consoles have been installed or closed.
@@ -4151,20 +4182,20 @@ impl EmuCore {
     pub fn restore_web_battery(
         &mut self,
         sha: [u8; 32],
-        stored: Result<Option<Vec<u8>>, crate::web_store::StoreError>,
+        records: crate::web_battery::Records,
     ) -> (bool, Option<String>) {
         use crate::web_battery::Restored;
         let Some(nes) = self.nes.as_mut() else {
             return (false, None);
         };
-        match self.web_battery.restore(nes, sha, stored) {
+        match self.web_battery.restore(nes, sha, records) {
             Restored::Refused(e) => (
                 false,
                 Some(format!(
                     "Battery save not loaded; this session will not save: {e}"
                 )),
             ),
-            Restored::Loaded | Restored::Empty => (true, None),
+            Restored::Loaded | Restored::Empty => (true, self.web_battery.take_trouble()),
             Restored::Stale => (false, None),
         }
     }
@@ -4173,8 +4204,10 @@ impl EmuCore {
     /// shared period and dirty rule; forced writes for page hide and ROM
     /// switch). Store it, then report with [`Self::web_battery_written`].
     #[cfg(any(target_arch = "wasm32", test))]
-    pub fn web_battery_due(&mut self, force: bool) -> Option<crate::web_battery::WebBatteryWrite> {
-        let nes = self.nes.as_mut()?;
+    pub fn web_battery_due(&mut self, force: bool) -> Vec<crate::web_battery::WebBatteryWrite> {
+        let Some(nes) = self.nes.as_mut() else {
+            return Vec::new();
+        };
         self.web_battery.due(nes, force)
     }
 
@@ -4182,10 +4215,7 @@ impl EmuCore {
     /// after the game had gone or a session had taken its save RAM
     /// ([`crate::web_battery::WebBattery::retry`]).
     #[cfg(target_arch = "wasm32")]
-    pub fn web_battery_retry(
-        &mut self,
-        force: bool,
-    ) -> Option<crate::web_battery::WebBatteryWrite> {
+    pub fn web_battery_retry(&mut self, force: bool) -> Vec<crate::web_battery::WebBatteryWrite> {
         self.web_battery.retry(force)
     }
 
@@ -4226,7 +4256,7 @@ impl EmuCore {
     /// v2.9.7 "Tandem" — the final browser battery write for the outgoing
     /// cartridge, then unbind. Call before a new ROM replaces the `Nes`.
     #[cfg(any(target_arch = "wasm32", test))]
-    pub fn detach_web_battery(&mut self) -> Option<crate::web_battery::WebBatteryWrite> {
+    pub fn detach_web_battery(&mut self) -> Vec<crate::web_battery::WebBatteryWrite> {
         self.web_battery.detach(self.nes.as_mut())
     }
 }
@@ -4916,8 +4946,9 @@ pub(crate) mod tests {
                 shown(0, 20 + ahead)
             );
         }
-        // Loading the pack captures at once, and a rewound picture goes by the
-        // machine it was made from, not by the last frame played.
+        // Loading the pack captures at once, and a rewound picture goes by its own
+        // moment, as a played one does: the console is back at the frame's start by then
+        // (v3.8.3; v3.8.2 read the console).
         let mut core = EmuCore::new();
         let mut nes = Nes::from_rom(&rom).unwrap();
         nes.enable_rewind();
@@ -4933,7 +4964,7 @@ pub(crate) mod tests {
         for _ in 0..5 {
             core.produce_one_frame(&rewind, &mut no_sinks());
             let now = core.nes.as_mut().unwrap().cpu_bus_peek(0x10);
-            assert_eq!(core.hd_seen.watched.get(0x10), now, "rewound");
+            assert_eq!(core.hd_seen.watched.get(0x10), now + 1, "rewound");
         }
         assert!(core.hd_seen.watched.get(0x10) < played);
         core.drop_hd_pack();
@@ -5575,16 +5606,17 @@ pub(crate) mod tests {
         let mut core = EmuCore::new();
         core.set_nes(Nes::from_rom(&crate::web_battery::tests::rom(true)).unwrap());
         let sha = core.begin_web_battery().expect("a battery cart persists");
-        assert_eq!(core.restore_web_battery(sha, Ok(None)), (true, None));
+        let none = crate::web_battery::tests::just(Ok(None));
+        assert_eq!(core.restore_web_battery(sha, none), (true, None));
         core.nes.as_mut().unwrap().save_data_mut()[0] = 7;
-        let last = core.detach_web_battery().expect("unsaved progress");
+        let last = core.detach_web_battery().pop().expect("unsaved progress");
         let cabinet = crate::runahead::tests::flashing_cabinet();
         core.set_dual(Box::new(
             rustynes_core::VsDualSystem::from_rom(&cabinet).unwrap(),
         ));
         assert!(core.begin_web_battery().is_none());
         assert!(core.web_battery_written(last.clone(), false).is_some());
-        assert_eq!(core.web_battery.retry(true), Some(last));
+        assert_eq!(core.web_battery.retry(true), [last]);
     }
 
     /// v3.1.0 (`T-PS-dual-runahead`) — rewind and run-ahead reach a cabinet
@@ -5822,7 +5854,7 @@ pub(crate) mod tests {
         let mut stored = vec![0u8; core.nes.as_ref().unwrap().save_data().len()];
         stored[2] = 0x77; // a byte the program never touches
         assert_eq!(
-            core.restore_web_battery(sha, Ok(Some(stored))),
+            core.restore_web_battery(sha, crate::web_battery::tests::just(Ok(Some(stored)))),
             (true, None)
         );
         for _ in 0..3 {
@@ -5857,17 +5889,20 @@ pub(crate) mod tests {
         let mut core = EmuCore::new();
         core.set_nes(Nes::from_rom(&rom).unwrap());
         let sha = core.begin_web_battery().expect("a battery cart persists");
-        assert_eq!(core.restore_web_battery(sha, Ok(None)), (true, None));
+        assert_eq!(
+            core.restore_web_battery(sha, crate::web_battery::tests::just(Ok(None))),
+            (true, None)
+        );
         boot(&mut core);
 
         // The last change is stored before the session clears it, and a write
         // the browser refuses does not count.
-        let store = core.web_battery_due(true).expect("unsaved progress");
+        let store = core.web_battery_due(true).pop().expect("unsaved progress");
         assert_eq!(store.bytes()[0], 0xA5);
         assert!(!core.web_save_is_stored(), "in flight");
         assert!(core.web_battery_written(store, false).is_some(), "refused");
         assert!(!core.web_save_is_stored(), "refused");
-        let store = core.web_battery_due(true).expect("written again");
+        let store = core.web_battery_due(true).pop().expect("written again");
         assert!(core.web_battery_written(store.clone(), true).is_none());
         assert!(core.web_save_is_stored());
         rustynes_core::power_on_for_movie(core.nes.as_mut().unwrap());
@@ -5879,12 +5914,12 @@ pub(crate) mod tests {
         assert!(holds(&core) && core.web_saving_is_off());
         // It was stored, so nothing is held for another try. (One that is refused
         // only now: `a_save_that_failed_behind_its_game_is_not_lost`.)
-        assert!(core.web_battery.retry(true).is_none());
+        assert_eq!(core.web_battery.retry(true), []);
         for _ in 0..crate::battery_policy::CHECK_PERIOD_FRAMES * 2 {
             core.nes.as_mut().unwrap().run_frame();
-            assert!(core.web_battery_due(false).is_none(), "periodic write");
+            assert!(core.web_battery_due(false).is_empty(), "periodic write");
         }
-        assert!(core.web_battery_due(true).is_none(), "page hidden");
+        assert!(core.web_battery_due(true).is_empty(), "page hidden");
 
         // A second session on the same console finds nothing bound: a reconnect
         // without a Leave, or netplay after a movie. It may begin at once, and the
@@ -5895,21 +5930,27 @@ pub(crate) mod tests {
         assert!(holds(&core) && core.web_saving_is_off());
         assert_ne!(core.nes.as_ref().unwrap().save_data(), store.bytes());
         boot(&mut core);
-        assert!(core.web_battery_due(true).is_none());
+        assert_eq!(core.web_battery_due(true), []);
 
         // The game loaded again, as when the session ends.
-        assert!(core.detach_web_battery().is_none(), "the outgoing write");
+        assert!(core.detach_web_battery().is_empty(), "the outgoing write");
         core.set_nes(Nes::from_rom(&rom).unwrap());
         assert_eq!(core.begin_web_battery(), Some(sha));
         assert!(!core.web_save_is_stored(), "a session waits for the read");
         assert!(!core.web_saving_is_off(), "its save is on the way");
         let record = Ok(Some(store.bytes().to_vec()));
-        assert_eq!(core.restore_web_battery(sha, record), (true, None));
+        assert_eq!(
+            core.restore_web_battery(sha, crate::web_battery::tests::just(record)),
+            (true, None)
+        );
         // A second read of the same game that comes later is not this session's.
-        assert_eq!(core.restore_web_battery(sha, Ok(None)), (false, None));
+        assert_eq!(
+            core.restore_web_battery(sha, crate::web_battery::tests::just(Ok(None))),
+            (false, None)
+        );
         assert_eq!(core.nes.as_ref().unwrap().save_data(), store.bytes());
         boot(&mut core);
-        assert!(core.web_battery_due(true).is_some(), "saving goes on");
+        assert!(!core.web_battery_due(true).is_empty(), "saving goes on");
         // "Your own save is back" is said when the record is bound.
         assert!(core.web_battery.is_armed() && !core.web_saving_is_off());
 
@@ -5917,7 +5958,8 @@ pub(crate) mod tests {
         // session on that console is no different.
         core.set_nes(Nes::from_rom(&rom).unwrap());
         assert_eq!(core.begin_web_battery(), Some(sha));
-        let (accepted, notice) = core.restore_web_battery(sha, Err("denied".into()));
+        let (accepted, notice) =
+            core.restore_web_battery(sha, crate::web_battery::tests::just(Err("denied".into())));
         assert!(!accepted && notice.is_some());
         assert!(!core.web_battery.is_armed() && core.web_saving_is_off());
         assert!(!core.web_battery.release());
@@ -7014,10 +7056,13 @@ pub(crate) mod tests {
         let mut core = EmuCore::new();
         core.set_nes(Nes::from_rom(&rom).unwrap());
         let sha = core.begin_web_battery().expect("persists");
-        assert_eq!(core.restore_web_battery(sha, Ok(None)), (true, None));
+        assert_eq!(
+            core.restore_web_battery(sha, crate::web_battery::tests::just(Ok(None))),
+            (true, None)
+        );
         assert_eq!(core.web_power_cycle_console(false), None, "bound");
         core.nes.as_mut().unwrap().sram_mut()[0x10] = 0x77;
-        let store = core.web_battery_due(true).expect("unsaved");
+        let store = core.web_battery_due(true).pop().expect("unsaved");
         let stored = store.bytes().to_vec();
         assert!(core.web_battery_written(store, true).is_none());
         assert!(core.web_battery.release());
@@ -7033,7 +7078,7 @@ pub(crate) mod tests {
             "never the session's"
         );
         assert_eq!(
-            core.restore_web_battery(sha, Ok(Some(stored))),
+            core.restore_web_battery(sha, crate::web_battery::tests::just(Ok(Some(stored)))),
             (true, None)
         );
         assert_eq!(core.nes.as_ref().unwrap().sram()[0x10], 0x77);

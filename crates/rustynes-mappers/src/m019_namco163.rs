@@ -232,11 +232,15 @@ impl Namco163Audio {
         self.step_addr();
     }
 
+    /// The byte a read of the data port would return, the latch left where it is.
+    pub(crate) fn peek_data_port(&self) -> u8 {
+        self.ram[usize::from(self.addr_latch & 0x7F)]
+    }
+
     /// Read from the data port (`$4800-$4FFF`).  Returns the byte at the
     /// latched address; advances the latch when auto-increment is set.
     pub(crate) fn read_data_port(&mut self) -> u8 {
-        let idx = (self.addr_latch & 0x7F) as usize;
-        let v = self.ram[idx];
+        let v = self.peek_data_port();
         self.step_addr();
         v
     }
@@ -666,6 +670,17 @@ impl Mapper for Namco163 {
             // `$5000-$5FFF` (IRQ counter low/high). The `$4020-$47FF`
             // range is unmapped.
             (0x4020..=0x47FF).contains(&addr)
+        }
+    }
+
+    /// The data port steps its address on a read, and a read of either half of the IRQ
+    /// counter acknowledges the interrupt (v3.8.3).
+    fn cpu_peek(&mut self, addr: u16) -> u8 {
+        match addr {
+            0x4800..=0x4FFF => self.audio.peek_data_port(),
+            0x5000..=0x57FF => (self.irq_counter & 0xFF) as u8,
+            0x5800..=0x5FFF => (self.irq_counter >> 8) as u8,
+            _ => self.cpu_read(addr),
         }
     }
 

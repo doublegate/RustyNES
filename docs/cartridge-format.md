@@ -260,8 +260,17 @@ counts, capped at `$EFF` units so the re-encode stays in the standard notation
 cap was 4,095 and a count above `$EFF` was written as an exponent-notation size
 nobody asked for). Since v2.9.8 every field is editable: the NVRAM sizes, the
 Vs. hardware type, the extended console type, the miscellaneous ROM count and
-the expansion-device code. Source inspiration:
+the expansion-device code; since v3.8.3 the Vs. PPU type too, a RAM size is picked
+from the sixteen a header can state, and an iNES 1.0 header offers only what its
+eight-bit fields hold (mapper 268 was written as 12, 256 banks as none). Source
+inspiration:
 FCEUX `iNesHeaderEditor.cpp`.
+
+**Sizes elsewhere (v3.8.3).** The ROM database's checksums use the parser's sizes, so
+an image of 4 MiB or more, or with an exponent size, is looked up by all of its ROM. A
+correction to a mapper above 255 makes an iNES 1.0 header NES 2.0, with the 8 KiB of
+RAM iNES 1.0 implies. A UNIF image whose size no NES 2.0 header can state is refused;
+`$F00` to `$FFF` units used to select the exponent notation and load as a few bytes.
 
 ## Edge cases
 

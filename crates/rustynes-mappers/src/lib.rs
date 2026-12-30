@@ -390,7 +390,7 @@ pub use sachen_discrete::{
     SachenTca01M143,
 };
 pub use tier::{MapperTier, mapper_tier};
-pub use unif::{UnifError, UnifImage, board_to_mapper, parse_unif, unif_to_ines};
+pub use unif::{UnifError, UnifImage, board_to_mapper, parse_unif, try_unif_to_ines, unif_to_ines};
 pub use waixing::{Waixing178, Waixing242, WaixingFs304M162, new_m253};
 
 /// Returns the crate version string.
@@ -513,7 +513,7 @@ pub fn parse(bytes: &[u8]) -> Result<(Cartridge, Box<dyn Mapper>), RomError> {
     // it never re-enters this branch.
     if bytes.len() >= 4 && &bytes[0..4] == unif::UNIF_MAGIC {
         let img = unif::parse_unif(bytes).map_err(|e| RomError::InvalidConfig(e.to_string()))?;
-        return parse(&unif::unif_to_ines(&img));
+        return parse(&unif::try_unif_to_ines(&img)?);
     }
 
     let h = parse_header(bytes)?;

@@ -305,3 +305,32 @@ fn a_stepped_frame_starts_unpolled() {
         "the stepped frame polled nothing"
     );
 }
+
+type Jump<'a> = (&'a str, &'a dyn Fn(&mut Nes));
+
+/// v3.8.3: "continue" steps past the instruction it stopped on, once. A reset or a
+/// loaded state that lands on that very instruction is not a continue.
+#[test]
+fn a_breakpoint_reached_by_a_reset_or_a_load_stops() {
+    let mut nes = machine();
+    nes.add_breakpoint(0xC000);
+    nes.run_frame();
+    assert_eq!(nes.take_break_hit(), Some(0xC000));
+    let state = nes.snapshot();
+    let jumps: [Jump; 3] = [
+        ("a reset", &Nes::reset),
+        ("a power cycle", &Nes::power_cycle),
+        ("a load", &|nes| nes.restore(&state).unwrap()),
+    ];
+    for (what, jump) in jumps {
+        jump(&mut nes);
+        nes.bus_mut().take_frame_complete();
+        let cycle = nes.cycle();
+        nes.run_frame();
+        assert_eq!(nes.take_break_hit(), Some(0xC000), "{what}");
+        assert_eq!(nes.cycle(), cycle, "{what}: before anything ran");
+    }
+    // And a continue still continues.
+    nes.run_frame();
+    assert!(nes.cycle() > 7);
+}

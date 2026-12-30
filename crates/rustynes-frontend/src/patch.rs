@@ -285,9 +285,11 @@ pub fn apply_ups(rom: &[u8], patch: &[u8]) -> Result<Vec<u8>, PatchError> {
         });
     }
 
+    // The body, so that nothing below can read the checksums as part of it.
+    let body = &patch[..footer_start];
     let mut pos = 4usize;
-    let in_size = read_vuint(patch, &mut pos).ok_or_else(truncated)?;
-    let out_size = read_vuint(patch, &mut pos).ok_or_else(truncated)?;
+    let in_size = read_vuint(body, &mut pos).ok_or_else(truncated)?;
+    let out_size = read_vuint(body, &mut pos).ok_or_else(truncated)?;
     // Validate the declared input size against the actual ROM (a cheap fast-fail
     // for a mismatched/malformed patch on top of the source-CRC check), and cap
     // the declared output size so a hostile patch can't drive a huge allocation
@@ -304,31 +306,33 @@ pub fn apply_ups(rom: &[u8], patch: &[u8]) -> Result<Vec<u8>, PatchError> {
         return Err(PatchError::OffsetOutOfRange { format: FMT });
     }
 
-    // Start from the source, padded/truncated to the declared output size.
+    // Start from the source. A file is zeros past its end, so a patch that makes it
+    // shorter has differences there too: they are applied and then cut off (v3.8.3).
     let mut out = rom.to_vec();
-    out.resize(out_size_usize, 0);
+    out.resize(out_size_usize.max(rom.len()), 0);
 
     let mut cursor = 0usize;
-    while pos < footer_start {
-        let rel = read_vuint(patch, &mut pos).ok_or_else(truncated)?;
-        let rel = usize::try_from(rel).map_err(|_| PatchError::OffsetOutOfRange { format: FMT })?;
-        cursor = cursor
-            .checked_add(rel)
+    while pos < body.len() {
+        let rel = read_vuint(body, &mut pos).ok_or_else(truncated)?;
+        cursor = usize::try_from(rel)
+            .ok()
+            .and_then(|rel| cursor.checked_add(rel))
             .ok_or(PatchError::OffsetOutOfRange { format: FMT })?;
-        // XOR bytes until a 0x00 terminator (which is itself applied).
+        // XOR bytes until a zero, which stands for the byte after them. That one may be
+        // past the end: a run up to the last byte ends there (v3.8.3).
         loop {
-            let byte = *patch.get(pos).ok_or_else(truncated)?;
+            let byte = *body.get(pos).ok_or_else(truncated)?;
             pos += 1;
-            if cursor >= out.len() {
-                return Err(PatchError::OffsetOutOfRange { format: FMT });
-            }
-            out[cursor] ^= byte;
-            cursor += 1;
+            let at = cursor;
+            cursor = cursor.saturating_add(1);
             if byte == 0x00 {
                 break;
             }
+            *out.get_mut(at)
+                .ok_or(PatchError::OffsetOutOfRange { format: FMT })? ^= byte;
         }
     }
+    out.truncate(out_size_usize);
 
     // Verify the produced output.
     let actual_out = crc32(&out);
@@ -699,6 +703,82 @@ mod tests {
 
         let out = apply_ups(&src, &patch).expect("ups applies");
         assert_eq!(out, dst);
+    }
+
+    /// The patch between two files, written as the format's description has it: the
+    /// distance to the next difference, the exclusive or of the bytes that differ, a zero that stands
+    /// for the byte after them. A file is zeros past its end.
+    fn ups(src: &[u8], dst: &[u8]) -> Vec<u8> {
+        let at = |f: &[u8], i: usize| f.get(i).copied().unwrap_or(0);
+        let mut patch = b"UPS1".to_vec();
+        write_len(src.len(), &mut patch);
+        write_len(dst.len(), &mut patch);
+        let (mut last, mut i, end) = (0, 0, src.len().max(dst.len()));
+        while i < end {
+            if at(src, i) == at(dst, i) {
+                i += 1;
+                continue;
+            }
+            write_len(i - last, &mut patch);
+            while i < end && at(src, i) != at(dst, i) {
+                patch.push(at(src, i) ^ at(dst, i));
+                i += 1;
+            }
+            patch.push(0);
+            i += 1;
+            last = i;
+        }
+        close_ups(patch, src, dst)
+    }
+
+    fn close_ups(mut patch: Vec<u8>, src: &[u8], dst: &[u8]) -> Vec<u8> {
+        push_le_u32(crc32(src), &mut patch);
+        push_le_u32(crc32(dst), &mut patch);
+        push_le_u32(crc32(&patch), &mut patch);
+        patch
+    }
+
+    /// v3.8.3: a difference in the last byte, a longer and a shorter file. The zero that
+    /// ends the last run stands past the end then, and was refused.
+    #[test]
+    fn ups_reaches_the_last_byte_and_changes_the_size() {
+        for (src, dst) in [
+            (&[1u8, 2, 3][..], &[1u8, 2, 9][..]),
+            (&[1], &[2]),
+            (&[1, 2], &[1, 2, 3, 0, 5]),
+            (&[1, 2], &[1, 9, 0, 0]),
+            (&[1, 2, 3, 4], &[1, 2]),
+            (&[1, 2, 0, 4], &[7]),
+            (&[1, 2, 3], &[1, 2, 3]),
+        ] {
+            let patch = ups(src, dst);
+            assert_eq!(apply_ups(src, &patch).unwrap(), dst, "{src:?} {dst:?}");
+        }
+    }
+
+    /// v3.8.3: the body ends where the checksums begin, whatever the last run says, and
+    /// a byte past both files is refused.
+    #[test]
+    fn ups_does_not_read_its_checksums_as_a_run_or_write_past_the_files() {
+        let (src, dst) = ([1u8, 2, 3, 4, 5, 6, 7, 8], [1u8, 9, 3, 4, 5, 6, 7, 8]);
+        let head = |body: &[u8]| {
+            let mut p = b"UPS1".to_vec();
+            write_len(8, &mut p);
+            write_len(8, &mut p);
+            p.extend_from_slice(body);
+            close_ups(p, &src, &dst)
+        };
+        // No zero after the run; then a distance that never ends.
+        for body in [&[0x81, 2 ^ 9][..], &[0x81, 2 ^ 9, 0, 0x01]] {
+            assert!(matches!(
+                apply_ups(&src, &head(body)),
+                Err(PatchError::Truncated { format: "UPS" })
+            ));
+        }
+        assert!(matches!(
+            apply_ups(&src, &head(&[0x88, 5, 0])),
+            Err(PatchError::OffsetOutOfRange { format: "UPS" })
+        ));
     }
 
     #[test]

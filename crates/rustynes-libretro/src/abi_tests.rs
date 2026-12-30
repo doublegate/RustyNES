@@ -24,7 +24,7 @@ use super::*;
 use crate::tests::DescView;
 use std::os::raw::{c_uint, c_void};
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicPtr, AtomicU32, Ordering::SeqCst};
-use std::sync::{Mutex, MutexGuard, Once};
+use std::sync::{Mutex, MutexGuard, Once, PoisonError};
 
 /// The CC0 nestest image: a plain NROM cartridge with 2 KiB of WRAM mapped.
 const NESTEST: &[u8] = include_bytes!("../../../tests/roms/nestest/nestest.nes");
@@ -46,6 +46,9 @@ static MAP_SETS: AtomicU32 = AtomicU32::new(0);
 static TRIGGER: AtomicBool = AtomicBool::new(false);
 /// Every line the core wrote through the fake frontend's log interface.
 static LOGGED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// What the core asked the frontend to put on the screen.
+static MESSAGES: Mutex<Vec<String>> = Mutex::new(Vec::new());
 /// The lines the core logged during the one-time start-up in [`frontend`]
 /// (`retro_set_environment` through `retro_init`), kept apart because later
 /// tests clear [`LOGGED`].
@@ -437,6 +440,14 @@ unsafe extern "C" fn environment(cmd: c_uint, data: *mut c_void) -> bool {
                 set_initial_image: ext.set_initial_image,
             });
             DISK_EXT_SETS.fetch_add(1, SeqCst);
+            true
+        }
+        RETRO_ENVIRONMENT_SET_MESSAGE => {
+            // SAFETY: the core passes a `retro_message` with a C string, both valid for the
+            // duration of the call.
+            let text = unsafe { std::ffi::CStr::from_ptr((*data.cast::<retro_message>()).msg) };
+            let mut shown = MESSAGES.lock().unwrap_or_else(PoisonError::into_inner);
+            shown.push(text.to_string_lossy().into_owned());
             true
         }
         RETRO_ENVIRONMENT_SET_INPUT_DESCRIPTORS => {
@@ -3245,4 +3256,66 @@ fn a_state_carries_the_four_screens() {
         "the state's own run, not the option's"
     );
     unload();
+}
+
+/// v3.8.3 (review on #859): a frontend that takes a state before the first frame, and gives
+/// it back, must not have the game's own save go over the Datach's shared memory.
+#[test]
+fn a_state_before_the_first_frame_has_the_shared_memory() {
+    static DATACH: [u8; 16 + 0x8000] = {
+        let mut rom = [0xEA; 16 + 0x8000];
+        let header = [
+            b'N', b'E', b'S', 0x1A, 2, 0, 0xD2, 0x98, 0, 0, 0x10, 7, 0, 0, 0, 0,
+        ];
+        let mut i = 0;
+        while i < 16 {
+            rom[i] = header[i];
+            i += 1;
+        }
+        (rom[16 + 0x7FFC], rom[16 + 0x7FFD]) = (0x00, 0xC0);
+        rom
+    };
+    let _frontend = frontend();
+    let dir = std::path::Path::new(dirs().save.to_str().unwrap()).join("RustyNES");
+    std::fs::create_dir_all(&dir).unwrap();
+    let unit = dir.join("datach-main-unit.sav");
+    std::fs::write(&unit, [0x22; 256]).unwrap();
+    assert!(load(&DATACH, false));
+    let mut state = vec![0_u8; serialize_size()];
+    assert!(serialize(&mut state));
+    assert!(unserialize(&state));
+    unload();
+    assert_eq!(std::fs::read(&unit).unwrap(), [0x22; 256]);
+
+    // One that is no use is said on the screen, once.
+    std::fs::write(&unit, [0x22; 100]).unwrap();
+    let shown = || {
+        MESSAGES
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    };
+    let before = shown().len();
+    assert!(load(&DATACH, false));
+    run_frame();
+    run_frame();
+    unload();
+    let said = &shown()[before..];
+    assert!(said.len() == 1 && said[0].contains("not saved"), "{said:?}");
+    assert_eq!(std::fs::read(&unit).unwrap(), [0x22; 100]);
+    // Queued by a state, and the game goes before its first frame: the next one has nothing
+    // to say.
+    let before = shown().len();
+    assert!(load(&DATACH, false));
+    assert!(serialize(&mut state));
+    unload();
+    std::fs::remove_file(&unit).unwrap();
+    assert!(load(&DATACH, false));
+    run_frame();
+    unload();
+    assert_eq!(shown().len(), before);
+    assert!(
+        !unit.exists(),
+        "nothing was written, and nothing left of it"
+    );
 }

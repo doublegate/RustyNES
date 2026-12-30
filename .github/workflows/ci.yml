@@ -375,6 +375,7 @@ jobs:
               - 'crates/rustynes-cpu/Cargo.toml'
               - 'crates/rustynes-frontend/Cargo.toml'
               - 'crates/rustynes-gamedb/Cargo.toml'
+              - 'crates/rustynes-gamedb/src/shared_save.rs'
               - 'crates/rustynes-gfx-shaders/Cargo.toml'
               - 'crates/rustynes-hdpack/Cargo.toml'
               # v3.7.6: their FIFO tests are `cfg(unix)`.
@@ -1496,11 +1497,11 @@ jobs:
   # libFuzzer needs nightly; the fuzz crate is its own workspace (fuzz/Cargo.toml),
   # so the project pin in rust-toolchain.toml does not apply to it.
   fuzz:
-    name: fuzz (11 targets, fixed seed)
+    name: fuzz (12 targets, fixed seed)
     needs: [changes, setup]
     if: ${{ needs.changes.outputs.code == 'true' && needs.setup.outputs.heavy == 'true' }}
     runs-on: ubuntu-26.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
         with:
@@ -1527,13 +1528,16 @@ jobs:
           cargo +nightly fuzz build -O --target x86_64-unknown-linux-gnu
           targets=$(cargo +nightly fuzz list)
           n=$(printf '%s\n' "$targets" | grep -c .)
-          [ "$n" -ge 11 ] || { echo "::error::expected at least 11 fuzz targets, found $n"; exit 1; }
+          [ "$n" -ge 12 ] || { echo "::error::expected at least 12 fuzz targets, found $n"; exit 1; }
           # Run EVERY target even after one crashes, so a single run reports
           # all of them rather than the first (agy on #574).
           failed=""
           for t in $targets; do
             echo "::group::$t"
-            cargo +nightly fuzz run "$t" -O --target x86_64-unknown-linux-gnu -- -runs=20000 -seed=1 \
+            # A case of this one is a whole frame of two consoles, five a second.
+            runs=20000
+            [ "$t" != dual_save_state ] || runs=400
+            cargo +nightly fuzz run "$t" -O --target x86_64-unknown-linux-gnu -- -runs="$runs" -seed=1 \
               || failed="$failed $t"
             echo "::endgroup::"
           done

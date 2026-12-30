@@ -693,6 +693,13 @@ The picture is composed once for a frame, whatever the display's rate, and not a
 while nothing it depends on changes (`HdShown`). A `frameRange` condition counts the
 game's frames; before v3.8.2 it counted redraws.
 
+### HD-pack images and archives (v3.8.3)
+
+Every image is decoded to eight-bit RGBA, whatever its depth, and must have the size
+its header says. An archive's claims reserve 4 MiB at the most, and an entry past
+64 MiB is refused, not cut. The HD-Pack Builder writes 32,768 tiles to a sheet, the
+tallest image the loader takes, and further sheets after it (`tiles1.png`, ...).
+
 ### HD-pack HD audio (v1.6.0 "Studio" Workstream H, `hd-pack`)
 
 A pack belongs to its game, picture and music together (v3.8.2,
@@ -3394,6 +3401,19 @@ v1.0.0 added a `[ui]` section and a few top-level keys:
   22 µs against about 850 µs for the restore itself, well under 1% of a
   frame. `restore` and `restore_quiet` now differ only in the rewind ring and
   the timeline generation.
+- **What a load checks across sections** (v3.8.3). The CPU cycle and the frame
+  number may not be past the master clock, which starts with them and runs
+  several times as fast; the APU's two copies of the sample rate must agree and
+  be one the region's clock can feed; the frame counter must stand inside its
+  sequence. Each value on its own is well formed, and each accepted one
+  stalled the emulator or panicked later. A Vs. DualSystem's two consoles may
+  stand any distance apart, as they do after one jammed: `run_frame` lets the
+  one behind catch up by at most 150,000 CPU cycles a call.
+- **What waits for the host survives a refused load** (v3.8.3) whoever started
+  it: `Nes::restore`, `SystemBus::restore`, a movie that cannot start, and both
+  consoles of a DualSystem, whose timeline numbers and debugger records stay as
+  well. `HardwareOptions::restore_after_playback`, which goes through a state of
+  the console's own, keeps it too.
 - **`SystemBus::restore` is all-or-nothing by itself too** (v3.7.4). It
   applies the BUS, PPU and APU sections as it walks them, and the mapper's
   `load_state` can refuse the MAP section only afterwards, so a direct caller

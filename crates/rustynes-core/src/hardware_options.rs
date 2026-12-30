@@ -377,6 +377,8 @@ impl HardwareOptions {
             || nes.power_up_palette() != self.power_up_palette
         {
             let snap = nes.snapshot();
+            // v3.8.3: the game goes on, so what waits for its host does too.
+            let unsaved = nes.take_unsaved();
             nes.set_power_on_ram(self.power_on_ram);
             nes.set_power_up_palette(self.power_up_palette);
             // A snapshot this build just took of this machine always
@@ -384,6 +386,7 @@ impl HardwareOptions {
             // describes the timeline the player is on.
             let restored = nes.restore_quiet(&snap);
             debug_assert!(restored.is_ok(), "own snapshot must restore");
+            nes.put_unsaved(unsaved);
         }
         self.apply_live(nes)
     }

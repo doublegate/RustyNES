@@ -532,6 +532,13 @@ watchdog step consumes the previous cycle's classification: the watchdog runs
 one CPU cycle behind the access stream, uniformly. No documented test resolves
 the IRQ edge to one cycle.
 
+**A peek is not a read.** `cpu_peek` is what the debugger, the disassembler and an
+HD pack's watched memory look through, some of them every frame. A board whose reads
+do something answers it without doing it: mapper 19 (`$4800` steps the sound address,
+`$5000` / `$5800` acknowledge the interrupt), 303 (`$4030`), 234 (its two latches), an
+NSF with a Namco 163, and the FFE boards. `peek_changes_nothing.rs` asks every board
+(v3.8.3).
+
 **Save state.** Version 5 of the FDS blob added a 4-byte watchdog tail (v6, the
 wire tail, is above). A v4 blob still loads, with the watchdog counters initialised to their reset values (they
 run from the next cycle if `$4023.D0` was set) and `$4023.D7` clear, so no
@@ -1154,21 +1161,51 @@ every power-off (it was kept only in save states).
   every board. The next write after a change stores the full 384 bytes.
   libretro needs nothing: RetroArch copies a shorter `.srm` into the start of
   the buffer (`content_load_ram_file` in its `save.c`), which is the 24C02.
-- **Why one image and not two files.** The page asks emulators to save each
-  EEPROM to its own file, the main unit's shared among all Datach games, as
-  the hardware shares it. That needs a second, per-console store on all four
-  hosts (desktop, browser, libretro, Android / iOS) and a key that is not the
-  ROM's hash; RetroArch exposes one save buffer per content. One image with a
-  fixed layout persists both chips everywhere today, and splitting it later
-  is a slice at `$100`. The main unit's EEPROM is therefore still saved per
-  game, not shared between Datach games (`T-DATACH-SHARED-MAIN-UNIT`, open;
-  moved past v3.8.2 on 2026-12-24).
-  **Known limit, what a player sees:** what one Datach game stored in the add-on
-  is not there when another Datach game is loaded, as it would be on the
-  hardware. Keeping them apart loses nothing: each game's file holds all 256
-  bytes as that game left them, and no game writes another's. Since
-  v3.8.2 that holds for a dump whose header has no battery bit too
-  (`T-EEPROM-NO-BATTERY-BIT`, below).
+- **The main unit's memory is shared** (v3.8.3, `T-DATACH-SHARED-MAIN-UNIT`), as the page
+  asks and the hardware has it: what one Datach game stores in the adapter the next one
+  finds. The board says how much of its save that is (`Mapper::shared_save_len`: the
+  first 256 bytes), and every host keeps those in one record beside the games' own:
+  `datach-main-unit.sav` in the desktop's and the phones' `battery` directory and in the
+  libretro core's `RustyNES` save directory, `datach-main-unit:battery` in a browser.
+- **Where the Datach's memory is saved.** Each byte has one home. The shared record holds
+  the main unit's bytes, the game's own save the cartridge's. The own save goes on
+  beginning with 256 bytes of the main unit, as every version has written it, but from
+  v3.8.3 on they are only copied through, never changed: they are what stood there before.
+  The same on the desktop, the phones and in a browser:
+
+  | | the main unit's bytes | the cartridge's bytes |
+  |---|---|---|
+  | a game starts with | the shared record; without one, the first 256 bytes of its own save; without that, erased memory | its own save |
+  | starting writes | nothing | nothing |
+  | a change is stored in | the shared record | its own save, behind the 256 bytes as they were (erased, if there was no save) |
+  | the record cannot be used (unreadable, or not 256 bytes) | from the own save; not stored, and the player is told; the record is not touched, also when it turns bad during a game | as always |
+  | the own save cannot be used | the game plays without a save and stores nothing in either; the player is told | |
+
+  So opening a game replaces nothing a player had. Memory that is all zeros or all `$FF`
+  and was so when the game started is not stored: nobody has used it yet, and an empty
+  record would stand before the older save of another game. A game that erases memory
+  which was in use does store it.
+- **Two games one after the other, or at once.** The last one that changes the main unit's
+  memory wins, and a session that changes nothing writes nothing. The game that leaves
+  stores its last change before the next one reads (Android: when the two change places;
+  a browser: its writes and the next read are in that order, and a write that was refused is
+  what the next game starts from). What a game that has been left stores later than that goes in
+  only while no later game has written the record, so it never undoes the next one's.
+- **The price.** v3.8.2 and other emulators read only the own save, whose first 256 bytes
+  are from before v3.8.3: there the main unit's memory is as it was then. The same bytes of a second game that had its own copy are
+  out of sight once there is a shared record. To make one of them the shared one, close the
+  game and copy it: `head -c 256 <its .sav> > datach-main-unit.sav`.
+- **libretro** is the exception: the frontend writes the live memory, both chips, into the
+  `.srm`. Its first 256 bytes are therefore what the main unit holds now, and an older
+  RustyNES finds them there. Before the shared record first takes the place of other, used
+  bytes, the core copies the save once to `<ROM hash>.before-shared.srm` in its
+  `RustyNES` save directory; without that copy the record is not used, and the player is
+  told. The memory is opened before the game's first frame, or before the first state it is
+  given or asked for: the frontend fills the save buffer after `retro_load_game`, and a
+  state brings the memory of the machine it is from. The frontend answers for the `.srm` itself.
+- **A resumed state.** Android resumes a game from the state of its last session and gives it the shared memory
+  afterwards: another game may have changed it since. A state the player loads brings its own
+  memory, which is then stored like any change.
 - **Movies and netplay start from erased chips.** A power-on movie and a netplay
   session clear the save data (`clear_save_data`). Every chip of mappers 16, 157
   and 159 clears to `$FF`, the contents of a board nobody has saved to, so such a

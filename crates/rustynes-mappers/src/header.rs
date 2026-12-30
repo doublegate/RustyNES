@@ -994,12 +994,30 @@ fn canonical_header(h: &Header) -> [u8; HEADER_LEN] {
 // Truncating cast: count is masked to 8 / 4 bits before the cast.
 #[allow(clippy::cast_possible_truncation)]
 const fn encode_size(bytes: usize, unit: usize, is_nes2: bool) -> (u8, u8) {
+    if let Some(size) = encode_exact_size(bytes, unit, is_nes2) {
+        return size;
+    }
+    let count = bytes / unit;
+    let high = if is_nes2 { (count >> 8) & 0x0F } else { 0 };
+    ((count & 0xFF) as u8, high as u8)
+}
+
+/// [`encode_size`] without the fallback: `None` for a size the header cannot state.
+#[allow(clippy::cast_possible_truncation)]
+pub(crate) const fn encode_exact_size(
+    bytes: usize,
+    unit: usize,
+    is_nes2: bool,
+) -> Option<(u8, u8)> {
     let count = bytes / unit;
     if !is_nes2 {
-        return ((count & 0xFF) as u8, 0);
+        if !bytes.is_multiple_of(unit) || count > 0xFF {
+            return None;
+        }
+        return Some((count as u8, 0));
     }
     if bytes.is_multiple_of(unit) && count <= 0xEFF {
-        return ((count & 0xFF) as u8, ((count >> 8) & 0x0F) as u8);
+        return Some(((count & 0xFF) as u8, (count >> 8) as u8));
     }
     if bytes != 0 {
         // bytes = 2^E * odd; the odd factor must be 1, 3, 5 or 7.
@@ -1007,10 +1025,10 @@ const fn encode_size(bytes: usize, unit: usize, is_nes2: bool) -> (u8, u8) {
         let odd = bytes >> exponent;
         if odd <= 7 && exponent < 64 {
             let multiplier = ((odd - 1) / 2) as u8;
-            return (((exponent as u8) << 2) | multiplier, 0x0F);
+            return Some((((exponent as u8) << 2) | multiplier, 0x0F));
         }
     }
-    ((count & 0xFF) as u8, ((count >> 8) & 0x0F) as u8)
+    None
 }
 
 /// Encode a [`VsPpuType`] back to its NES 2.0 byte-13 low nibble.
@@ -1028,18 +1046,15 @@ const fn vs_ppu_type_to_nibble(t: VsPpuType) -> u8 {
     }
 }
 
+/// The shift whose size, `64 << shift` bytes, is the smallest that holds `size`: exact
+/// for every size a header can say, and the largest, 2 MiB, past it. Never 0, which means
+/// no RAM, for a board that has some (v3.8.3).
 const fn ram_shift_for(size: u32) -> u8 {
-    if size == 0 {
-        return 0;
-    }
-    // shift = log2(size / 64).
-    let mut shift = 0u8;
-    let mut v = size / 64;
-    while v > 1 {
-        v >>= 1;
+    let mut shift = 0;
+    while shift < 15 && ram_size_from_shift(shift) < size {
         shift += 1;
     }
-    shift & 0x0F
+    shift
 }
 
 #[cfg(test)]
@@ -1072,6 +1087,28 @@ mod tests {
             *b = next(state);
         }
         h
+    }
+
+    /// v3.8.3: a RAM size the header cannot say is written as the next one it can, never
+    /// as none. 64 bytes and 4 MiB both came out as 0.
+    #[test]
+    fn a_ram_size_is_never_written_as_none() {
+        assert_eq!(ram_shift_for(0), 0);
+        for shift in 1..=15 {
+            assert_eq!(ram_shift_for(64 << shift), shift);
+            assert_eq!(ram_size_from_shift(shift), 64 << shift);
+        }
+        for (size, want) in [
+            (1, 1),
+            (64, 1),
+            (127, 1),
+            (129, 2),
+            (10_000, 8),
+            (4 << 20, 15),
+            (u32::MAX, 15),
+        ] {
+            assert_eq!(ram_shift_for(size), want, "{size}");
+        }
     }
 
     #[test]

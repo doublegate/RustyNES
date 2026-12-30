@@ -714,3 +714,126 @@ fn a_refused_state_leaves_the_waiting_sound() {
     dual.restore(&state).expect("loads");
     assert_eq!(dual.split_mut().0.drain_audio(), Vec::<f32>::new());
 }
+
+/// v3.8.3: each console's own state is sound, but the two stand far apart. The console
+/// behind is run until it has caught up, so with a damaged number the next frame never
+/// came back. A real cabinet gets there too, when a console that had jammed is reset, so
+/// such a state loads, and each frame lets the other console catch up by no more than a
+/// few of its own.
+#[test]
+fn two_consoles_far_apart_come_back_from_every_frame() {
+    let mut dual = run_handshake();
+    let state = dual.snapshot();
+    let bus = state.windows(4).position(|w| w == b"BUS ").unwrap() + 9;
+    let ppu = state.windows(4).position(|w| w == b"PPU ").unwrap() + 9;
+    let cycle = dual.main().cycle();
+    assert_eq!(state[bus..bus + 8], cycle.to_le_bytes(), "fixture");
+    let frame = (ppu..state.len() - 8)
+        .find(|&at| {
+            let mut other = state.clone();
+            other[at] ^= 1;
+            state[at..at + 8] == dual.main().frame().to_le_bytes()
+                && VsDualSystem::from_rom(&build_dual_rom()).is_ok_and(|mut d| {
+                    d.restore(&other).is_ok() && d.main().frame() == dual.main().frame() ^ 1
+                })
+        })
+        .expect("main's frame counter");
+    for (what, at, value) in [
+        ("cycles", bus, cycle * 8),
+        ("frames", frame, dual.main().frame() + 1000),
+    ] {
+        let mut bad = state.clone();
+        bad[at..at + 8].copy_from_slice(&value.to_le_bytes());
+        dual.restore(&bad).expect(what);
+        for _ in 0..3 {
+            let before = dual.sub().cycle();
+            dual.run_frame();
+            let ran = dual.sub().cycle() - before;
+            assert!(ran < 150_000 + 600, "{what}: {ran} cycles in one call");
+        }
+        dual.restore(&state).expect("its own");
+    }
+}
+
+/// v3.8.3 (`T-DUALSYSTEM-REFUSED-LOAD-HISTORY`): a refused state leaves the timeline's
+/// number too, whichever part refused it. One that loads is one jump.
+#[test]
+fn a_refused_state_is_no_jump_in_time() {
+    let mut dual = run_handshake();
+    let state = dual.snapshot();
+    let mut future = state.clone();
+    let at = state.windows(4).rposition(|w| w == b"OUT1").unwrap() + 4;
+    future[at..at + 8].copy_from_slice(&u64::MAX.to_le_bytes());
+    let mut sub = state.clone();
+    let at = state.windows(4).rposition(|w| w == b"CPU ").unwrap() + 4;
+    sub[at] ^= 0xFF;
+    let mut main = state.clone();
+    let at = state.windows(4).position(|w| w == b"CPU ").unwrap() + 4;
+    main[at] ^= 0xFF;
+    let jumps = |d: &VsDualSystem| {
+        (
+            d.main().timeline_generation(),
+            d.sub().timeline_generation(),
+        )
+    };
+    let before = jumps(&dual);
+    for (what, bad) in [("the list", &future), ("sub", &sub), ("main", &main)] {
+        assert!(dual.restore(bad).is_err(), "{what}");
+        assert_eq!(jumps(&dual), before, "{what}");
+    }
+    dual.restore_quiet(&state).expect("loads");
+    assert_eq!(jumps(&dual), before, "a quiet one is none either");
+    dual.restore(&state).expect("loads");
+    assert_eq!(jumps(&dual), (before.0 + 1, before.1 + 1));
+}
+
+/// v3.8.3: a console that has jammed stands still, so the other gets any distance ahead.
+/// That is a state the cabinet makes, and it loads.
+#[test]
+fn a_cabinet_with_a_jammed_console_loads() {
+    for (what, main, sub) in [
+        ("sub", &[0x4C, 0x00, 0x80][..], &[0x02][..]),
+        ("main", &[0x02], &[0x4C, 0x00, 0x80]),
+    ] {
+        let mut dual = cabinet(main, sub);
+        for _ in 0..10 {
+            dual.run_frame();
+        }
+        assert!(dual.main().is_jammed() || dual.sub().is_jammed(), "{what}");
+        let state = dual.snapshot();
+        let mut fresh = cabinet(main, sub);
+        fresh.restore(&state).expect(what);
+        assert!(fresh.snapshot() == state);
+        fresh.run_frame();
+        // Both are reset, and the state is taken before either has run (review on #859).
+        let (a, b) = dual.split_mut();
+        a.reset();
+        b.reset();
+        let state = dual.snapshot();
+        fresh.restore(&state).expect(what);
+        fresh.run_frame();
+    }
+}
+
+/// v3.8.3 (review on #859): a loaded cabinet has the pictures that came with the state in
+/// both forms, as a single console has.
+#[test]
+fn a_loaded_cabinet_has_its_pictures_indices() {
+    // Two vertical blanks, then colour $01 for the backdrop.
+    let mut blue = vec![0x2C, 0x02, 0x20, 0x10, 0xFB, 0x2C, 0x02, 0x20, 0x10, 0xFB];
+    for (value, port) in [(0x3F, 6), (0, 6), (0x01, 7), (0, 6), (0, 6)] {
+        blue.extend([0xA9, value, 0x8D, port, 0x20]);
+    }
+    blue.extend([0x4C, 0x23, 0x80]);
+    let mut dual = cabinet(&blue, &blue);
+    for _ in 0..5 {
+        dual.run_frame();
+    }
+    let state = dual.snapshot();
+    let want = [dual.main(), dual.sub()].map(|n| n.index_framebuffer().to_vec());
+    assert!(want.iter().all(|w| w[1000] == 0x01), "fixture");
+    let mut fresh = cabinet(&blue, &blue);
+    fresh.restore(&state).expect("loads");
+    assert_eq!(fresh.main().index_framebuffer(), want[0]);
+    assert_eq!(fresh.sub().index_framebuffer(), want[1]);
+}

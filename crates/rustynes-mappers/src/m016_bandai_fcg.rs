@@ -991,6 +991,14 @@ impl Mapper for BandaiFcg {
     fn accepts_save_len(&self, len: usize) -> bool {
         len == self.save_data().len() || (self.ext_eeprom.is_some() && len == self.main_len())
     }
+    // `INES_Mapper_157`: the main unit's 24C02 "is shared among all Datach games".
+    fn shared_save_len(&self) -> usize {
+        if self.variant == FcgVariant::Datach {
+            self.main_len()
+        } else {
+            0
+        }
+    }
     fn load_save_data(&mut self, bytes: &[u8]) -> bool {
         if !self.wram.is_empty() || !self.accepts_save_len(bytes.len()) {
             return crate::mapper::load_save_data_exact(self, bytes);

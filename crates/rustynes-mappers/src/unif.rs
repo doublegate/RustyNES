@@ -37,8 +37,9 @@
 //! table: Mesen2 + puNES `src/core/unif.c`, cross-checked against
 //! `docs/mappers.md` (see `scripts/coverage/UNIF_BOARD_MAP.md`).
 
-use alloc::{string::String, vec::Vec};
+use alloc::{format, string::String, vec::Vec};
 
+use crate::RomError;
 use crate::cartridge::{Mirroring, Region};
 use thiserror::Error;
 
@@ -450,11 +451,40 @@ pub fn parse_unif(bytes: &[u8]) -> Result<UnifImage, UnifError> {
 /// gave us, and its byte-9 size MSB nibbles represent the large multicart PRG
 /// banks (> 255 × 16 KiB) that iNES 1.0 cannot, and its 12-bit mapper number
 /// and submapper nibble hold every board in the table.
+///
+/// ROM of a size no NES 2.0 header can state gives an image whose header states another
+/// one: [`try_unif_to_ines`] refuses it.
+#[must_use]
+#[allow(clippy::cast_possible_truncation)] // the low 12 bits, as the header has them
+pub fn unif_to_ines(img: &UnifImage) -> Vec<u8> {
+    let counted = |bytes: usize, unit: usize| {
+        let banks = bytes / unit;
+        Ok(((banks & 0xFF) as u8, ((banks >> 8) & 0x0F) as u8))
+    };
+    synthesize(img, counted).unwrap_or_default()
+}
+
+/// [`unif_to_ines`] for ROM of any size (v3.8.3).
+///
+/// # Errors
+///
+/// [`RomError::InvalidConfig`] for a size no NES 2.0 header can state.
+pub fn try_unif_to_ines(img: &UnifImage) -> Result<Vec<u8>, RomError> {
+    synthesize(img, |bytes, unit| {
+        crate::header::encode_exact_size(bytes, unit, true).ok_or_else(|| {
+            RomError::InvalidConfig(format!("UNIF: no NES 2.0 header can state {bytes} bytes"))
+        })
+    })
+}
+
+/// The one conversion behind both: `size` gives a ROM's size byte and its high nibble.
 // Every `as u8` below extracts a masked header byte-field (`& 0xFF` / `& 0x0F`),
 // so the truncation is the intended field slice, not a lossy cast.
 #[allow(clippy::cast_possible_truncation)]
-#[must_use]
-pub fn unif_to_ines(img: &UnifImage) -> Vec<u8> {
+fn synthesize(
+    img: &UnifImage,
+    size: impl Fn(usize, usize) -> Result<(u8, u8), RomError>,
+) -> Result<Vec<u8>, RomError> {
     const PRG_UNIT: usize = 16 * 1024;
     const CHR_UNIT: usize = 8 * 1024;
 
@@ -478,8 +508,8 @@ pub fn unif_to_ines(img: &UnifImage) -> Vec<u8> {
     if chr_rem != 0 {
         chr.resize(chr.len() + (CHR_UNIT - chr_rem), 0);
     }
-    let prg_banks = prg.len() / PRG_UNIT;
-    let chr_banks = chr.len() / CHR_UNIT;
+    let (prg_low, prg_high) = size(prg.len(), PRG_UNIT)?;
+    let (chr_low, chr_high) = size(chr.len(), CHR_UNIT)?;
     let mapper = img.mapper_id;
 
     let mirror_bits: u8 = match img.mirroring {
@@ -490,8 +520,8 @@ pub fn unif_to_ines(img: &UnifImage) -> Vec<u8> {
 
     let mut h = [0u8; 16];
     h[0..4].copy_from_slice(b"NES\x1A");
-    h[4] = (prg_banks & 0xFF) as u8; // PRG size LSB (16 KiB units)
-    h[5] = (chr_banks & 0xFF) as u8; // CHR size LSB (8 KiB units)
+    h[4] = prg_low; // PRG size LSB (16 KiB units)
+    h[5] = chr_low; // CHR size LSB (8 KiB units)
     h[6] = (((mapper & 0x0F) as u8) << 4) | mirror_bits | (u8::from(img.has_battery) << 1);
     // byte 7: mapper bits 4-7 in the high nibble; bits 2-3 = 0b10 (NES 2.0
     // marker); console type = 0 (NES).
@@ -499,7 +529,7 @@ pub fn unif_to_ines(img: &UnifImage) -> Vec<u8> {
     // mapper bits 8-11, then the submapper in the high nibble.
     let submapper = resolve_board(&img.board).map_or(0, |(_, submapper)| submapper);
     h[8] = (((mapper >> 8) & 0x0F) as u8) | (submapper << 4);
-    h[9] = (((prg_banks >> 8) & 0x0F) as u8) | ((((chr_banks >> 8) & 0x0F) as u8) << 4);
+    h[9] = prg_high | (chr_high << 4);
     // byte 10: PRG-RAM (low nibble) / PRG-NVRAM (high nibble) size shift
     // (size = 64 << shift). NES 2.0 byte 10 is authoritative — the iNES-1.0
     // "default 8 KiB for MMC1/3/5" heuristic does NOT apply to a NES-2.0 image —
@@ -522,7 +552,7 @@ pub fn unif_to_ines(img: &UnifImage) -> Vec<u8> {
     out.extend_from_slice(&h);
     out.extend_from_slice(&prg);
     out.extend_from_slice(&chr);
-    out
+    Ok(out)
 }
 
 /// Map the trailing byte of a `PRG?`/`CHR?` chunk id (`'0'..='9'`, `'A'..='F'`,
@@ -554,6 +584,55 @@ mod tests {
             v.extend_from_slice(data);
         }
         v
+    }
+
+    /// v3.8.3: byte 9's nibble $F means another way to write a size, so $F00 to $FFF
+    /// units cannot go there, and more than that does not fit. $F00 PRG banks loaded as
+    /// one byte.
+    #[test]
+    fn a_size_the_header_cannot_say_plainly_survives_or_is_refused() {
+        const PRG_UNIT: usize = 16 * 1024;
+        const CHR_UNIT: usize = 8 * 1024;
+        let image = |prg: usize, chr: usize| UnifImage {
+            board: "NROM".into(),
+            mapper_id: 0,
+            prg_rom: vec![0; prg * PRG_UNIT],
+            chr_rom: vec![0; chr * CHR_UNIT],
+            mirroring: Mirroring::Horizontal,
+            has_battery: false,
+            region: Region::Ntsc,
+        };
+        for (prg, chr) in [
+            (2, 1),
+            (1, 0x100),
+            (0xEFF, 0),
+            (0xF00, 0),
+            (1, 0xF00),
+            (0x1000, 0),
+        ] {
+            // The older form has the low 12 bits of a count, whatever that then says.
+            let old = unif_to_ines(&image(prg, chr));
+            assert_eq!(
+                usize::from(old[4]) | usize::from(old[9] & 0xF) << 8,
+                prg & 0xFFF
+            );
+            assert_eq!(
+                usize::from(old[5]) | usize::from(old[9] >> 4) << 8,
+                chr & 0xFFF
+            );
+            match try_unif_to_ines(&image(prg, chr)) {
+                Ok(rom) => {
+                    let h = crate::parse_header(&rom).unwrap();
+                    assert_eq!(h.prg_size, prg * PRG_UNIT);
+                    assert_eq!(h.chr_size, chr * CHR_UNIT);
+                    assert!(prg != 0xF00 && chr != 0xF00, "15 x 2^n is not writable");
+                }
+                Err(e) => assert!(
+                    matches!(e, RomError::InvalidConfig(_)) && (prg == 0xF00 || chr == 0xF00),
+                    "{prg:X} {chr:X}: {e}"
+                ),
+            }
+        }
     }
 
     #[test]

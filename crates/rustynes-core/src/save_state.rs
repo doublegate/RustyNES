@@ -321,7 +321,7 @@ impl BinWriter {
 }
 
 /// Cursor-style binary reader, the inverse of [`BinWriter`].
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct BinReader<'a> {
     src: &'a [u8],
     pos: usize,

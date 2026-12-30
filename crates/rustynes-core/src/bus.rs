@@ -941,6 +941,18 @@ impl SystemBus {
                 ),
             });
         }
+        // v3.8.3: both start at 0 with the clock, and a cycle takes several master
+        // clocks at the least, a frame many more. The counters are plain additions, so
+        // one near 2^64 overflows, and what is timed by a difference of cycles (the
+        // tape) sees thousands of years go by.
+        for (what, count) in [("cycle", self.cycle), ("frame", self.ppu.frame())] {
+            if count > master_clock {
+                return Err(SnapshotError::SectionInvalid {
+                    tag: "BUS ".into(),
+                    reason: format!("{what} {count} is past its master clock {master_clock}"),
+                });
+            }
+        }
         let skew = master_clock.abs_diff(self.ppu_clock);
         if skew > Self::RESTORED_CLOCK_SKEW_MAX {
             return Err(SnapshotError::SectionInvalid {
@@ -1605,13 +1617,20 @@ impl SystemBus {
         self.ppu.extra_scanlines()
     }
 
-    /// v3.1.0 (`T-CPU-OVERCLOCK`) — set the CPU-multiplier overclock. The
-    /// caller ([`crate::Nes::set_cpu_overclock`]) has already clamped `k` to
-    /// `1..=MAX_CPU_OVERCLOCK`. Switching it ON re-bases the stock-rate
+    /// v3.1.0 (`T-CPU-OVERCLOCK`) — set the CPU-multiplier overclock, clamped to
+    /// `1..=MAX_CPU_OVERCLOCK` as [`crate::Nes::set_cpu_overclock`] clamps it (v3.8.3:
+    /// here too, because a cycle's length is a division by it). Switching it ON re-bases the stock-rate
     /// domain's cycle counter on the CPU's, so the APU's put/get phase
     /// continues across the switch; switching it OFF hands the APU the CPU
     /// counter again, as stock does.
     pub const fn set_cpu_overclock(&mut self, k: u8) {
+        let k = if k == 0 {
+            1
+        } else if k > crate::nes::MAX_CPU_OVERCLOCK {
+            crate::nes::MAX_CPU_OVERCLOCK
+        } else {
+            k
+        };
         if k == self.cpu_overclock {
             return;
         }
@@ -2216,6 +2235,10 @@ impl SystemBus {
             .get_mut(offset)
             .ok_or(crate::RomWriteError::OutOfRange { space, offset, len })?;
         *byte = value;
+        #[cfg(feature = "hd-pack")]
+        if space == crate::RomSpace::Chr {
+            self.ppu.forget_fetched_chr_rom();
+        }
         Ok(())
     }
 
@@ -3808,6 +3831,43 @@ impl SystemBus {
         }
     }
 
+    /// After a load: tell the HD records which background tiles wait in the shifters
+    /// (v3.8.3, `T-HDPACK-RESTORE-PREFETCH`; [`rustynes_ppu::Ppu::fetched_tiles`]).
+    #[cfg(any(feature = "hd-pack", feature = "debug-hooks"))]
+    pub(crate) fn name_the_fetched_tiles(&mut self) {
+        let Some(tiles) = self.ppu.fetched_tiles() else {
+            return;
+        };
+        let tiles = tiles.map(|(nt, table_and_row)| {
+            let number = u16::from(self.debug_peek_ppu(nt));
+            (nt, table_and_row | (number << 4))
+        });
+        // Only the ones that still are what waits.
+        let rows = tiles.map(|(_, addr)| [addr, addr | 8].map(|a| self.mapper.ppu_peek(a)));
+        let [cur, next, latch] = self.ppu.waiting_tiles_are(rows);
+        let tiles = [
+            cur.then_some(tiles[0]),
+            next.then_some(tiles[1]),
+            latch.then_some(tiles[2]),
+        ];
+        #[cfg(feature = "debug-hooks")]
+        self.ppu.set_fetched_addresses(tiles);
+        #[cfg(feature = "hd-pack")]
+        self.ppu.set_fetched_tiles(tiles.map(|tile| {
+            let (_, addr) = tile?;
+            let index = self.mapper.chr_phys(addr);
+            let bytes = core::array::from_fn(|i| {
+                self.mapper
+                    .ppu_peek((addr & 0x1FF0) | u16::try_from(i).unwrap_or(0))
+            });
+            Some((
+                addr,
+                index.map_or(rustynes_ppu::HD_CHR_RAM, |o| o / 16),
+                bytes,
+            ))
+        }));
+    }
+
     /// Apply a previously snapshotted blob *to the bus and chips*. The CPU
     /// is restored separately by [`crate::Nes::restore`].
     ///
@@ -3836,6 +3896,8 @@ impl SystemBus {
         let mut backup = Vec::new();
         self.snapshot_into(&mut backup, [0; save_state::ROM_HASH_TAG_LEN]);
         let pending_audio = self.apu.take_pending_audio();
+        // v3.8.3: as `Nes::restore` keeps it.
+        let disk_refusal = self.disk_refusal();
         let applied = self.restore_sections(data);
         if applied.is_err() {
             // The bus's own fresh snapshot always restores (the round-trip
@@ -3847,6 +3909,7 @@ impl SystemBus {
                 "rolling the bus back to its own snapshot failed: {rolled_back:?}"
             );
             self.apu.put_pending_audio(pending_audio);
+            self.set_disk_refusal(disk_refusal);
         }
         applied
     }
@@ -4916,6 +4979,22 @@ impl PpuBus for PpuBusAdapter<'_> {
     fn chr_phys(&self, addr: u16) -> Option<u32> {
         self.mapper.chr_phys(addr & 0x1FFF)
     }
+
+    fn chr_phys_sprite(&self, addr: u16) -> Option<u32> {
+        self.mapper.chr_phys_sprite(addr & 0x1FFF)
+    }
+    fn peek_chr_tile(&mut self, base: u16) -> [u8; 16] {
+        core::array::from_fn(|i| {
+            self.mapper
+                .ppu_peek((base & 0x1FF0) | u16::try_from(i).unwrap_or(0))
+        })
+    }
+    fn peek_sprite_tile(&mut self, base: u16) -> [u8; 16] {
+        core::array::from_fn(|i| {
+            self.mapper
+                .ppu_peek_sprite((base & 0x1FF0) | u16::try_from(i).unwrap_or(0))
+        })
+    }
     fn ppu_write(&mut self, addr: u16, value: u8) {
         self.mapper.ppu_write(addr & 0x1FFF, value);
     }
@@ -5173,6 +5252,11 @@ impl SystemBus {
         }
     }
 
+    /// See [`crate::Nes::shared_save_len`].
+    pub(crate) fn shared_save_len(&self) -> usize {
+        self.mapper.shared_save_len()
+    }
+
     pub(crate) fn load_save_data(&mut self, bytes: &[u8]) -> bool {
         match &mut self.vs_ram {
             VsRamSite::Bus(ram) => bytes.try_into().map(|saved| **ram = saved).is_ok(),
@@ -5261,6 +5345,8 @@ impl SystemBus {
         use rustynes_mappers::Mirroring;
         const PAGE: usize = 0x0400;
         self.four_screen_ram.fill(0);
+        // Taken in every case, or the next state of this board would find it (v3.8.3).
+        let two_screens = self.mapper.take_two_screens_of_the_state();
         if !self.has_four_screen_ram() {
             return match section {
                 None => Ok(()),
@@ -5279,10 +5365,7 @@ impl SystemBus {
         if self.nt_arrangement.unwrap_or(board) != Mirroring::FourScreen {
             return Ok(());
         }
-        let then = self
-            .nt_mirroring_override
-            .or_else(|| self.mapper.take_two_screens_of_the_state())
-            .unwrap_or(board);
+        let then = self.nt_mirroring_override.or(two_screens).unwrap_or(board);
         let ciram = self.ppu.vram_mut();
         let mut old = [0u8; 2 * PAGE];
         old.copy_from_slice(ciram);

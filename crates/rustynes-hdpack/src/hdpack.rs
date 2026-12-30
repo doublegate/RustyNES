@@ -921,10 +921,18 @@ fn read_zip_entry<R: std::io::Read + std::io::Seek>(
     if e.size() > MAX_HD_ENTRY_BYTES {
         return None;
     }
-    let cap = usize::try_from(e.size()).unwrap_or(0);
-    let mut buf = Vec::with_capacity(cap);
-    e.take(MAX_HD_ENTRY_BYTES).read_to_end(&mut buf).ok()?;
-    Some(buf)
+    let claimed = e.size();
+    read_entry(e, claimed, MAX_HD_ENTRY_BYTES)
+}
+
+/// Read a stream of at most `max` bytes that says it has `claimed`. The claim reserves
+/// 4 MiB at the most, so that a forged one costs no memory, and one byte past the limit
+/// is read to tell a stream that is too long from one that ends there (v3.8.3).
+fn read_entry(r: impl std::io::Read, claimed: u64, max: u64) -> Option<Vec<u8>> {
+    let reserve = usize::try_from(claimed.min(max).min(4 << 20)).unwrap_or(0);
+    let mut buf = Vec::with_capacity(reserve);
+    r.take(max.saturating_add(1)).read_to_end(&mut buf).ok()?;
+    (buf.len() as u64 <= max).then_some(buf)
 }
 
 /// The largest side an HD-pack image may declare. 16384 is the common GPU
@@ -964,7 +972,10 @@ const fn png_dimensions_allowed(width: u32, height: u32) -> bool {
 /// before the pixels are decoded, so an image that then fails to decode is
 /// refunded (v2.7.5): a corrupt image must not spend budget a valid one needs.
 fn decode_png(bytes: &[u8], budget: &mut u64) -> Option<ReplacementImage> {
-    let decoder = png::Decoder::new(std::io::Cursor::new(bytes));
+    let mut decoder = png::Decoder::new(std::io::Cursor::new(bytes));
+    // Eight bits a sample, palettes and packed grays expanded: what the arms below read
+    // and what the budget charges (v3.8.3).
+    decoder.set_transformations(png::Transformations::normalize_to_color8());
     let reader = decoder.read_info().ok()?;
     let header = reader.info();
     if !png_dimensions_allowed(header.width, header.height) {
@@ -1019,7 +1030,8 @@ fn decode_png_pixels<R: std::io::BufRead + std::io::Seek>(
         }
         png::ColorType::Indexed => return None, // unexpanded palette; skip.
     };
-    Some(ReplacementImage {
+    // The compositor indexes by the dimensions.
+    (rgba.len() == rgba_len).then_some(ReplacementImage {
         width: w,
         height: h,
         rgba,
@@ -1818,7 +1830,7 @@ pub struct HdCompositor {
     out: Vec<u8>,
     out_w: u32,
     out_h: u32,
-    /// The keys of each tile identity `(chr_addr, chr_tile_index,
+    /// The keys of each tile identity `(content, chr_tile_index,
     /// palette_colors)`, refreshed per frame. Avoids re-reading + re-hashing 16
     /// CHR bytes for repeated tiles. v3.8.2: the tile index is part of it, or
     /// two CHR-ROM banks shown at one address in one frame shared the keys of
@@ -1939,13 +1951,42 @@ impl HdCompositor {
     /// lock at produce time). `chr_peek(addr)` returns the CHR byte at a PPU
     /// pattern-space address — used to hash a tile's 16 CHR bytes for the
     /// replacement lookup. Returns the upscaled RGBA8 buffer.
-    #[allow(clippy::too_many_lines)] // upscale + under-bgs + per-pixel tiles + over-bgs.
+    ///
+    /// One address is one tile here, so a game that switches CHR banks inside a picture
+    /// gets a wrong tile: [`Self::composite_fetched`] knows each by what was fetched.
     pub fn composite(
         &mut self,
         framebuffer: &[u8],
         tile_source: &[HdTileSource],
         watched: &WatchedMemory,
         mut chr_peek: impl FnMut(u16) -> u8,
+    ) -> &[u8] {
+        let peek = |at| chr_peek(Contents::address(at));
+        self.composite_inner(framebuffer, tile_source, watched, Contents::Addressed, peek)
+    }
+
+    /// v3.8.3 — [`Self::composite`] with the bytes each tile had when the PPU fetched it.
+    pub fn composite_fetched(
+        &mut self,
+        framebuffer: &[u8],
+        tile_source: &[HdTileSource],
+        fetched: HdFetched<'_>,
+        watched: &WatchedMemory,
+    ) -> &[u8] {
+        let ids = Contents::Fetched(fetched.ids);
+        self.composite_inner(framebuffer, tile_source, watched, ids, |at| {
+            fetched.byte(at)
+        })
+    }
+
+    #[allow(clippy::too_many_lines)] // upscale + under-bgs + per-pixel tiles + over-bgs.
+    fn composite_inner(
+        &mut self,
+        framebuffer: &[u8],
+        tile_source: &[HdTileSource],
+        watched: &WatchedMemory,
+        contents: Contents<'_>,
+        mut chr_peek: impl FnMut(u32) -> u8,
     ) -> &[u8] {
         debug_assert_eq!(framebuffer.len(), (NES_W * NES_H * 4) as usize);
         debug_assert_eq!(tile_source.len(), (NES_W * NES_H) as usize);
@@ -2047,30 +2088,23 @@ impl HdCompositor {
                 }
             )
         });
-        // Read through the banks of the frame's end, like the content key of a
-        // CHR-RAM tile ([`tile_keys`]): `chr_peek` knows no others.
         // The last frame's list, filled again.
         let mut content_hashes = core::mem::take(&mut self.content_hashes);
         content_hashes.clear();
         if needs_content {
-            // v3.8.2 (S3.9) — each address once a picture, not once a pixel. There are
-            // 512 tile addresses in pattern space.
-            let mut known = [None; 512];
-            content_hashes.extend(tile_source.iter().map(|rec| {
+            // Each tile once a picture, not once a pixel.
+            let mut known = std::collections::HashMap::new();
+            content_hashes.extend(tile_source.iter().enumerate().map(|(i, rec)| {
                 if rec.chr_addr == HD_TILE_NONE {
                     return 0;
                 }
-                let mut hash = || {
-                    let mut td = [0u8; 16];
-                    for (j, b) in (0..).zip(&mut td) {
-                        *b = chr_peek(rec.chr_addr.wrapping_add(j));
-                    }
-                    calculate_hash(&td)
-                };
-                match known.get_mut(usize::from(rec.chr_addr >> 4)) {
-                    Some(slot) if rec.chr_addr.is_multiple_of(16) => *slot.get_or_insert_with(hash),
-                    _ => hash(),
+                let content = contents.of(i, rec);
+                if content == u16::MAX {
+                    return 0;
                 }
+                *known
+                    .entry(content)
+                    .or_insert_with(|| calculate_hash(&tile_bytes(content, &mut chr_peek)))
             }));
         }
         // v3.8.2 (S3.9) — the last pixel's tile and its rules. A tile spans up to eight
@@ -2085,14 +2119,18 @@ impl HdCompositor {
                     continue;
                 }
                 // Tile identity (incl. palette) -> (exact, wildcard) keys, cached.
-                let cache_key = (rec.chr_addr, rec.chr_tile_index, rec.palette_colors);
+                let content = contents.of(y * NES_W as usize + x, &rec);
+                if Contents::is_unknown(content, &rec) {
+                    continue;
+                }
+                let cache_key = (content, rec.chr_tile_index, rec.palette_colors);
                 let rules = match last {
                     Some((key, rules)) if key == cache_key => rules,
                     _ => {
                         let (exact, wild) = *self
                             .hash_cache
                             .entry(cache_key)
-                            .or_insert_with(|| tile_keys(rec, &mut chr_peek));
+                            .or_insert_with(|| tile_keys(rec, content, &mut chr_peek));
                         // Two-stage lookup (Mesen `GetMatchingTile`): exact
                         // palette+content key first, then the palette-agnostic default
                         // key; then the `<fallback>` map for an undefined CHR-ROM tile.
@@ -2184,7 +2222,8 @@ impl HdCompositor {
         // 4) `<addition>` post-pass — GATED: skipped (and the composite stays
         //    byte-identical) unless a pack declares additions.
         if !self.pack.additions.is_empty() {
-            self.draw_additions(tile_source, &content_hashes, watched, frame, &mut chr_peek);
+            let tiles = (tile_source, contents);
+            self.draw_additions(tiles, &content_hashes, watched, frame, &mut chr_peek);
         }
         self.content_hashes = content_hashes;
 
@@ -2205,11 +2244,11 @@ impl HdCompositor {
     )]
     fn draw_additions(
         &mut self,
-        tile_source: &[HdTileSource],
+        (tile_source, contents): (&[HdTileSource], Contents<'_>),
         content_hashes: &[u32],
         watched: &WatchedMemory,
         frame: u32,
-        chr_peek: &mut impl FnMut(u16) -> u8,
+        chr_peek: &mut impl FnMut(u32) -> u8,
     ) {
         let scale = self.pack.scale as usize;
         let out_w = self.out_w as usize;
@@ -2218,32 +2257,34 @@ impl HdCompositor {
         let ov_top = self.ov_top as usize;
         let crop_w = self.crop_w as usize;
         let crop_h = self.crop_h as usize;
-        // Few additions; clone to a local so the loop body can borrow self.out /
-        // self.hash_cache / self.pack disjointly.
-        let additions = self.pack.additions.clone();
+        let mut matched = HashMap::new();
         for y in ov_top..ov_top + crop_h {
             for x in ov_left..ov_left + crop_w {
                 let rec = tile_source[y * NES_W as usize + x];
                 if rec.chr_addr == HD_TILE_NONE {
                     continue;
                 }
-                let cache_key = (rec.chr_addr, rec.chr_tile_index, rec.palette_colors);
+                let content = contents.of(y * NES_W as usize + x, &rec);
+                if Contents::is_unknown(content, &rec) {
+                    continue;
+                }
+                let cache_key = (content, rec.chr_tile_index, rec.palette_colors);
                 let (exact, wild) = if let Some(&kw) = self.hash_cache.get(&cache_key) {
                     kw
                 } else {
-                    let kw = tile_keys(rec, chr_peek);
+                    let kw = tile_keys(rec, content, chr_peek);
                     self.hash_cache.insert(cache_key, kw);
                     kw
                 };
-                for add in &additions {
-                    let matched = if add.ignore_palette {
-                        wild == add.orig_key
-                    } else {
-                        exact == add.orig_key
+                // v3.8.3: looked for once a tile and picture, not once a pixel.
+                let of_this = matched.entry(cache_key).or_insert_with(|| {
+                    let of_this = |add: &&HdAddition| {
+                        add.orig_key == if add.ignore_palette { wild } else { exact }
                     };
-                    if !matched {
-                        continue;
-                    }
+                    let additions = self.pack.additions.iter();
+                    additions.filter(of_this).collect::<Vec<_>>()
+                });
+                for add in of_this.iter().copied() {
                     // Target (mirror-adjusted), bounds-checked to the crop window.
                     let tx = x as i32
                         + if rec.flip_h {
@@ -2348,6 +2389,33 @@ impl HdCompositor {
         watched: &WatchedMemory,
         mut chr_peek: impl FnMut(u16) -> u8,
     ) -> Option<PixelInspection> {
+        let tiles = (tile_source, Contents::Addressed);
+        let peek = |at| chr_peek(Contents::address(at));
+        self.inspect_inner((px, py), framebuffer, tiles, watched, peek)
+    }
+
+    /// v3.8.3 — [`Self::inspect_pixel`] of a picture that [`Self::composite_fetched`] made.
+    #[must_use]
+    pub fn inspect_fetched(
+        &self,
+        (px, py): (u32, u32),
+        framebuffer: &[u8],
+        tile_source: &[HdTileSource],
+        fetched: HdFetched<'_>,
+        watched: &WatchedMemory,
+    ) -> Option<PixelInspection> {
+        let tiles = (tile_source, Contents::Fetched(fetched.ids));
+        self.inspect_inner((px, py), framebuffer, tiles, watched, |at| fetched.byte(at))
+    }
+
+    fn inspect_inner(
+        &self,
+        (px, py): (u32, u32),
+        framebuffer: &[u8],
+        (tile_source, contents): (&[HdTileSource], Contents<'_>),
+        watched: &WatchedMemory,
+        mut chr_peek: impl FnMut(u32) -> u8,
+    ) -> Option<PixelInspection> {
         if px >= NES_W || py >= NES_H {
             return None;
         }
@@ -2415,7 +2483,11 @@ impl HdCompositor {
         if rec.chr_addr == HD_TILE_NONE {
             return Some(out);
         }
-        let (exact, wild) = tile_keys(rec, &mut chr_peek);
+        let content = contents.of(uy * NES_W as usize + ux, &rec);
+        if Contents::is_unknown(content, &rec) {
+            return Some(out);
+        }
+        let (exact, wild) = tile_keys(rec, content, &mut chr_peek);
         out.chr_hash = Some(exact);
         let Some(rules) = self
             .pack
@@ -2750,12 +2822,62 @@ fn chr_ram_key(palette_colors: u32, tile_data: &[u8; 16]) -> u32 {
     calculate_hash(&buf)
 }
 
+/// The tiles of a picture by what was in them when the PPU fetched them (v3.8.3).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct HdFetched<'a> {
+    /// Which tile each pixel shows (`rustynes_ppu::Ppu::hd_tile_content_ids`).
+    pub ids: &'a [u16],
+    /// Their bytes, 16 a tile (`rustynes_ppu::Ppu::hd_tile_contents`, flattened).
+    pub bytes: &'a [u8],
+}
+
+impl HdFetched<'_> {
+    fn byte(&self, at: u32) -> u8 {
+        self.bytes.get(at as usize).copied().unwrap_or(0)
+    }
+}
+
+/// How a pixel's tile is told from the others, for one compositor behind both forms of
+/// each public call. Either way tile `n`'s bytes are peeked at `n * 16` and on.
+#[derive(Clone, Copy)]
+enum Contents<'a> {
+    /// By its pattern address.
+    Addressed,
+    /// By [`HdFetched::ids`].
+    Fetched(&'a [u16]),
+}
+
+impl Contents<'_> {
+    fn of(self, pixel: usize, rec: &HdTileSource) -> u16 {
+        match self {
+            Self::Addressed => rec.chr_addr >> 4,
+            Self::Fetched(ids) => ids.get(pixel).copied().unwrap_or(u16::MAX),
+        }
+    }
+
+    /// Whether the content of `rec`, a tile of CHR-RAM, was not kept: it is no pack's tile
+    /// then, and not the one that is all zeros. A tile of CHR-ROM goes by its number.
+    const fn is_unknown(content: u16, rec: &HdTileSource) -> bool {
+        content == u16::MAX && rec.chr_tile_index == HD_CHR_RAM
+    }
+
+    /// The pattern address of an [`Self::Addressed`] peek, which has no more bits than that.
+    fn address(at: u32) -> u16 {
+        u16::try_from(at).unwrap_or(u16::MAX)
+    }
+}
+
+/// The 16 bytes of tile `content`.
+fn tile_bytes(content: u16, chr_peek: &mut impl FnMut(u32) -> u8) -> [u8; 16] {
+    core::array::from_fn(|i| chr_peek(u32::from(content) * 16 + u32::try_from(i).unwrap_or(0)))
+}
+
 /// The live tile's `(exact_key, default_key)` for the two-stage lookup: the
 /// exact key uses the pixel's actual palette, the default key uses the
 /// `0xFFFFFFFF` palette wildcard (matching pack tiles flagged `defaultTile`).
 /// Reads the raw, *unflipped* CHR bytes (flips are applied later by the
 /// renderer, so a flipped sprite keys to the same tile dump).
-fn tile_keys(rec: HdTileSource, chr_peek: &mut impl FnMut(u16) -> u8) -> (u32, u32) {
+fn tile_keys(rec: HdTileSource, content: u16, chr_peek: &mut impl FnMut(u32) -> u8) -> (u32, u32) {
     // CHR-ROM tiles are keyed by their absolute tile index (Mesen `TileIndex ^
     // PaletteColors`), not by content — the pack stores the index, not 16 bytes.
     if rec.chr_tile_index != HD_CHR_RAM {
@@ -2764,11 +2886,7 @@ fn tile_keys(rec: HdTileSource, chr_peek: &mut impl FnMut(u16) -> u8) -> (u32, u
             chr_rom_key(rec.chr_tile_index, 0xFFFF_FFFF),
         );
     }
-    let base = rec.chr_addr & 0x1FF0;
-    let mut bytes = [0u8; 16];
-    for (i, b) in bytes.iter_mut().enumerate() {
-        *b = chr_peek(base + u16::try_from(i).unwrap_or(0));
-    }
+    let bytes = tile_bytes(content, chr_peek);
     (
         chr_ram_key(rec.palette_colors, &bytes),
         chr_ram_key(0xFFFF_FFFF, &bytes),
@@ -2800,6 +2918,74 @@ mod tests {
                 .unwrap();
         }
         out
+    }
+
+    /// v3.8.3: every colour type and depth PNG has becomes eight-bit RGBA of the size
+    /// the header says and the budget was charged. A 16-bit image came out twice as
+    /// large, each half of a sample a pixel of its own.
+    #[test]
+    fn an_image_of_any_depth_is_eight_bit_rgba() {
+        use png::{BitDepth as D, ColorType as C};
+        // 5 x 3: rows that end inside a byte. All samples at their maximum.
+        for (color, depth) in [
+            (C::Grayscale, D::One),
+            (C::Grayscale, D::Two),
+            (C::Grayscale, D::Four),
+            (C::Grayscale, D::Eight),
+            (C::Grayscale, D::Sixteen),
+            (C::GrayscaleAlpha, D::Eight),
+            (C::GrayscaleAlpha, D::Sixteen),
+            (C::Rgb, D::Eight),
+            (C::Rgb, D::Sixteen),
+            (C::Rgba, D::Eight),
+            (C::Rgba, D::Sixteen),
+            (C::Indexed, D::One),
+            (C::Indexed, D::Eight),
+        ] {
+            let bits = 5 * color.samples() * depth as usize;
+            let mut data = vec![0xFFu8; bits.div_ceil(8) * 3];
+            let mut out = Vec::new();
+            {
+                let mut enc = png::Encoder::new(&mut out, 5, 3);
+                enc.set_color(color);
+                enc.set_depth(depth);
+                if color == C::Indexed {
+                    enc.set_palette(vec![0xFF; 6]);
+                    data.fill(0);
+                }
+                enc.write_header().unwrap().write_image_data(&data).unwrap();
+            }
+            let mut budget = 5 * 3 * 4;
+            let image = decode_png(&out, &mut budget).expect("a valid image");
+            assert_eq!(budget, 0);
+            assert_eq!(image.rgba, [0xFF; 5 * 3 * 4], "{color:?} {depth:?}");
+        }
+        // And the value, not only the size: 16-bit $1234 is $12.
+        let mut out = Vec::new();
+        {
+            let mut enc = png::Encoder::new(&mut out, 1, 1);
+            enc.set_color(C::Grayscale);
+            enc.set_depth(D::Sixteen);
+            enc.write_header()
+                .unwrap()
+                .write_image_data(&[0x12, 0x34])
+                .unwrap();
+        }
+        let image = decode_png(&out, &mut 4).unwrap();
+        assert_eq!(image.rgba, [0x12, 0x12, 0x12, 0xFF]);
+    }
+
+    /// v3.8.3: an archive entry's size is a claim. A large one reserves no memory by
+    /// itself, and a stream longer than the limit is refused, not cut.
+    #[test]
+    fn an_archive_entry_is_read_by_what_it_holds() {
+        assert!(read_entry(&[7u8; 100][..], u64::MAX, 99).is_none());
+        for claimed in [0, 100, 1 << 40] {
+            let got = read_entry(&[7u8; 100][..], claimed, 100).expect("fits");
+            assert_eq!(got, [7; 100]);
+        }
+        let got = read_entry(&[7u8; 100][..], u64::MAX, MAX_HD_ENTRY_BYTES).expect("fits");
+        assert!(got.capacity() <= 4 << 20, "{}", got.capacity());
     }
 
     /// A tile rule's place in its image comes from the pack's text and may be any
@@ -3137,8 +3323,8 @@ mod tests {
             chr_tile_index: 42,
             ..HdTileSource::default()
         };
-        let mut peek = |_a: u16| panic!("CHR-ROM must not read CHR content");
-        let (exact, wild) = tile_keys(rec, &mut peek);
+        let mut peek = |_: u32| panic!("CHR-ROM must not read CHR content");
+        let (exact, wild) = tile_keys(rec, 0, &mut peek);
         assert_eq!(exact, chr_rom_key(42, 0x0F16_2736));
         assert_eq!(wild, chr_rom_key(42, 0xFFFF_FFFF));
     }
@@ -3872,6 +4058,8 @@ mod tests {
         let (fb, ts) = rom_tile_scene(&[(0, 0xA), (8, 0xC)]);
         let watched = WatchedMemory::new();
         for (byte, held) in [(0, true), (1, false)] {
+            comp.composite(&fb, &ts, &watched, |_| byte);
+            // The second picture has them too (v3.8.3).
             let out = comp.composite(&fb, &ts, &watched, |_| byte);
             let or_black = |color| if held { color } else { [0; 4] };
             assert_eq!(pixel(out, 0), or_black(RED), "the tile, {byte}");
@@ -3944,8 +4132,79 @@ mod tests {
         let chr: Vec<u8> = (0..0x2000_u16).map(|a| a.to_le_bytes()[0]).collect();
         let chr = std::hint::black_box(chr);
         for _ in 0..pictures {
-            let peek = |a: u16| chr.get(usize::from(a & 0x1FFF)).copied().unwrap_or(0);
+            let peek = |a: u16| chr.get(a as usize).copied().unwrap_or(0);
             std::hint::black_box(comp.composite(&fb, &ts, &WatchedMemory::new(), peek));
+        }
+    }
+
+    /// v3.8.3 — by address or by what was fetched, a picture of one bank is the same. Where
+    /// a game switched the bank in it, only the second form knows both tiles.
+    #[test]
+    fn a_picture_by_address_and_by_what_was_fetched() {
+        let key = |byte: u8| "0123456789ABCDEF".chars().nth(byte.into()).unwrap();
+        let tile = |byte: u8| format!("{0}{0}", key(byte)).repeat(16);
+        let rules = format!(
+            "<tile>0,{},00000000,0,0,1,Y\n<tile>1,{},00000000,0,0,1,Y\n",
+            tile(1),
+            tile(2)
+        );
+        let mut comp = red_green_pack(&rules);
+        let (fb, mut ts) = one_tile_scene(0x0040);
+        ts[1] = ts[0];
+        for rec in &mut ts[2..] {
+            rec.chr_addr = HD_TILE_NONE;
+        }
+        let watched = WatchedMemory::new();
+        let first =
+            |comp: &HdCompositor| [comp.frame()[0..4].to_vec(), comp.frame()[4..8].to_vec()];
+        let ids = |pair: [u16; 2]| [pair.to_vec(), vec![0; 256 * 240 - 2]].concat();
+        let bytes = [[0x11u8; 16], [0x22; 16]].concat();
+        let (red, green) = (vec![0xFF, 0, 0, 0xFF], vec![0, 0xFF, 0, 0xFF]);
+
+        comp.composite(&fb, &ts, &watched, |addr| {
+            assert!((0x40..0x50).contains(&addr), "the tile's own address");
+            0x11
+        });
+        assert_eq!(first(&comp), [red.clone(), red.clone()]);
+        let seen = comp.inspect_pixel(1, 0, &fb, &ts, &watched, |_| 0x11);
+        for (pair, want) in [([0, 0], [&red, &red]), ([0, 1], [&red, &green])] {
+            let ids = ids(pair);
+            let fetched = HdFetched {
+                ids: &ids,
+                bytes: &bytes,
+            };
+            comp.composite_fetched(&fb, &ts, fetched, &watched);
+            assert_eq!(first(&comp).each_ref(), want);
+            let now = comp
+                .inspect_fetched((1, 0), &fb, &ts, fetched, &watched)
+                .unwrap();
+            assert!(now.replaced);
+            let hash = seen.as_ref().unwrap().chr_hash;
+            assert_eq!(now.chr_hash == hash, pair == [0, 0], "its own hash");
+        }
+    }
+
+    /// A tile there was no room to keep is none of the pack's, and not the empty one: the
+    /// original graphics stay.
+    #[test]
+    fn a_tile_that_was_not_kept_is_not_the_empty_one() {
+        let rule = format!("<tile>0,{},00000000,0,0,1,Y\n", "00".repeat(16));
+        let mut comp = red_green_pack(&rule);
+        let (fb, mut ts) = one_tile_scene(0x0040);
+        for rec in &mut ts[1..] {
+            rec.chr_addr = HD_TILE_NONE;
+        }
+        let watched = WatchedMemory::new();
+        for (id, replaced) in [(0, true), (u16::MAX, false)] {
+            let ids = vec![id; 256 * 240];
+            let fetched = HdFetched {
+                ids: &ids,
+                bytes: &[0; 16],
+            };
+            comp.composite_fetched(&fb, &ts, fetched, &watched);
+            assert_eq!(comp.frame()[..4] == [0xFF, 0, 0, 0xFF], replaced, "{id}");
+            let seen = comp.inspect_fetched((0, 0), &fb, &ts, fetched, &watched);
+            assert_eq!(seen.unwrap().replaced, replaced, "{id}");
         }
     }
 
@@ -4243,8 +4502,8 @@ mod tests {
             palette_colors: palette,
             ..HdTileSource::default()
         };
-        let mut chr_peek = |a: u16| chr[usize::from(a & 0x0F)];
-        let (runtime_key, _) = tile_keys(rec, &mut chr_peek);
+        let mut chr_peek = |a: u32| chr[a as usize];
+        let (runtime_key, _) = tile_keys(rec, 0, &mut chr_peek);
         assert_eq!(loader_key, runtime_key);
     }
 

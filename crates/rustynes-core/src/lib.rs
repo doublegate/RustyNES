@@ -66,6 +66,7 @@ pub mod profiler;
 mod rewind;
 pub mod save_state;
 pub mod scheduler;
+pub mod shared_save;
 // v3.5.0 (`T-SPEEDRUN-MEMIF`) — speedrun auto-timing: RetroAchievements-
 // grammar RAM predicates, times in master-clock cycles. Read-only over `Nes`.
 pub mod speedrun;

@@ -27,6 +27,7 @@ use std::path::Path;
 use rustynes_core::rustynes_ppu::{HD_CHR_RAM, HD_TILE_NONE, HdTileSource};
 
 use crate::gfx::{NES_H, NES_W};
+use crate::hdpack::HdFetched;
 
 /// NES tiles are 8x8.
 const TILE: usize = 8;
@@ -35,6 +36,19 @@ const TILE: usize = 8;
 /// grid; 16 columns keeps the sheet a familiar pattern-table-like layout and
 /// bounds its width regardless of how many distinct tiles a game uses.
 const SHEET_COLS: usize = 16;
+
+/// The tiles of one sheet: 2,048 rows, the 16,384 pixels the loader takes at the most.
+/// A longer recording has more sheets (v3.8.3).
+const SHEET_TILES: usize = SHEET_COLS * 2048;
+
+/// The file name of sheet `index`.
+fn sheet_name(index: usize) -> String {
+    if index == 0 {
+        "tiles.png".into()
+    } else {
+        format!("tiles{index}.png")
+    }
+}
 
 /// A captured distinct tile: its native 8x8 RGBA pixels and the slot it occupies
 /// in the emitted sheet.
@@ -160,20 +174,15 @@ impl HdPackBuilder {
     /// Observe one presented frame. `framebuffer` is the stock 256x240 RGBA8 NES
     /// image (NOT the HD-composited output — we want the native pixels). `tiles`
     /// is the per-pixel [`HdTileSource`] telemetry (parallel to `framebuffer`),
-    /// and `chr_peek` reads a CHR byte from the per-frame `$0000..=$1FFF` snapshot
-    /// (exactly the closure [`crate::hdpack::HdCompositor::composite`] is fed).
+    /// and `fetched` the bytes of the tiles they show, as for
+    /// [`crate::hdpack::HdCompositor::composite_fetched`].
     ///
     /// Every pixel that shows a tile gives the texel of that tile it samples, so a
     /// scrolled background and a sprite at any position are captured straight.
     /// (Until v3.8.2 the screen's own 8x8 cells were cut out, which is the tile
     /// only when nothing is scrolled.) The first palette a tile is seen in wins:
     /// the emitted rules match at any palette.
-    pub fn observe(
-        &mut self,
-        framebuffer: &[u8],
-        tiles: &[HdTileSource],
-        mut chr_peek: impl FnMut(u16) -> u8,
-    ) {
+    pub fn observe(&mut self, framebuffer: &[u8], tiles: &[HdTileSource], fetched: HdFetched<'_>) {
         // Guard against a short/missing buffer (e.g. a black no-ROM frame).
         let want = NES_W as usize * NES_H as usize;
         if !self.active || framebuffer.len() < want * 4 || tiles.len() < want {
@@ -182,16 +191,22 @@ impl HdPackBuilder {
         self.frames = self.frames.wrapping_add(1);
 
         // Neighbouring pixels mostly show the same tile.
-        let mut last: Option<((u16, u32), usize)> = None;
-        for (rec, pixel) in tiles[..want].iter().zip(framebuffer.as_chunks::<4>().0) {
+        let mut last: Option<((u16, u32, u16), usize)> = None;
+        let pixels = framebuffer.as_chunks::<4>().0;
+        for (i, (rec, pixel)) in tiles[..want].iter().zip(pixels).enumerate() {
             if rec.chr_addr == HD_TILE_NONE {
                 continue;
             }
-            let source = (rec.chr_addr, rec.chr_tile_index);
+            // The content too: a game can write a tile between two pixels of it.
+            let content = fetched.ids.get(i).copied().unwrap_or(u16::MAX);
+            let source = (rec.chr_addr, rec.chr_tile_index, content);
             let at = match last {
                 Some((s, at)) if s == source => at,
                 _ => {
-                    let at = self.slot_for(rec, &mut chr_peek);
+                    // A tile whose content was not kept is not known, so it is no entry.
+                    let Some(at) = self.slot_for(rec, content, fetched.bytes) else {
+                        continue;
+                    };
                     last = Some((source, at));
                     at
                 }
@@ -208,16 +223,13 @@ impl HdPackBuilder {
     }
 
     /// The captured tile `rec` shows, a new one if it was not seen before.
-    fn slot_for(&mut self, rec: &HdTileSource, chr_peek: &mut impl FnMut(u16) -> u8) -> usize {
+    fn slot_for(&mut self, rec: &HdTileSource, content: u16, bytes: &[u8]) -> Option<usize> {
         let id = if rec.chr_tile_index == HD_CHR_RAM {
-            let base = rec.chr_addr & 0x1FF0;
-            TileId::Ram(core::array::from_fn(|i| {
-                chr_peek(base + u16::try_from(i).unwrap_or(0))
-            }))
+            TileId::Ram(*bytes.as_chunks::<16>().0.get(usize::from(content))?)
         } else {
             TileId::Rom(rec.chr_tile_index)
         };
-        *self.index.entry(id).or_insert_with(|| {
+        let at = *self.index.entry(id).or_insert_with(|| {
             self.tiles.push(CapturedTile {
                 rgba: [0; TILE * TILE * 4],
                 palette_colors: rec.palette_colors,
@@ -225,21 +237,22 @@ impl HdPackBuilder {
                 id,
             });
             self.tiles.len() - 1
-        })
+        });
+        Some(at)
     }
 
-    /// Render the captured tiles into a packed RGBA8 sheet, returning
+    /// Render one sheet's tiles into a packed RGBA8 sheet, returning
     /// `(width, height, rgba)`. Tiles are laid out in insertion order across
     /// [`SHEET_COLS`] columns. Empty slots (none, since every index is filled)
     /// would be transparent. Each tile occupies an 8x8 cell at native scale.
     #[must_use]
-    fn render_sheet(&self) -> (u32, u32, Vec<u8>) {
-        let n = self.tiles.len();
+    fn render_sheet(tiles: &[CapturedTile]) -> (u32, u32, Vec<u8>) {
+        let n = tiles.len();
         let rows = n.div_ceil(SHEET_COLS).max(1);
         let w = SHEET_COLS * TILE;
         let h = rows * TILE;
         let mut sheet = vec![0u8; w * h * 4];
-        for (index, tile) in self.tiles.iter().enumerate() {
+        for (index, tile) in tiles.iter().enumerate() {
             let col = index % SHEET_COLS;
             let row = index / SHEET_COLS;
             let ox = col * TILE;
@@ -266,7 +279,7 @@ impl HdPackBuilder {
     /// [`crate::hdpack`]'s loader reads and what real Mesen tooling consumes:
     /// `<tile>bitmapIndex,tileData,palette,x,y,brightness,defaultTile`.
     ///
-    /// `bitmapIndex` is `0` (the single `<img>tiles.png` declaration). `palette`
+    /// `bitmapIndex` is the sheet, in the order of the `<img>` declarations. `palette`
     /// is an all-zero placeholder and `defaultTile` is `Y`, which keys each rule
     /// under the palette WILDCARD: both match keys are palette-discriminated, so a
     /// palette-agnostic `defaultTile=Y` rule is what matches the running game's
@@ -278,8 +291,10 @@ impl HdPackBuilder {
         // `<ver>106` is the real Mesen HD-pack format this builder + loader speak.
         out.push_str("<ver>106\n");
         let _ = writeln!(out, "<scale>{}", self.scale);
-        // A single tile sheet, referenced as bitmap index 0 by the rules below.
-        out.push_str("<img>tiles.png\n");
+        // The sheets, referenced by their place in this list in the rules below.
+        for sheet in 0..self.tiles.len().div_ceil(SHEET_TILES) {
+            let _ = writeln!(out, "<img>{}", sheet_name(sheet));
+        }
         // A friendly provenance comment (ignored by the parser, which skips
         // non-`<...>` lines). RustyNES emits the observed frame count.
         let _ = writeln!(
@@ -293,6 +308,7 @@ impl HdPackBuilder {
         // once per tile.
         let mut tile_data = String::with_capacity(32);
         for (index, tile) in self.tiles.iter().enumerate() {
+            let (sheet, index) = (index / SHEET_TILES, index % SHEET_TILES);
             let x = index % SHEET_COLS * TILE;
             let y = index / SHEET_COLS * TILE;
             tile_data.clear();
@@ -312,7 +328,7 @@ impl HdPackBuilder {
             // palette-discriminated (`CalculateHash(palette ++ data)`), so a
             // `defaultTile=N` rule with the `00000000` palette placeholder would
             // never match the running game's real palette. (v1.8.9.)
-            let _ = writeln!(out, "<tile>0,{tile_data},00000000,{x},{y},1,Y");
+            let _ = writeln!(out, "<tile>{sheet},{tile_data},00000000,{x},{y},1,Y");
         }
         out
     }
@@ -329,9 +345,11 @@ impl HdPackBuilder {
             return Err(BuilderError::Empty);
         }
         std::fs::create_dir_all(dir)?;
-        let (w, h, rgba) = self.render_sheet();
-        let png_bytes = encode_png(w, h, &rgba)?;
-        crate::atomic_write::write_atomic(&dir.join("tiles.png"), &png_bytes)?;
+        for (index, tiles) in self.tiles.chunks(SHEET_TILES).enumerate() {
+            let (w, h, rgba) = Self::render_sheet(tiles);
+            let png_bytes = encode_png(w, h, &rgba)?;
+            crate::atomic_write::write_atomic(&dir.join(sheet_name(index)), &png_bytes)?;
+        }
         crate::atomic_write::write_atomic(&dir.join("hires.txt"), self.manifest_text().as_bytes())?;
         Ok(self.tiles.len())
     }
@@ -358,6 +376,30 @@ fn encode_png(w: u32, h: u32, rgba: &[u8]) -> Result<Vec<u8>, BuilderError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Show the builder a picture whose tiles are those at their addresses.
+    fn look(b: &mut HdPackBuilder, fb: &[u8], ts: &[HdTileSource]) {
+        let ids: Vec<u16> = ts.iter().map(|t| t.chr_addr >> 4).collect();
+        let bytes: Vec<u8> = (0..0x2000).map(chr_for).collect();
+        let (ids, bytes) = (&ids[..], &bytes[..]);
+        b.observe(fb, ts, HdFetched { ids, bytes });
+    }
+
+    /// A tile there was no room to keep is not known, so it is no tile of the pack.
+    #[test]
+    fn a_tile_that_was_not_kept_is_left_out() {
+        let (fb, ts) = synth_frame(&[(0, 0, 1, [1, 2, 3, 255])]);
+        for (id, tiles) in [(0, 1), (u16::MAX, 0)] {
+            let mut b = HdPackBuilder::new([0; 32]);
+            let ids = vec![id; ts.len()];
+            let fetched = HdFetched {
+                ids: &ids,
+                bytes: &[0; 16],
+            };
+            b.observe(&fb, &ts, fetched);
+            assert_eq!(b.tiles.len(), tiles, "{id}");
+        }
+    }
 
     /// Build a framebuffer + tile-source where cell (cx, cy) shows tile `chr`
     /// with a distinctive solid colour, and a CHR snapshot where each tile index
@@ -386,7 +428,7 @@ mod tests {
 
     /// CHR peek where each 16-byte tile slot holds bytes derived from its index,
     /// so two different `chr_addr`s are different tiles.
-    fn chr_for(addr: u16) -> u8 {
+    fn chr_for(addr: u32) -> u8 {
         let tile = ((addr >> 4) & 0xFF) as u8;
         let byte = (addr & 0xF) as u8;
         tile.wrapping_mul(31).wrapping_add(byte)
@@ -400,7 +442,7 @@ mod tests {
             (1, 0, 0x0010, [0, 255, 0, 255]),
             (2, 0, 0x0000, [0, 0, 255, 255]), // same chr as cell 0 -> deduped
         ]);
-        b.observe(&fb, &ts, chr_for);
+        look(&mut b, &fb, &ts);
         assert_eq!(
             b.tile_count(),
             2,
@@ -409,7 +451,7 @@ mod tests {
         assert_eq!(b.frame_count(), 1);
 
         // A second identical frame must not grow the set.
-        b.observe(&fb, &ts, chr_for);
+        look(&mut b, &fb, &ts);
         assert_eq!(b.tile_count(), 2);
         assert_eq!(b.frame_count(), 2);
     }
@@ -431,13 +473,13 @@ mod tests {
                 ..*t
             })
             .collect();
-        b.observe(&fb, &hidden, chr_for);
+        look(&mut b, &fb, &hidden);
         let red: Vec<u8> = fb.iter().map(|c| c / 2).collect();
         for t in &mut ts {
             t.color_mask = 0x20;
         }
-        b.observe(&red, &ts, chr_for);
-        let (w, _, sheet) = b.render_sheet();
+        look(&mut b, &red, &ts);
+        let (w, _, sheet) = HdPackBuilder::render_sheet(&b.tiles);
         let texel = |x: usize| &sheet[x * 4..x * 4 + 4];
         assert!(w >= 8);
         assert_eq!(texel(0), [10, 20, 30, 255]);
@@ -445,8 +487,11 @@ mod tests {
         for t in &mut ts {
             t.color_mask = 0;
         }
-        b.observe(&fb, &ts, chr_for);
-        assert_eq!(b.render_sheet().2[7 * 4..8 * 4], [10, 20, 30, 255]);
+        look(&mut b, &fb, &ts);
+        assert_eq!(
+            HdPackBuilder::render_sheet(&b.tiles).2[7 * 4..8 * 4],
+            [10, 20, 30, 255]
+        );
     }
 
     #[test]
@@ -463,7 +508,7 @@ mod tests {
             (0, 0, 0x0000, [255, 0, 0, 255]),
             (1, 0, 0x0010, [0, 255, 0, 255]),
         ]);
-        b.observe(&fb, &ts, chr_for);
+        look(&mut b, &fb, &ts);
         let text = b.manifest_text();
         let tile_lines: Vec<&str> = text.lines().filter(|l| l.starts_with("<tile>")).collect();
         assert_eq!(tile_lines.len(), 2);
@@ -485,6 +530,30 @@ mod tests {
         }
     }
 
+    /// v3.8.3: one sheet for everything grew past the tallest image the loader takes, at
+    /// 32,769 tiles, and the capture was thrown away with the pack written.
+    #[test]
+    fn a_pack_of_more_tiles_than_one_image_holds_loads_back() {
+        let mut b = HdPackBuilder::new([0; 32]);
+        for index in 0..32_769u32 {
+            b.tiles.push(CapturedTile {
+                rgba: core::array::from_fn(|i| if i % 4 == 3 { 255 } else { 1 }),
+                palette_colors: 0,
+                color_mask: 0,
+                id: TileId::Rom(index),
+            });
+        }
+        let text = b.manifest_text();
+        assert!(text.contains("<img>tiles.png\n<img>tiles1.png\n"));
+        assert!(
+            text.contains("<tile>0,7FFF,00000000,120,16376,1,Y\n<tile>1,8000,00000000,0,0,1,Y")
+        );
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(b.write_pack(dir.path()).expect("written"), 32_769);
+        let pack = crate::hdpack::HdPack::load(dir.path()).expect("loads");
+        assert_eq!(pack.rule_count(), 32_769);
+    }
+
     #[test]
     fn round_trip_pack_loads_back() {
         // Capture a tiny pack, write it, and confirm the loader parses it.
@@ -494,7 +563,7 @@ mod tests {
             (1, 0, 0x0010, [40, 50, 60, 255]),
             (0, 1, 0x0020, [70, 80, 90, 255]),
         ]);
-        b.observe(&fb, &ts, chr_for);
+        look(&mut b, &fb, &ts);
         assert_eq!(b.tile_count(), 3);
 
         let dir = std::env::temp_dir().join(format!(
@@ -519,8 +588,24 @@ mod tests {
     fn short_framebuffer_is_ignored() {
         let mut b = HdPackBuilder::new([0; 32]);
         // A too-short buffer (e.g. a black no-ROM present) must be a no-op.
-        b.observe(&[0u8; 16], &[HdTileSource::default(); 4], |_| 0);
+        b.observe(
+            &[0u8; 16],
+            &[HdTileSource::default(); 4],
+            HdFetched::default(),
+        );
         assert_eq!(b.tile_count(), 0);
         assert_eq!(b.frame_count(), 0);
+    }
+
+    /// A tile is written over between two pixels of it: one address, two tiles.
+    #[test]
+    fn two_contents_at_one_address_are_two_tiles() {
+        let (fb, ts) = synth_frame(&[(0, 0, 0x10, [1, 2, 3, 255]), (1, 0, 0x10, [4, 5, 6, 255])]);
+        let ids: Vec<u16> = ts.iter().map(|t| u16::from(t.offset_x >= 4)).collect();
+        let bytes = [[1; 16], [2; 16]].concat();
+        let mut b = HdPackBuilder::new([0; 32]);
+        let (ids, bytes) = (&ids[..], &bytes[..]);
+        b.observe(&fb, &ts, HdFetched { ids, bytes });
+        assert_eq!(b.tiles.len(), 2);
     }
 }

@@ -430,9 +430,9 @@ impl FrameInput {
     /// v3.6.1 (`T-TAS-PROJECT-DECODE-BOUND`) — an upper bound on the memory
     /// [`Self::decode_log`] needs for `bytes` at its peak, from the log's
     /// declared counts alone, before anything is decoded or reserved: the
-    /// frame vector, the per-frame `Option<ExtraInput>` vector the INPUT
-    /// EVENTS block decodes into while the frames are still live, and the
-    /// event list itself. A host that stores logs outside a movie (the
+    /// frame vector and the event list, and a per-frame `Option<ExtraInput>`
+    /// vector that the decoder held until v3.8.3 and that stays in the sum, so
+    /// that a host's limit means the same number of frames as before. A host that stores logs outside a movie (the
     /// desktop `TAStudio` project) charges this against its own budget before
     /// it decodes, and before it saves, so it never writes a log it would
     /// refuse to read back. A truncated log costs what its counts say;
@@ -505,7 +505,7 @@ impl FrameInput {
     pub fn decode_log(bytes: &[u8]) -> Result<Vec<Self>, MovieError> {
         let mut r = BinReader::new(bytes);
         let count = r.u32().map_err(map_eof)? as usize;
-        let frames = read_frames(&mut r, count, usize::from(BYTES_PER_FRAME))?;
+        let frames = read_frames(&mut r, count, usize::from(BYTES_PER_FRAME), u64::MAX)?;
         if r.remaining() != 0 {
             return Err(MovieError::BadOptions(
                 "unexpected bytes after the input log",
@@ -540,18 +540,36 @@ fn write_frames(w: &mut BinWriter, frames: &[FrameInput]) {
 /// billion). Pre-sizing `Vec::with_capacity(frame_count)` from it lets a
 /// 53-byte header claim a multi-gigabyte allocation -- an OOM `DoS` (found by
 /// the `movie` fuzz target). A real stream carries exactly
-/// `frame_count * width` more bytes, so the reservation is capped at what the
-/// remaining input could actually hold: for a valid file this equals
-/// `frame_count` (identical allocation, byte-for-byte the same result), and
-/// for a truncated / hostile one the `r.take(width)` below still fails
-/// cleanly with an EOF error once the real bytes run out.
+/// `frame_count * width` more bytes, so a count that asks for more than remain is
+/// refused before anything is reserved.
 fn read_frames(
     r: &mut BinReader<'_>,
     frame_count: usize,
     width: usize,
+    max_decoded: u64,
 ) -> Result<Vec<FrameInput>, MovieError> {
-    let max_plausible_frames = r.remaining() / width;
-    let mut frames = Vec::with_capacity(frame_count.min(max_plausible_frames));
+    // A count the input does not hold is a cut file.
+    let Some(records) = frame_count
+        .checked_mul(width)
+        .filter(|&n| n <= r.remaining())
+    else {
+        return Err(MovieError::Eof(r.pos() + r.remaining() / width * width));
+    };
+    // v3.8.3: what the frames and their events take decoded is bounded too, before
+    // anything is reserved for either.
+    let mut ahead = r.clone();
+    ahead.take(records).map_err(map_eof)?;
+    let block = ahead.lp_bytes().map_err(map_eof)?;
+    let bytes = (frame_count as u64)
+        .saturating_mul(core::mem::size_of::<FrameInput>() as u64)
+        .saturating_add(movie_extra::decoded_events_bytes(block));
+    if bytes > max_decoded {
+        return Err(MovieError::TooLarge {
+            bytes,
+            max: max_decoded,
+        });
+    }
+    let mut frames = Vec::with_capacity(frame_count);
     for _ in 0..frame_count {
         let rec = r.take(width).map_err(map_eof)?;
         // Format 3: rec = [p1, p2, p3, p4, expansion]. A narrower record
@@ -563,11 +581,9 @@ fn read_frames(
         frames.push(frame);
     }
     let block = r.lp_bytes().map_err(map_eof)?;
-    let extras =
-        movie_extra::decode_events(block, frames.len()).map_err(MovieError::BadInputEvents)?;
-    for (frame, extra) in frames.iter_mut().zip(extras) {
-        frame.extra = extra;
-    }
+    // Straight into the frames: until v3.8.3 a second list as long as the first.
+    movie_extra::decode_events(block, frames.len(), |i, extra| frames[i].extra = extra)
+        .map_err(MovieError::BadInputEvents)?;
     Ok(frames)
 }
 
@@ -850,6 +866,13 @@ pub enum StartPoint {
     SaveState(Vec<u8>),
 }
 
+/// v3.8.3 — the most memory the input of a movie may take once decoded: 1 GiB.
+///
+/// The file is untrusted, and one byte of it can stand for a whole [`FrameInput`]. The
+/// limit is more than three days of play at 60 frames a second;
+/// [`Movie::deserialize_within`] reads under another.
+pub const MAX_DECODED_MOVIE_BYTES: u64 = 1 << 30;
+
 /// Errors produced by movie encode / decode / playback.
 #[derive(Debug, Error)]
 #[non_exhaustive]
@@ -966,6 +989,17 @@ pub enum MovieError {
     /// The region byte is not a value this build understands.
     #[error("movie region byte {0} is not a known region")]
     BadRegion(u8),
+
+    /// v3.8.3 — the input, decoded, would take more memory than the caller allows
+    /// ([`Movie::deserialize_within`]). Found from the file's counts, before anything
+    /// is allocated.
+    #[error("movie input needs {bytes} bytes of memory; the limit is {max}")]
+    TooLarge {
+        /// What the decoded input would take.
+        bytes: u64,
+        /// The limit it was read under.
+        max: u64,
+    },
 
     /// v3.5.0 — the INPUT EVENTS block (format 7) is malformed: an unknown
     /// event kind or device, events out of order or past the last frame, a
@@ -1157,7 +1191,17 @@ impl Movie {
     /// version, an unknown region byte, a frame width this build can't
     /// parse, or a truncated body. Never panics on malformed input.
     pub fn deserialize(bytes: &[u8]) -> Result<Self, MovieError> {
-        Self::parse(bytes, false)
+        Self::deserialize_within(bytes, MAX_DECODED_MOVIE_BYTES)
+    }
+
+    /// v3.8.3 — [`Self::deserialize`] with a limit of the caller's on the memory the
+    /// decoded input may take, in place of `MAX_DECODED_MOVIE_BYTES`.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::deserialize`].
+    pub fn deserialize_within(bytes: &[u8], max_decoded: u64) -> Result<Self, MovieError> {
+        Self::parse(bytes, false, max_decoded)
     }
 
     /// v3.8.0 (`T-GHOST-RACE`, ADR 0053) -- [`Self::deserialize`] without the
@@ -1177,7 +1221,7 @@ impl Movie {
     /// As [`Self::deserialize`], except [`MovieError::EpochMismatch`] and, for
     /// format 9, [`MovieError::FormatTooOld`].
     pub fn deserialize_any_epoch(bytes: &[u8]) -> Result<Self, MovieError> {
-        Self::parse(bytes, true)
+        Self::parse(bytes, true, MAX_DECODED_MOVIE_BYTES)
     }
 
     /// v3.8.0 — keep the first `frames` frames and drop the rest, as if the
@@ -1196,7 +1240,7 @@ impl Movie {
 
     /// `ghost` accepts another emulation epoch, and formats back to
     /// [`MIN_GHOST_FORMAT_VERSION`].
-    fn parse(bytes: &[u8], ghost: bool) -> Result<Self, MovieError> {
+    fn parse(bytes: &[u8], ghost: bool, max_decoded: u64) -> Result<Self, MovieError> {
         // Fixed header: magic(8) + version(2) + epoch(4, format 5+) +
         // region(1) + flags(1) + sha256(32) + frame_count(4) +
         // bytes_per_frame(1) = 53 bytes.
@@ -1303,7 +1347,7 @@ impl Movie {
         let width = usize::from(bytes_per_frame);
         // SECURITY: `frame_count` is untrusted; `read_frames` bounds the
         // reservation by what the input holds (see it for the full note).
-        let frames = read_frames(&mut r, frame_count, width)?;
+        let frames = read_frames(&mut r, frame_count, width, max_decoded)?;
         // Optional trailing re-record count (v1.8.9). Absent in pre-v1.8.9 `.rnm`
         // files, which stop exactly at the input stream — default to 0.
         let rerecord_count = r.u32().unwrap_or(0);
@@ -1389,6 +1433,8 @@ impl Movie {
         // per-frame call.
         let prior_options = HardwareOptions::capture(nes);
         let prior_state = nes.snapshot();
+        // v3.8.3: nor may it lose what waits for the host and is in no snapshot.
+        let unsaved = nes.take_unsaved();
         let result = self.enter_start(nes);
         if result.is_err() {
             // This order: the player's `apply` rewrites the fills, then the
@@ -1398,6 +1444,9 @@ impl Movie {
             let options_back = prior_options.apply(nes);
             let state_back = nes.restore_quiet(&prior_state);
             debug_assert!(options_back.is_ok() && state_back.is_ok());
+            nes.put_unsaved(unsaved);
+        } else {
+            nes.drop_unsaved(unsaved);
         }
         result
     }
@@ -2784,6 +2833,68 @@ mod tests {
         bytes.drain(at + 2..at + 5);
         let back = Movie::deserialize(&bytes).expect("narrow record");
         assert_eq!(back.frames, [FrameInput::new(Buttons::A, Buttons::B)]);
+    }
+
+    /// v3.8.3: a frame is one byte in the file at the least and many in memory, so a
+    /// small file could ask for gigabytes. The memory is worked out before any is taken.
+    #[test]
+    fn a_movie_larger_in_memory_than_the_limit_is_refused() {
+        let frame = core::mem::size_of::<FrameInput>() as u64;
+        let movie = Movie::new(
+            Region::Ntsc,
+            [0; 32],
+            crate::HardwareOptions::default(),
+            None,
+            StartPoint::PowerOn,
+            vec![FrameInput::new(Buttons::A, Buttons::B); 100],
+        );
+        let bytes = movie.serialize();
+        assert_eq!(
+            Movie::deserialize_within(&bytes, 100 * frame).expect("fits"),
+            movie
+        );
+        assert!(matches!(
+            Movie::deserialize_within(&bytes, 100 * frame - 1),
+            Err(MovieError::TooLarge { bytes, max }) if bytes == 100 * frame && max == bytes - 1
+        ));
+        // A count the file does not hold is a cut file, whatever it would cost.
+        let mut lying = bytes;
+        lying[48..52].copy_from_slice(&u32::MAX.to_le_bytes());
+        assert!(matches!(
+            Movie::deserialize(&lying),
+            Err(MovieError::Eof { .. })
+        ));
+        // The events are beside the frames while they are read, so they count too
+        // (review on #859).
+        let spoken: Vec<_> = (0..100)
+            .map(|i| {
+                let mut frame = FrameInput::new(Buttons::A, Buttons::B);
+                frame.extra = Some(ExtraInput {
+                    microphone: i % 2 == 0,
+                    ..ExtraInput::default()
+                });
+                frame
+            })
+            .collect();
+        let events = movie_extra::encode_events(spoken.iter().map(|f| f.extra.as_ref()));
+        let need = 100 * frame + movie_extra::decoded_events_bytes(&events);
+        assert!(need > 100 * frame, "fixture");
+        let bytes = Movie::new(
+            Region::Ntsc,
+            [7; 32],
+            crate::HardwareOptions::default(),
+            None,
+            StartPoint::PowerOn,
+            spoken,
+        )
+        .serialize();
+        assert!(Movie::deserialize_within(&bytes, need).is_ok());
+        assert!(matches!(
+            Movie::deserialize_within(&bytes, need - 1),
+            Err(MovieError::TooLarge { bytes, .. }) if bytes == need
+        ));
+        // A day of play is far inside what every caller gets.
+        assert!(24 * 60 * 60 * 61 * frame < MAX_DECODED_MOVIE_BYTES);
     }
 
     /// v3.0.0 (ADR 0045): a movie records the emulation epoch beside its

@@ -474,6 +474,21 @@ pub trait Mapper: Send {
         self.ppu_read(addr)
     }
 
+    /// The byte [`Self::ppu_read_sprite`] would return at `addr`, changing nothing (v3.8.3),
+    /// as [`Self::ppu_peek`] is for [`Self::ppu_read`]. A board that has banks of their own
+    /// for sprites answers from those.
+    ///
+    /// Asked after the fetch, so a board that gives each sprite a bank answers for the
+    /// sprite it has just served.
+    fn ppu_peek_sprite(&self, addr: u16) -> u8 {
+        self.ppu_peek(addr)
+    }
+
+    /// [`Self::chr_phys`] for the same address of a sprite's tile (v3.8.3).
+    fn chr_phys_sprite(&self, addr: u16) -> Option<u32> {
+        self.chr_phys(addr)
+    }
+
     /// HD-pack tile identity: the ABSOLUTE post-banking offset into CHR-ROM for a
     /// pattern-space address `$0000-$1FFF` (`Some(offset)`), or `None` for CHR-RAM
     /// (content-hashed instead). `tile_index = offset / 16` is the key Mesen uses
@@ -980,6 +995,12 @@ pub trait Mapper: Send {
     /// file of a refused size never allocates (the desktop's metadata check).
     fn accepts_save_len(&self, len: usize) -> bool {
         len == self.save_data().len()
+    }
+
+    /// How many bytes at the start of [`Self::save_data`] are an adapter's that several
+    /// cartridges share, and not this cartridge's own (v3.8.3): the Datach main unit's.
+    fn shared_save_len(&self) -> usize {
+        0
     }
 
     /// Load a battery file into [`Self::save_data`]. Returns `false`, and

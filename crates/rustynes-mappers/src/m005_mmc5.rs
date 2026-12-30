@@ -1872,6 +1872,10 @@ impl Mapper for Mmc5 {
     }
 
     fn ppu_read_sprite(&mut self, addr: u16) -> u8 {
+        self.ppu_peek_sprite(addr)
+    }
+
+    fn ppu_peek_sprite(&self, addr: u16) -> u8 {
         let addr = addr & 0x1FFF;
         let off = self.chr_offset_sprite(addr);
         let len = self.chr.len();

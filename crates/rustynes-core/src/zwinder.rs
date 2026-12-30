@@ -192,12 +192,20 @@ impl ZwinderStateManager {
     /// promoted to a keyframe.
     pub fn store(&mut self, frame: u64, snapshot: &[u8], cursor: u64) {
         let is_anchor = self.anchors.contains(&frame);
+        // v3.8.3: the deltas that will have another keyframe before them, decoded while
+        // they still have the old one. None for a store at the end, the usual case.
+        let at = self.entries.partition_point(|e| e.frame < frame);
+        let replaces_keyframe = self
+            .entries
+            .get(at)
+            .is_some_and(|e| e.frame == frame && e.is_keyframe);
         // Decode the nearest preceding keyframe at most once: it is needed both
         // to decide keyframe-vs-delta (its absence forces a keyframe) and, on the
         // delta path, to XOR against. `preceding_keyframe_raw` performs an LZ4
         // decompress + allocation, so calling it twice would double that work on
         // every non-keyframe store (the greenzone hot path).
-        let anchor_or_interval = is_anchor || self.since_keyframe + 1 >= self.keyframe_interval;
+        let anchor_or_interval =
+            is_anchor || self.since_keyframe.saturating_add(1) >= self.keyframe_interval;
         // Only decode the preceding keyframe when a delta is actually possible —
         // an anchor/interval boundary becomes a keyframe regardless.
         let preceding_kf = if anchor_or_interval {
@@ -207,8 +215,19 @@ impl ZwinderStateManager {
         };
         // Decide keyframe vs delta. Anchors and interval boundaries become
         // keyframes; so does any frame with no preceding keyframe to delta
-        // against.
-        let force_keyframe = anchor_or_interval || preceding_kf.is_none();
+        // against, or none of the same length (a delta needs one).
+        let force_keyframe = anchor_or_interval
+            || preceding_kf
+                .as_ref()
+                .is_none_or(|kf| kf.len() != snapshot.len());
+
+        // A delta stored in place of a delta, or between two, changes no other's
+        // keyframe. Everything else can.
+        let dependents = if force_keyframe || replaces_keyframe {
+            self.take_dependents(frame)
+        } else {
+            Vec::new()
+        };
 
         let (body, is_keyframe, approx) = if force_keyframe {
             let compressed = compress_prepend_size(snapshot);
@@ -218,21 +237,13 @@ impl ZwinderStateManager {
             // Delta against the nearest preceding keyframe's raw bytes (decoded
             // above, exactly once).
             let kf = preceding_kf.expect("preceding keyframe checked present");
-            if kf.len() == snapshot.len() {
-                let mut delta = vec![0u8; snapshot.len()];
-                for ((slot, &s), &k) in delta.iter_mut().zip(snapshot).zip(kf.iter()) {
-                    *slot = s ^ k;
-                }
-                let compressed = compress_prepend_size(&delta);
-                let approx = compressed.len();
-                (Body::Delta(compressed.into_boxed_slice()), false, approx)
-            } else {
-                // Snapshot shape changed (shouldn't happen mid-run) — fall
-                // back to a self-contained keyframe rather than mis-delta.
-                let compressed = compress_prepend_size(snapshot);
-                let approx = compressed.len();
-                (Body::Keyframe(compressed.into_boxed_slice()), true, approx)
+            let mut delta = vec![0u8; snapshot.len()];
+            for ((slot, &s), &k) in delta.iter_mut().zip(snapshot).zip(kf.iter()) {
+                *slot = s ^ k;
             }
+            let compressed = compress_prepend_size(&delta);
+            let approx = compressed.len();
+            (Body::Delta(compressed.into_boxed_slice()), false, approx)
         };
 
         let entry = Entry {
@@ -258,7 +269,11 @@ impl ZwinderStateManager {
         if is_keyframe {
             self.since_keyframe = 0;
         } else {
-            self.since_keyframe += 1;
+            self.since_keyframe = self.since_keyframe.saturating_add(1);
+        }
+        // Written again one by one, each against the keyframe before it now.
+        for (frame, raw) in dependents {
+            self.put_dependent(frame, &raw);
         }
 
         self.enforce_budget(cursor);
@@ -396,12 +411,64 @@ impl ZwinderStateManager {
         }
     }
 
-    /// Return the raw (decoded) bytes of the nearest keyframe at-or-before
+    /// Take out the deltas after `frame` that are read against the keyframe at or
+    /// before it, decoded (v3.8.3).
+    fn take_dependents(&mut self, frame: u64) -> Vec<(u64, Vec<u8>)> {
+        let first = self.entries.partition_point(|e| e.frame <= frame);
+        let end = self.entries[first..]
+            .iter()
+            .position(|e| e.is_keyframe)
+            .map_or(self.entries.len(), |n| first + n);
+        let states = (first..end)
+            .filter_map(|i| {
+                let state = self.decode_at(i);
+                // It was packed here. One that will not unpack is no state any more: the
+                // editor finds a gap and replays it.
+                debug_assert!(state.is_ok(), "a kept state does not unpack: {state:?}");
+                Some((self.entries[i].frame, state.ok()?))
+            })
+            .collect();
+        for e in self.entries.drain(first..end) {
+            self.used_bytes -= e.approx_bytes;
+        }
+        states
+    }
+
+    /// Put a state from [`Self::take_dependents`] back: a delta against the keyframe
+    /// before it, or a keyframe if that one has another length.
+    fn put_dependent(&mut self, frame: u64, raw: &[u8]) {
+        let delta = self
+            .preceding_keyframe_raw(frame)
+            .filter(|kf| kf.len() == raw.len())
+            .map(|kf| -> Vec<u8> { raw.iter().zip(&kf).map(|(a, b)| a ^ b).collect() });
+        let is_keyframe = delta.is_none();
+        let bytes = compress_prepend_size(delta.as_deref().unwrap_or(raw)).into_boxed_slice();
+        let approx_bytes = bytes.len();
+        let at = self.entries.partition_point(|e| e.frame < frame);
+        self.used_bytes += approx_bytes;
+        self.entries.insert(
+            at,
+            Entry {
+                frame,
+                body: if is_keyframe {
+                    Body::Keyframe(bytes)
+                } else {
+                    Body::Delta(bytes)
+                },
+                is_keyframe,
+                raw_len: raw.len(),
+                approx_bytes,
+            },
+        );
+    }
+
+    /// Return the raw (decoded) bytes of the nearest keyframe before
     /// `frame`, or `None` if no keyframe precedes it. Used at *store* time to
-    /// XOR-delta a new non-anchor frame against its base keyframe.
+    /// XOR-delta a new non-anchor frame against its base keyframe. Not the one at
+    /// `frame`, which the store replaces (v3.8.3).
     fn preceding_keyframe_raw(&self, frame: u64) -> Option<Vec<u8>> {
-        // Rightmost entry whose frame <= `frame` that is a keyframe.
-        let upper = self.entries.partition_point(|e| e.frame <= frame);
+        // Rightmost entry whose frame < `frame` that is a keyframe.
+        let upper = self.entries.partition_point(|e| e.frame < frame);
         for idx in (0..upper).rev() {
             if self.entries[idx].is_keyframe {
                 // A keyframe always decodes (it's self-contained); on the rare
@@ -629,6 +696,61 @@ mod tests {
         z.invalidate_after(0);
         assert_eq!(z.cached_frames().collect::<Vec<_>>(), vec![0]);
         assert_eq!(z.get(0).unwrap().unwrap(), snap(0, 1024));
+    }
+
+    /// v3.8.3: a delta is read against the keyframe before it, so a store that
+    /// replaces that keyframe, or puts another one in between, must write the deltas
+    /// after it again. Until then they came back as other bytes, without an error.
+    /// Any order of stores, anchors and invalidations, against a plain map.
+    #[test]
+    fn a_store_in_any_order_leaves_every_other_state_as_it_was() {
+        for interval in [1, 2, 4, 16] {
+            let mut z = ZwinderStateManager::new(usize::MAX, interval);
+            let mut model = alloc::collections::BTreeMap::new();
+            let mut x = 0x2545_F491_4F6C_DD1Du64;
+            let mut next = |n: u64| {
+                x ^= x << 13;
+                x ^= x >> 7;
+                x ^= x << 17;
+                x % n
+            };
+            for step in 0..400 {
+                let frame = next(24);
+                match next(12) {
+                    0 => z.add_anchor(frame),
+                    1 => z.remove_anchor(frame),
+                    2 if frame > 12 => {
+                        z.invalidate_after(frame);
+                        model.retain(|&f, _| f <= frame);
+                    }
+                    _ => {
+                        // One state in ten has another length.
+                        let state = snap(step + 1000, if next(10) == 0 { 200 } else { 256 });
+                        z.store(frame, &state, frame);
+                        model.insert(frame, state);
+                    }
+                }
+                for (&f, state) in &model {
+                    let got = z.get(f).expect("stored").expect("decodes");
+                    assert!(&got == state, "interval {interval}, step {step}, frame {f}");
+                }
+                assert_eq!(z.len(), model.len());
+                let held: usize = z.entries.iter().map(|e| e.approx_bytes).sum();
+                assert_eq!(z.used_bytes(), held);
+            }
+        }
+    }
+
+    /// v3.8.3: the largest interval, and a store after an invalidation.
+    #[test]
+    fn the_keyframe_cadence_does_not_overflow() {
+        let mut z = ZwinderStateManager::new(usize::MAX, u32::MAX);
+        z.store(0, &snap(0, 64), 0);
+        z.store(1, &snap(1, 64), 1);
+        z.invalidate_after(0);
+        z.store(1, &snap(1, 64), 1);
+        assert!(z.entries[1].is_keyframe, "re-anchored");
+        assert_eq!(z.get(1).unwrap().unwrap(), snap(1, 64));
     }
 
     #[test]

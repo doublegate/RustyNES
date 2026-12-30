@@ -73,6 +73,12 @@ Each release section opens with a theme in its heading, and the longest ones wit
 
 - The Netplay window shows the time to the furthest player and back.
 - Lua: `tastudio:onqueryitembg`, `onqueryitemtext` and `onqueryitemicon` decorate the piano roll.
+- The Datach games share the main unit's memory, as on the console: what one game leaves there, the
+  next one finds. It has a file of its own, `datach-main-unit.sav`. A game's own save keeps what it
+  had of that memory before, unchanged, and starts from it until a game has written the shared file.
+  v3.8.2 and other emulators see only that older part. (RetroArch writes the shared memory into
+  the `.srm` as well; the core keeps one copy of a save from before, `.before-shared.srm`.) A file
+  that cannot be read, or has a wrong length, is left as it is, and a message says so.
 - **Phones:** netplay for three and four players, on a local network or by address. Nobody has tried
   it on devices yet.
 - **Online races** say which cartridge board they are for, and a copy of the game with another
@@ -138,11 +144,33 @@ Each release section opens with a theme in its heading, and the longest ones wit
 - **Quitting** holds the game from the last write of its save until the program has ended. If the
   program is ended while a quit waits for an A/V recording, unsaved work is recovered.
 - `rustynes nsf-rip` finds an init routine that is called from an interrupt.
+- HD packs: a tile is named by the bytes the game drew it with, also when CHR banks change inside
+  a picture; the first tiles after a load are not missing; the row is right in the last column;
+  parallax and conditions go with the picture shown, under run-ahead and in the rewind; with
+  netplay a pack's volume, fade and effects work.
+- A state that is refused, or a movie that ends, no longer loses the sound still to be played, the
+  reason a disk could not be written or a cabinet's history.
+- The TAS editor keeps every state when one is stored out of order.
+- Looking at memory in the debugger changes nothing in a game with mapper 19, 234 or 303, or in an
+  NSF.
+- The debugger names the tile a pixel is of at every scroll position, and the waiting ones after a
+  load.
+- UPS patches that change the last byte work, a zipped `.nsfe` opens, and a session can be started
+  with an `.nsf` or `.nsfe` from the command line.
+- NES 2.0 images of 4 MiB and more, or of odd sizes, are found in the game database and the cheat
+  list. The header editor cannot write numbers the format has no room for.
+- Android: a cheat that is refused no longer deletes the ones saved.
 
 ### Security
 
 - A damaged `config.toml` is no longer quoted on the terminal or in the system log. The faulty line
   could be the one with the RetroAchievements login.
+- A save state made to hang or crash the emulator is refused: a sample rate, a frame-counter
+  position or clocks no console could have, a tape that fills for hours. The two consoles of a Vs.
+  cabinet can no longer hang it by standing far apart. A movie file cannot ask for more than 1 GiB
+  when it is opened.
+- HD packs: an archive entry past its limit is refused and not cut short, and an image takes the
+  memory that was reckoned for it, whatever its colour type.
 - **For those who host the example servers themselves:** the RetroAchievements proxy refuses
   requests from other pages, kinds of request it does not know and every hardcore request, and
   it and the signalling server refuse connections and messages past their limits. The proxy serves nobody until

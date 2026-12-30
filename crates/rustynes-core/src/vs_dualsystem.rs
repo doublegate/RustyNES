@@ -77,6 +77,9 @@ const SNAPSHOT_VERSION: u16 = 1;
 /// Marks the container's optional last part; see [`VsDualSystem::snapshot`].
 const OUT1_TAG: &[u8] = b"OUT1";
 
+/// Same stuck-frame guard as `Nes::run_frame`, for either console.
+const MAX_CYCLES_PER_FRAME: u64 = 150_000;
+
 /// Two complete NES systems + the cabinet's cross-wiring. See the module
 /// docs for the architecture and protocol.
 pub struct VsDualSystem {
@@ -271,10 +274,13 @@ impl VsDualSystem {
     /// jams / the frame budget trips — mirroring `Nes::run_frame`'s
     /// guards).
     pub fn run_frame(&mut self) {
-        /// Same stuck-frame guard as `Nes::run_frame`.
-        const MAX_CYCLES_PER_FRAME: u64 = 150_000;
         let start_frame = self.main.frame();
         let start_cycle = self.main.cycle();
+        // A sub console far behind catches up over several calls (v3.8.3): one that had
+        // jammed for a minute and was reset would otherwise run that minute in this one,
+        // and a damaged state could ask for any time at all. In step, it runs a fifth of
+        // this in a frame.
+        let sub_start = self.sub.cycle();
         while self.main.frame() == start_frame {
             if self.main.is_jammed() {
                 break;
@@ -290,6 +296,7 @@ impl VsDualSystem {
             // a few cycles — a naive `wrapping_sub(..) > 5` then wraps to a
             // huge unsigned value and runs the sub away forever.
             while !self.sub.is_jammed()
+                && self.sub.cycle().wrapping_sub(sub_start) <= MAX_CYCLES_PER_FRAME
                 && (self.main.cycle() > self.sub.cycle().saturating_add(5)
                     || self.main.frame() > self.sub.frame())
             {
@@ -614,41 +621,40 @@ impl VsDualSystem {
         // restores are.
         let mut main_backup = Vec::new();
         self.main.snapshot_core_into(&mut main_backup);
-        let restore = |nes: &mut Nes, block: &[u8]| {
-            if quiet {
-                nes.restore_quiet(block)
-            } else {
-                nes.restore(block)
+        // Nor are the sound that the host has not taken yet and the debugger's records
+        // in a snapshot. Both consoles are restored quietly, and what a loud load does
+        // on top follows once nothing can fail (`T-DUALSYSTEM-REFUSED-LOAD-HISTORY`).
+        let unsaved = (self.main.take_unsaved(), self.sub.take_unsaved());
+        let restored = (|| {
+            self.main.restore_quiet(main_block)?;
+            // A write main has not made yet (v3.8.2): no cabinet lists one. Until main
+            // got there it would be passed over for an older level, and then stay in
+            // front of the real writes. Only the restored console knows its cycle, so
+            // this check comes after it, and is undone as a rejected sub block is.
+            if out1.is_some_and(|out1| out1[0].0 > self.main.bus().cycle()) {
+                return Err(SnapshotError::SectionInvalid {
+                    tag: "OUT1".into(),
+                    reason: "it lists a write that has not happened yet".into(),
+                });
             }
-        };
-        // Nor is main's sound that the host has not taken yet: it is in no snapshot, and
-        // `Nes::restore` keeps it only over a failure of its own.
-        let waiting = self.main.bus_mut().apu.take_pending_audio();
-        if let Err(e) = restore(&mut self.main, main_block) {
-            self.main.bus_mut().apu.put_pending_audio(waiting);
+            // Last: when its own block is what fails, it rolls itself back.
+            self.sub.restore_quiet(sub_block)
+        })();
+        if let Err(e) = restored {
+            let main_back = self.main.restore_quiet(&main_backup);
+            debug_assert!(
+                main_back.is_ok(),
+                "rolling back to its own snapshot failed: {main_back:?}"
+            );
+            self.main.put_unsaved(unsaved.0);
+            self.sub.put_unsaved(unsaved.1);
             return Err(e);
         }
-        // A write main has not made yet (v3.8.2): no cabinet lists one. Until main got
-        // there it would be passed over for an older level, and then stay in front of
-        // the real writes. Only the restored console knows its cycle, so this one check
-        // comes after it, and is undone as a rejected sub block is.
-        let early = out1.is_some_and(|out1| out1[0].0 > self.main.bus().cycle());
-        let restored = if early {
-            Err(SnapshotError::SectionInvalid {
-                tag: "OUT1".into(),
-                reason: "it lists a write that has not happened yet".into(),
-            })
-        } else {
-            restore(&mut self.sub, sub_block)
-        };
-        if let Err(e) = restored {
-            let rolled_back = self.main.restore_quiet(&main_backup);
-            debug_assert!(
-                rolled_back.is_ok(),
-                "rolling the main console back to its own snapshot failed: {rolled_back:?}"
-            );
-            self.main.bus_mut().apu.put_pending_audio(waiting);
-            return Err(e);
+        self.main.drop_unsaved(unsaved.0);
+        self.sub.drop_unsaved(unsaved.1);
+        if !quiet {
+            self.main.begin_another_run();
+            self.sub.begin_another_run();
         }
         // Re-derive the wrapper latch + re-drive the cross-console signals
         // (the buses' transient comms fields are not serialized; the wrapper

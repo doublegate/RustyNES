@@ -7,7 +7,7 @@
 //!
 //! Built from synthetic data only: no FDS BIOS and no disk image.
 
-use rustynes_core::Nes;
+use rustynes_core::{ConsoleModel, HardwareOptions, Movie, Nes, PowerOnRam, StartPoint};
 
 const SIDE: usize = 65_500;
 /// The file data the program writes, and what stood there.
@@ -200,4 +200,59 @@ fn a_state_that_does_not_load_keeps_the_reason() {
     nes.set_disk_refusal(untold);
     nes.restore(&earlier).expect("its own state");
     assert_eq!(nes.take_disk_save_refusal(), None, "of the other run");
+}
+
+type Attempt<'a> = (&'a str, &'a dyn Fn(&mut Nes));
+
+/// v3.8.3: so does the bus on its own, a movie that cannot start and a player's options
+/// put back after one. Each puts a state of the console's own back, which is a load.
+#[test]
+fn a_rollback_keeps_the_reason_and_the_sound() {
+    let mut nes = in_the_middle_of_the_write();
+    nes.set_disk_side(None);
+    let mut unstartable = Movie::new(
+        nes.region(),
+        *nes.rom_sha256(),
+        HardwareOptions::capture(&nes),
+        None,
+        StartPoint::SaveState(b"not a state".to_vec()),
+        Vec::new(),
+    );
+    unstartable.options.console_model = ConsoleModel::Famicom;
+    let mut others = HardwareOptions::capture(&nes);
+    others.power_on_ram = PowerOnRam::Filled(0x55);
+    let state = nes.snapshot();
+    let map = state.windows(4).position(|w| w == b"MAP ").unwrap();
+    let mut bad_board = state;
+    bad_board[map + 9] ^= 0xFF;
+
+    let attempts: [Attempt; 3] = [
+        ("the bus", &|nes| {
+            assert!(nes.bus_mut().restore(&bad_board).is_err());
+        }),
+        ("a movie", &|nes| {
+            assert!(unstartable.seek_to_start(nes).is_err());
+        }),
+        ("the options", &|nes| {
+            others.restore_after_playback(nes).expect("no codes");
+        }),
+    ];
+    for (what, attempt) in attempts {
+        // The refusal and the sound of one more frame wait for the host.
+        let mut twin = in_the_middle_of_the_write();
+        let mut nes = in_the_middle_of_the_write();
+        for n in [&mut twin, &mut nes] {
+            n.set_disk_side(None);
+            n.run_frame();
+        }
+        attempt(&mut nes);
+        assert!(nes.take_disk_save_refusal().is_some(), "{what}: the reason");
+        let heard = nes.drain_audio();
+        assert!(!heard.is_empty(), "{what}: the sound");
+        assert!(heard == twin.drain_audio(), "{what}: the same sound");
+        // The head of a drive with no disk goes back to the start in any load.
+        let own = twin.snapshot();
+        twin.restore_quiet(&own).expect("its own");
+        assert!(nes.snapshot() == twin.snapshot(), "{what}: the console");
+    }
 }

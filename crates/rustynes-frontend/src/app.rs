@@ -780,9 +780,21 @@ const MAX_TAPE_WAV_BYTES: u64 = 768 << 20;
 
 /// `true` when `bytes` is an NSF music file — classic `NESM\x1A` or the
 /// extended chunked `NSFE` container (both play through `Nes::from_nsf`).
-#[cfg(not(target_arch = "wasm32"))]
 fn is_nsf_image(bytes: &[u8]) -> bool {
     bytes.starts_with(b"NESM\x1A") || bytes.starts_with(b"NSFE")
+}
+
+/// The console of the image a session starts with: a cartridge, or a music file, which
+/// until v3.8.3 only the menu's loader took. (A disk needs its BIOS first.)
+fn console_to_start(
+    bytes: &[u8],
+    sample_rate: u32,
+) -> Result<Nes, rustynes_core::rustynes_mappers::RomError> {
+    if is_nsf_image(bytes) {
+        Nes::from_nsf_with_sample_rate(bytes, sample_rate)
+    } else {
+        Nes::from_rom_with_sample_rate(bytes, sample_rate)
+    }
 }
 
 /// Parse the (title, artist, copyright) strings from an NSF file for display in
@@ -795,7 +807,6 @@ fn is_nsf_image(bytes: &[u8]) -> bool {
 /// chunk bytes as text. Returns empty strings when the file fails to parse or a
 /// field is absent/truncated (`parse_nsf` already trims each field at its first
 /// NUL and defaults missing `auth` strings to empty).
-#[cfg(not(target_arch = "wasm32"))]
 fn nsf_header_strings(bytes: &[u8]) -> (String, String, String) {
     match rustynes_core::rustynes_mappers::parse_nsf(bytes) {
         Ok(nsf) => (
@@ -1163,7 +1174,7 @@ pub struct App {
     /// tile-hash + blit) runs *after* the lock is dropped, honouring the
     /// frontend's "never hold the emu lock during heavy work" discipline.
     #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
-    present_chr_snapshot: Vec<u8>,
+    present_chr_snapshot: HdTileData,
     /// v1.8.9 — the frame's BG scroll `(x, y)` captured under the emu lock, used
     /// to offset parallax HD-pack `<background>` layers in the unlocked composite.
     #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
@@ -1731,7 +1742,7 @@ impl App {
             #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
             present_hd_tiles: Vec::new(),
             #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
-            present_chr_snapshot: Vec::new(),
+            present_chr_snapshot: HdTileData::default(),
             #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
             present_bg_scroll: (0, 0),
             #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
@@ -1919,7 +1930,7 @@ impl App {
             #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
             present_hd_tiles: Vec::new(),
             #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
-            present_chr_snapshot: Vec::new(),
+            present_chr_snapshot: HdTileData::default(),
             #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
             present_bg_scroll: (0, 0),
             #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
@@ -2280,7 +2291,7 @@ impl App {
             // v2.9.7 — and the browser's, handed to IndexedDB (the bytes are
             // copied now, so clearing the ROM cannot change them).
             #[cfg(target_arch = "wasm32")]
-            if let Some(write) = emu.detach_web_battery() {
+            for write in emu.detach_web_battery() {
                 crate::wasm_idb::spawn_battery_write(write);
             }
             emu.clear_rom();
@@ -2848,16 +2859,7 @@ impl App {
         // progress sidecar. No-op when no RA session is active.
         #[cfg(feature = "retroachievements")]
         self.load_ra_game();
-        // v1.1.0 beta.2 — for an NSF music file, feed the header metadata to the
-        // NSF player panel and pop it open (the framebuffer is blank, so the
-        // panel is the primary UI).
-        if is_nsf_image(&self.rom_bytes) {
-            let (title, artist, copyright) = nsf_header_strings(&self.rom_bytes);
-            if let Some(d) = self.debugger.as_mut() {
-                d.set_nsf_metadata(title, artist, copyright);
-                d.open_chip_panel(crate::debugger::ChipPanel::Nsf);
-            }
-        }
+        self.show_music_player();
         if let Some(gfx) = self.gfx.as_ref() {
             gfx.window.set_title(&window_title(&self.rom_label));
         }
@@ -3002,7 +3004,7 @@ impl App {
         emu: &mut crate::emu::EmuCore,
         (comp, building): (Option<&crate::hdpack::HdCompositor>, bool),
         tiles: &mut Vec<rustynes_core::rustynes_ppu::HdTileSource>,
-        chr: &mut Vec<u8>,
+        chr: &mut HdTileData,
         watched: &mut crate::hdpack::WatchedMemory,
         scroll: &mut (i32, i32),
         shown: &mut HdShown,
@@ -3020,7 +3022,7 @@ impl App {
         // sources, so run-ahead doesn't flicker animated tiles; a live peek before the
         // first capture lands. v1.3.0 E1 — and the watched memory, of the same frame.
         let seen = &emu.hd_seen;
-        if seen.chr.len() == 0x2000 {
+        if seen.captured {
             // Whatever is captured is shown, so the inputs, 3.4 MB of them, need no
             // comparing: this runs under the emulator lock.
             shown.new |= core::mem::replace(&mut shown.taken, seen.taken) != seen.taken;
@@ -3028,8 +3030,10 @@ impl App {
                 return;
             }
             shown.frame = seen.frame;
-            *scroll = now;
-            chr.clone_from(&seen.chr);
+            *scroll = seen.scroll;
+            chr.bytes.clone_from(&seen.chr);
+            chr.ids.clear();
+            chr.ids.extend_from_slice(nes.hd_tile_content_ids());
             watched.clone_from(&seen.watched);
             tiles.clear();
             tiles.extend_from_slice(nes.hd_tile_source());
@@ -3038,7 +3042,8 @@ impl App {
             shown.new |= core::mem::replace(&mut shown.frame, frame) != frame;
             shown.new |= core::mem::replace(scroll, now) != now;
             shown.new |= Self::refresh(tiles, nes.hd_tile_source());
-            shown.new |= crate::emu::EmuCore::peek_chr(chr, nes);
+            shown.new |= Self::refresh(&mut chr.ids, nes.hd_tile_content_ids());
+            shown.new |= crate::emu::EmuCore::peek_chr(&mut chr.bytes, nes);
             if let Some(comp) = comp {
                 shown.new |=
                     crate::emu::EmuCore::peek_watched(comp.watched_addresses(), watched, nes);
@@ -3064,7 +3069,7 @@ impl App {
     fn composite_hd_frame(
         comp: Option<&mut crate::hdpack::HdCompositor>,
         (picture, tiles): (&[u8], &[rustynes_core::rustynes_ppu::HdTileSource]),
-        chr: &[u8],
+        chr: &HdTileData,
         watched: &crate::hdpack::WatchedMemory,
         scroll: (i32, i32),
         shown: &mut HdShown,
@@ -3095,9 +3100,7 @@ impl App {
         #[allow(clippy::cast_possible_truncation)] // it counts round, as the pack's own did
         comp.set_frame_number(shown.frame as u32);
         comp.set_frame_scroll(scroll.0, scroll.1);
-        comp.composite(picture, tiles, watched, |addr| {
-            chr.get((addr & 0x1FFF) as usize).copied().unwrap_or(0)
-        });
+        comp.composite_fetched(picture, tiles, chr.fetched(), watched);
         Some(comp.dimensions())
     }
 
@@ -3108,7 +3111,7 @@ impl App {
         self.hd_compositor = None;
         self.hd_shown.forget();
         self.present_hd_tiles.clear();
-        self.present_chr_snapshot.clear();
+        self.present_chr_snapshot = HdTileData::default();
         {
             let mut emu = self.emu.lock();
             emu.drop_hd_pack();
@@ -3550,7 +3553,7 @@ impl App {
     /// The write that is due, or with `now` any there is.
     #[cfg(not(target_arch = "wasm32"))]
     fn write_battery(&mut self, now: bool) {
-        let Some(write) = self.emu.lock().battery_due_write(now) else {
+        let Some(mut write) = self.emu.lock().battery_due_write(now) else {
             return;
         };
         let result = write.write();
@@ -5164,6 +5167,8 @@ impl App {
     /// egui pass. Edits/seeks touch the `TasEditor` (and, for seek / branch, the
     /// `Nes`) under the emu lock; seeking re-derives state by replaying inputs,
     /// so determinism is preserved (no new non-deterministic surface).
+    // One arm for each kind of edit.
+    #[allow(clippy::too_many_lines)]
     fn handle_tas_requests(&mut self) {
         use crate::debugger::TasRequest;
         let reqs = match self.debugger.as_mut() {
@@ -5223,6 +5228,8 @@ impl App {
         // `SetInput`s per frame; per-edit seeks would replay repeatedly). This
         // mirrors the scripting path (`apply_tas_commands`).
         let mut input_dirty = false;
+        // An edit of the project alone leaves the console where it is.
+        let moved = edits.iter().any(TasRequest::moves_the_console);
         for edit in edits {
             match edit {
                 TasRequest::Seek(f) => {
@@ -5292,6 +5299,10 @@ impl App {
         if input_dirty {
             let cursor = ed.cursor();
             ed.seek(nes, cursor);
+        }
+        // It has other tiles then than those captured.
+        if moved || input_dirty {
+            emu.seeked();
         }
     }
 
@@ -5471,6 +5482,7 @@ impl App {
                 };
                 if seeked {
                     emu.leave_split_frame();
+                    emu.seeked();
                     // The seek re-derived emulator state; restart the frame
                     // clock so the next replayed frame is due now.
                     emu.next_frame_time = Some(Instant::now());
@@ -9711,15 +9723,16 @@ impl App {
             crate::emu::EmuCore::capture_hd(&mut emu.hd_seen, &emu.hd_watched, emu.hd_capture, nes);
             let n = crate::emu::EmuCore::take_audio(nes, &mut emu.audio_buf);
             if let Some(audio) = &mut self.audio {
-                // v1.6.0 H — HD-pack HD audio: peek `$4100` (side-effect-free)
+                // v1.6.0 H — HD-pack HD audio: peek `$4100` to `$4106` (side-effect-free;
+                // `$4100` alone until v3.8.3, so a pack's volume and effects were lost)
                 // and mix the selected OGG track into the drained buffer in
                 // place before the DRC stage. Output-only; skipped when no audio
                 // pack is loaded. Disjoint field borrows: `nes` is `emu.nes`,
                 // the mixer + buffer are other `emu` fields.
                 #[cfg(feature = "hd-pack")]
                 if let Some(mixer) = emu.hd_audio.as_mut() {
-                    let control = nes.cpu_bus_peek(crate::hd_audio::HD_AUDIO_CONTROL);
-                    mixer.mix(&mut emu.audio_buf[..n], control);
+                    let regs = crate::emu::EmuCore::peek_hd_audio_regs(nes);
+                    mixer.mix_registers(&mut emu.audio_buf[..n], regs);
                 }
                 // v2.8.0 Phase 1 — through the DRC resampler stage.
                 audio.push_samples(&emu.audio_buf[..n]);
@@ -12034,7 +12047,7 @@ impl App {
             return false;
         }
 
-        let nes = match Nes::from_rom_with_sample_rate(&self.rom_bytes, sample_rate) {
+        let nes = match console_to_start(&self.rom_bytes, sample_rate) {
             Ok(n) => n,
             Err(e) => {
                 eprintln!("rustynes: failed to load ROM: {e}");
@@ -12094,7 +12107,7 @@ impl App {
         let restore = {
             let mut guard = self.emu.lock();
             let emu = &mut *guard;
-            if let Some(write) = emu.detach_web_battery() {
+            for write in emu.detach_web_battery() {
                 crate::wasm_idb::spawn_battery_write(write);
             }
             if let Some(vs) = cabinet {
@@ -12130,22 +12143,41 @@ impl App {
     /// bound.
     #[cfg(target_arch = "wasm32")]
     fn spawn_web_battery_restore(&self, sha: [u8; 32], said: Option<&'static str>) {
+        use crate::web_battery::{Home, Records};
         let emu = self.emu.clone();
+        let shares = emu.lock().nes.as_ref().map_or(0, Nes::shared_save_len) > 0;
         wasm_bindgen_futures::spawn_local(async move {
-            let goes_on = emu.lock().web_battery.goes_on();
-            let (stored, session) = match crate::wasm_idb::get_battery(sha, goes_on).await {
-                Ok((bytes, session)) => (Ok(bytes), Some(session)),
-                Err(why) => (Err(why), None),
+            let read = async |home: Home| {
+                let goes_on = emu.lock().web_battery.goes_on(home);
+                match crate::wasm_idb::get_battery(home, goes_on).await {
+                    Ok((bytes, session)) => (Ok(bytes), Some(session)),
+                    Err(why) => (Err(why), None),
+                }
             };
-            let (accepted, notice) = emu.lock().restore_web_battery(sha, stored);
-            if accepted && let Some(session) = session {
-                crate::wasm_idb::begin_session(sha, session);
+            let (own, own_session) = read(Home::Game(sha)).await;
+            let (unit, unit_session) = if shares {
+                read(Home::MainUnit).await
+            } else {
+                (Ok(None), None)
+            };
+            let (accepted, notice) = emu.lock().restore_web_battery(sha, Records { own, unit });
+            let sessions = [
+                (Home::Game(sha), own_session),
+                (Home::MainUnit, unit_session),
+            ];
+            for (home, session) in sessions {
+                if accepted
+                    && emu.lock().web_battery.is_armed_for(home)
+                    && let Some(session) = session
+                {
+                    crate::wasm_idb::begin_session(home, session);
+                }
             }
             if let Some(notice) = notice {
                 crate::wasm_io::log(&notice);
                 crate::wasm_idb::push_battery_notice(notice);
             } else if let Some(text) = said
-                && emu.lock().web_battery.is_armed_for(&sha)
+                && emu.lock().web_battery.is_armed_for(Home::Game(sha))
             {
                 crate::wasm_idb::push_state_notice(true, text.into());
             }
@@ -12177,7 +12209,7 @@ impl App {
             let due = if produced {
                 guard.web_battery_due(false)
             } else {
-                None
+                Vec::new()
             };
             [due, guard.web_battery_retry(false)]
         };
@@ -12250,6 +12282,19 @@ impl App {
                     .add_event_listener_with_callback(event, handler.as_ref().unchecked_ref());
             }
             handler.forget();
+        }
+    }
+
+    /// v1.1.0 beta.2 — for an NSF music file, feed the header metadata to the NSF player
+    /// panel and pop it open (the framebuffer is blank, so the panel is the primary UI).
+    fn show_music_player(&mut self) {
+        if !is_nsf_image(&self.rom_bytes) {
+            return;
+        }
+        let (title, artist, copyright) = nsf_header_strings(&self.rom_bytes);
+        if let Some(d) = self.debugger.as_mut() {
+            d.set_nsf_metadata(title, artist, copyright);
+            d.open_chip_panel(crate::debugger::ChipPanel::Nsf);
         }
     }
 
@@ -12407,6 +12452,7 @@ impl App {
         // sidecar. No-op when no RA session is active.
         #[cfg(feature = "retroachievements")]
         self.load_ra_game();
+        self.show_music_player();
         // First frame kick. On native this redraw just presents; the
         // wall-clock pacer in `about_to_wait` drives production. On wasm32
         // this is the FIRST `requestAnimationFrame` of the rAF-driven
@@ -13722,10 +13768,8 @@ impl ApplicationHandler<AppEvent> for App {
                     // the lock drops (CPU-heavy hashing) like the composite.
                     #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
                     if let Some(builder) = self.hd_pack_builder.as_mut() {
-                        let chr = &self.present_chr_snapshot;
-                        builder.observe(&self.present_staging, &self.present_hd_tiles, |addr| {
-                            chr.get((addr & 0x1FFF) as usize).copied().unwrap_or(0)
-                        });
+                        let fetched = self.present_chr_snapshot.fetched();
+                        builder.observe(&self.present_staging, &self.present_hd_tiles, fetched);
                     }
                     // v2.3.0 "Datum II" (perf) — the emulator lock is NOT taken here.
                     // It is acquired below, scoped to phase 1 (the egui UI build, the
@@ -13780,7 +13824,7 @@ impl ApplicationHandler<AppEvent> for App {
                     #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
                     let hd_watched = &self.present_watched_mem;
                     #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
-                    let hd_chr = &self.present_chr_snapshot;
+                    let hd_chr = self.present_chr_snapshot.fetched();
                     #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
                     let mut hd_pixel_open_after = hd_pixel_open;
                     let gfx = self.gfx.as_mut().expect("checked above");
@@ -14127,10 +14171,8 @@ impl ApplicationHandler<AppEvent> for App {
                     // the lock drops (CPU-heavy hashing) like the composite.
                     #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
                     if let Some(builder) = self.hd_pack_builder.as_mut() {
-                        let chr = &self.present_chr_snapshot;
-                        builder.observe(&self.present_staging, &self.present_hd_tiles, |addr| {
-                            chr.get((addr & 0x1FFF) as usize).copied().unwrap_or(0)
-                        });
+                        let fetched = self.present_chr_snapshot.fetched();
+                        builder.observe(&self.present_staging, &self.present_hd_tiles, fetched);
                     }
                     #[cfg(all(feature = "scripting", not(target_arch = "wasm32")))]
                     let script_draws = &self.script_draws;
@@ -14174,7 +14216,7 @@ impl ApplicationHandler<AppEvent> for App {
                     #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
                     let hd_watched = &self.present_watched_mem;
                     #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
-                    let hd_chr = &self.present_chr_snapshot;
+                    let hd_chr = self.present_chr_snapshot.fetched();
                     #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
                     let mut hd_pixel_open_after = hd_pixel_open;
                     let gfx = self.gfx.as_mut().expect("checked above");
@@ -14982,6 +15024,25 @@ pub fn run_wasm() -> winit::event_loop::EventLoopProxy<AppEvent> {
     proxy
 }
 
+/// The tiles of the picture on the screen by what was in them when they were fetched
+/// (v3.8.3): the owned form of [`crate::hdpack::HdFetched`].
+#[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
+#[derive(Clone, Default, PartialEq, Eq)]
+struct HdTileData {
+    ids: Vec<u16>,
+    bytes: Vec<u8>,
+}
+
+#[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
+impl HdTileData {
+    fn fetched(&self) -> crate::hdpack::HdFetched<'_> {
+        crate::hdpack::HdFetched {
+            ids: &self.ids,
+            bytes: &self.bytes,
+        }
+    }
+}
+
 /// v3.8.2 (S3.9) — what the HD compositor's picture shows, so that a redraw with
 /// nothing new to show does not draw it again.
 #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
@@ -15476,6 +15537,15 @@ mod tests {
             .and_then(|s| s.split("\n    }\n").next())
             .expect("there");
         assert!(ready.contains(".set_status(self.unread_config_notice().unwrap_or(hint));"));
+        // A music file has a blank picture, so its player opens, whichever way it came.
+        for way in ["\n    fn load_rom_at(", "\n    fn finish_start_nes("] {
+            let body = include_str!("app.rs")
+                .split(way)
+                .nth(1)
+                .and_then(|s| s.split("\n    }\n").next())
+                .expect("there");
+            assert!(body.contains("self.show_music_player();"), "{way}");
+        }
         // Nor what a game given on the command line says as it starts.
         for start in ["\n    fn start_nes(", "\n    fn finish_start_nes("] {
             let body = include_str!("app.rs")
@@ -15835,10 +15905,8 @@ mod tests {
             );
         }
         if let Some(builder) = app.hd_pack_builder.as_mut() {
-            let chr = &app.present_chr_snapshot;
-            builder.observe(&app.present_staging, &app.present_hd_tiles, |addr| {
-                chr[usize::from(addr)]
-            });
+            let fetched = app.present_chr_snapshot.fetched();
+            builder.observe(&app.present_staging, &app.present_hd_tiles, fetched);
         }
         super::App::composite_hd_frame(
             app.hd_compositor.as_mut(),
@@ -15910,10 +15978,12 @@ mod tests {
         let mut app = test_app(None);
         app.load_rom_at(&nestest_path(), 0);
         app.hd_pack_builder_start();
-        app.produce_one_frame();
+        for _ in 0..10 {
+            app.produce_one_frame();
+        }
         assert_eq!(hd_redraw(&mut app), None, "no pack");
         assert_eq!(app.present_hd_tiles.len(), 256 * 240);
-        app.present_chr_snapshot[0] ^= 0xFF;
+        app.present_chr_snapshot.bytes[0] ^= 0xFF;
         let marked = app.present_chr_snapshot.clone();
         hd_redraw(&mut app);
         assert!(app.present_chr_snapshot == marked, "not read again");
@@ -15944,7 +16014,7 @@ mod tests {
                 let nes = core.nes.as_ref().expect("a game");
                 app.present_hd_tiles.clear();
                 app.present_hd_tiles.extend_from_slice(nes.hd_tile_source());
-                app.present_chr_snapshot.clone_from(&core.hd_seen.chr);
+                app.present_chr_snapshot.bytes.clone_from(&core.hd_seen.chr);
                 app.present_watched_mem.clone_from(&core.hd_seen.watched);
                 std::hint::black_box(&app.present_hd_tiles);
                 continue;
@@ -16008,8 +16078,14 @@ mod tests {
         assert_eq!(shown[0], app.present_staging[0]);
         // Without a frame's own capture the tiles are read here: the first redraw may
         // find another picture's, the next ones find the same.
-        app.emu.lock().hd_seen.chr.clear();
+        app.emu.lock().seeked();
+        assert!(!app.emu.lock().hd_seen.captured);
         hd_redraw(&mut app);
+        {
+            let core = app.emu.lock();
+            let now = core.nes.as_ref().expect("a game").hd_tile_contents();
+            assert_eq!(app.present_chr_snapshot.bytes, now.as_flattened());
+        }
         let drawn = app.hd_shown.pictures;
         for _ in 0..3 {
             hd_redraw(&mut app);
@@ -17332,10 +17408,10 @@ mod tests {
         ordered(
             "spawn_web_battery_restore",
             &[
-                "restore_web_battery(sha, stored)",
+                "restore_web_battery(sha, Records",
                 "if accepted",
-                "begin_session(sha, session)",
-                "web_battery.is_armed_for(&sha)",
+                "begin_session(home, session)",
+                "web_battery.is_armed_for(Home::Game(sha))",
                 "push_state_notice(",
             ],
         );
@@ -17518,6 +17594,21 @@ mod tests {
         f[0x4E..0x4E + copyright.len()].copy_from_slice(copyright);
         f.extend_from_slice(&[0x60, 0xEA, 0xEA, 0x60]); // trivial program image
         f
+    }
+
+    /// v3.8.3 (review on #859): a session can start with a music file, from the command
+    /// line or out of an archive. Only the menu's loader knew one.
+    #[test]
+    fn a_session_starts_with_a_music_file() {
+        for file in [
+            synth_nesm(b"Tune", b"Someone", b"2026"),
+            synth_nsfe("Tune", "Someone", "2026"),
+        ] {
+            assert!(super::console_to_start(&file, 44_100).is_ok());
+        }
+        let rom = crate::web_battery::tests::rom(false);
+        assert!(super::console_to_start(&rom, 44_100).is_ok());
+        assert!(super::console_to_start(b"no console's", 44_100).is_err());
     }
 
     /// Build a minimal extended `NSFE` file whose title/artist/copyright live in

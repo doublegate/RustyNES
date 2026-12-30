@@ -351,6 +351,22 @@ pub struct Nes {
     tape_rewound_this_frame: bool,
 }
 
+/// See [`Nes::take_unsaved`].
+pub struct Unsaved {
+    audio: Vec<f32>,
+    disk_refusal: rustynes_mappers::DiskRefusal,
+    #[cfg(feature = "debug-hooks")]
+    marks: rustynes_ppu::DrawingMarks,
+    #[cfg(feature = "debug-hooks")]
+    provenance: rustynes_ppu::ProvenanceStash,
+    #[cfg(feature = "debug-hooks")]
+    audio_provenance: rustynes_apu::provenance::AudioProvenanceStash,
+    #[cfg(feature = "debug-hooks")]
+    trace: alloc::collections::VecDeque<TraceRec>,
+    #[cfg(feature = "debug-hooks")]
+    logs_mid_frame: bool,
+}
+
 impl Nes {
     /// The current timeline generation — see the field's documentation.
     ///
@@ -427,6 +443,14 @@ impl Nes {
     /// `Mapper::load_save_data`.
     pub fn load_save_data(&mut self, bytes: &[u8]) -> bool {
         self.bus.load_save_data(bytes)
+    }
+
+    /// v3.8.3 — how many bytes at the start of [`Self::save_data`] belong to an adapter
+    /// that several games share, and not to this one: the 256 of the Datach main unit, 0 on
+    /// everything else. What a host does with them: [`crate::shared_save`].
+    #[must_use]
+    pub fn shared_save_len(&self) -> usize {
+        self.bus.shared_save_len()
     }
 
     /// v2.9.6 — return the save data to a never-saved cartridge: zeroed RAM,
@@ -814,6 +838,7 @@ impl Nes {
         #[cfg(feature = "debug-hooks")]
         {
             self.logs_mid_frame = false;
+            self.skip_breakpoint_at = None;
         }
         let resets_ppu = self.console_model().resets_ppu();
         self.bus.reset();
@@ -888,6 +913,7 @@ impl Nes {
         #[cfg(feature = "debug-hooks")]
         {
             self.logs_mid_frame = false;
+            self.skip_breakpoint_at = None;
         }
         self.bus.power_cycle();
         // What the old run did is not this one's history. The accesses of the
@@ -1720,6 +1746,22 @@ impl Nes {
     #[must_use]
     pub fn hd_tile_source(&self) -> &[rustynes_ppu::HdTileSource] {
         self.bus.hd_tile_source()
+    }
+
+    /// v3.8.3 — the bytes of the tiles the records of [`Self::hd_tile_source`] name; see
+    /// [`rustynes_ppu::Ppu::hd_tile_contents`].
+    #[cfg(feature = "hd-pack")]
+    #[must_use]
+    pub fn hd_tile_contents(&self) -> &[rustynes_ppu::HdTileBytes] {
+        self.bus.ppu().hd_tile_contents()
+    }
+
+    /// v3.8.3 — which of [`Self::hd_tile_contents`] each pixel's tile is; see
+    /// [`rustynes_ppu::Ppu::hd_tile_content_ids`].
+    #[cfg(feature = "hd-pack")]
+    #[must_use]
+    pub fn hd_tile_content_ids(&self) -> &[u16] {
+        self.bus.ppu().hd_tile_content_ids()
     }
 
     /// v3.8.2 (S3.1) — turn the HD-pack telemetry behind
@@ -3276,6 +3318,9 @@ impl Nes {
         // v3.8.2 (`T-FDS-REFUSAL-REPORT`) — nor is what the disk drive has to
         // tell the host in a snapshot.
         let disk_refusal = self.bus.disk_refusal();
+        // Nor what the debugger knows of the picture being drawn (v3.8.3).
+        #[cfg(feature = "debug-hooks")]
+        let marks = self.bus.ppu.drawing_marks();
         let applied = self.apply_snapshot(data);
         if applied.is_err() {
             // Our own fresh snapshot always restores (the round-trip
@@ -3297,22 +3342,41 @@ impl Nes {
             );
             self.bus.apu.put_pending_audio(pending_audio);
             self.bus.set_disk_refusal(disk_refusal);
+            #[cfg(feature = "debug-hooks")]
+            self.bus.ppu.put_drawing_marks(&marks);
         }
         self.restore_backup = backup;
         applied?;
+        #[cfg(feature = "debug-hooks")]
+        self.forget_replaced_history();
+        #[cfg(any(feature = "hd-pack", feature = "debug-hooks"))]
+        self.bus.name_the_fetched_tiles();
+        // Loading invalidates the rewind ring (the new state is unrelated
+        // to what was buffered before).
+        // A breakpoint is stepped past once, for the "continue" that follows its stop;
+        // a load that lands on it is not one (v3.8.3).
+        #[cfg(feature = "debug-hooks")]
+        if clear_rewind {
+            self.skip_breakpoint_at = None;
+        }
+        // Run-ahead and netplay load to run on at once, and pay for no picture.
+        if clear_rewind {
+            self.bus.ppu.index_the_picture();
+        }
+        if clear_rewind && let Some(r) = &mut self.rewind {
+            r.clear();
+        }
+        Ok(())
+    }
+
+    /// What the debugger recorded of a run the restored state replaces, dropped.
+    #[cfg(feature = "debug-hooks")]
+    fn forget_replaced_history(&mut self) {
         // v3.7.4 DB-4 — a restore that succeeded (loud or quiet: a rewind is
         // quiet) leaves any frame a debugger had split, so the next run or
         // step starts a fresh log. A refused one leaves the machine, and its
         // open frame, as they were.
-        #[cfg(feature = "debug-hooks")]
-        {
-            self.logs_mid_frame = false;
-        }
-        // Loading invalidates the rewind ring (the new state is unrelated
-        // to what was buffered before).
-        if clear_rewind && let Some(r) = &mut self.rewind {
-            r.clear();
-        }
+        self.logs_mid_frame = false;
         // v2.3.2 "Lucid" — and it invalidates write attribution for the same
         // reason, on BOTH restore paths. The restored bytes were not written by
         // any instruction this session executed, so the PCs recorded against
@@ -3339,26 +3403,23 @@ impl Nes {
         // state, while this frame is not. A restore landing mid-frame would
         // otherwise leave pre-restore tile and palette addresses for every pixel
         // above the current scanline, unmarked. (Review catch on PR #356.)
-        #[cfg(feature = "debug-hooks")]
-        {
-            self.bus.ppu.clear_write_attribution();
-            self.bus.ppu.clear_pixel_provenance();
-            // v2.3.7 — the audio register attribution is the same kind of claim
-            // about the same replaced timeline: a restored state's APU registers
-            // were not written by any instruction this session executed, so
-            // keeping their PCs would report a timeline that no longer exists.
-            //
-            // This was MISSING when audio provenance first landed, while
-            // `docs/audio-provenance.md` already asserted that "save-state loads
-            // and netplay rollback still clear" — prose describing behaviour the
-            // code did not have, which is the exact failure that let Pixel
-            // Provenance ship broken for four releases. Caught in review.
-            //
-            // Harmless for run-ahead: `RunAhead::finish` TAKES the store before
-            // `restore_quiet` and puts it back after, so `audio_prov` is `None`
-            // here and this call is a no-op on that path.
-            self.bus.apu.clear_audio_provenance_history();
-        }
+        self.bus.ppu.clear_write_attribution();
+        self.bus.ppu.clear_pixel_provenance();
+        // v2.3.7 — the audio register attribution is the same kind of claim
+        // about the same replaced timeline: a restored state's APU registers
+        // were not written by any instruction this session executed, so
+        // keeping their PCs would report a timeline that no longer exists.
+        //
+        // This was MISSING when audio provenance first landed, while
+        // `docs/audio-provenance.md` already asserted that "save-state loads
+        // and netplay rollback still clear" — prose describing behaviour the
+        // code did not have, which is the exact failure that let Pixel
+        // Provenance ship broken for four releases. Caught in review.
+        //
+        // Harmless for run-ahead: `RunAhead::finish` TAKES the store before
+        // `restore_quiet` and puts it back after, so `audio_prov` is `None`
+        // here and this call is a no-op on that path.
+        self.bus.apu.clear_audio_provenance_history();
         // v3.7.4 DB-3: drop the instruction-trace records from the future the
         // restore abandoned (everything that started at or after the restored
         // cycle). Run-ahead's rollback and netplay's resimulation are quiet
@@ -3366,14 +3427,84 @@ impl Nes {
         // this the ring would hold a discarded future above the records that
         // replace it, out of cycle order. Debug telemetry only; emulation
         // never reads the ring.
+        let now = self.cpu.cycles;
+        while self.trace.back().is_some_and(|r| r.cycle >= now) {
+            self.trace.pop_back();
+        }
+    }
+
+    /// v3.8.3 — lift out everything a restore changes that no snapshot holds: the sound
+    /// and the disk drive's refusal that wait for the host, and the debugger's records.
+    /// For a caller whose own transaction is larger than one [`Self::restore_quiet`],
+    /// and which puts it back ([`Self::put_unsaved`]) when that fails.
+    pub(crate) fn take_unsaved(&mut self) -> Unsaved {
+        Unsaved {
+            audio: self.bus.apu.take_pending_audio(),
+            disk_refusal: self.bus.disk_refusal(),
+            #[cfg(feature = "debug-hooks")]
+            marks: self.bus.ppu.drawing_marks(),
+            #[cfg(feature = "debug-hooks")]
+            provenance: self.bus.ppu.take_provenance(),
+            #[cfg(feature = "debug-hooks")]
+            audio_provenance: self.bus.apu.take_audio_provenance(),
+            #[cfg(feature = "debug-hooks")]
+            trace: core::mem::take(&mut self.trace),
+            #[cfg(feature = "debug-hooks")]
+            logs_mid_frame: self.logs_mid_frame,
+        }
+    }
+
+    /// Put back what [`Self::take_unsaved`] took: the transaction failed and the
+    /// console stands where it did.
+    pub(crate) fn put_unsaved(&mut self, unsaved: Unsaved) {
+        self.bus.apu.put_pending_audio(unsaved.audio);
+        self.bus.set_disk_refusal(unsaved.disk_refusal);
         #[cfg(feature = "debug-hooks")]
         {
-            let now = self.cpu.cycles;
-            while self.trace.back().is_some_and(|r| r.cycle >= now) {
-                self.trace.pop_back();
-            }
+            let ppu = &mut self.bus.ppu;
+            ppu.put_provenance_back(unsaved.provenance, &unsaved.marks);
+            self.bus.apu.put_audio_provenance(unsaved.audio_provenance);
+            self.trace = unsaved.trace;
+            self.logs_mid_frame = unsaved.logs_mid_frame;
         }
-        Ok(())
+    }
+
+    /// The transaction succeeded: the host hears the new state, and the debugger's
+    /// stores stay armed but forget the run that was replaced, as
+    /// [`Self::restore_quiet`] leaves them.
+    #[cfg_attr(
+        not(feature = "debug-hooks"),
+        allow(clippy::needless_pass_by_ref_mut, clippy::unused_self)
+    )]
+    #[allow(clippy::needless_pass_by_value)] // consumed: what was taken is gone
+    pub(crate) fn drop_unsaved(&mut self, unsaved: Unsaved) {
+        #[cfg(feature = "debug-hooks")]
+        {
+            self.bus.ppu.put_provenance(unsaved.provenance);
+            self.bus.apu.put_audio_provenance(unsaved.audio_provenance);
+            self.trace = unsaved.trace;
+            self.bus.ppu.clear_sprite_owners();
+            self.forget_replaced_history();
+            // With the stores away the restore had nobody to name them for.
+            self.bus.name_the_fetched_tiles();
+        }
+        #[cfg(not(feature = "debug-hooks"))]
+        let _ = unsaved;
+    }
+
+    /// What a loud restore does beside a quiet one ([`Self::restore`]): another run
+    /// begins here, so the rewind history and a breakpoint's "continue" do not
+    /// carry over, and the picture that came with it is there to be shown.
+    pub(crate) fn begin_another_run(&mut self) {
+        self.timeline_generation = self.timeline_generation.wrapping_add(1);
+        #[cfg(feature = "debug-hooks")]
+        {
+            self.skip_breakpoint_at = None;
+        }
+        if let Some(r) = &mut self.rewind {
+            r.clear();
+        }
+        self.bus.ppu.index_the_picture();
     }
 
     /// The mutating stages of a restore: the bus sections, then the CPU
@@ -3560,6 +3691,14 @@ impl Nes {
     /// Pop the most recent rewind entry and restore it. Returns `true` on
     /// success, `false` if the ring is empty (or rewind is disabled).
     pub fn rewind_step_back(&mut self) -> bool {
+        self.rewind_step_back_with(|_| {})
+    }
+
+    /// v3.8.3 — [`Self::rewind_step_back`], with `look` called on the console while it
+    /// stands at the end of the picture it leaves on the screen. That picture is the one
+    /// the restored state goes on to draw, so the console handed back is a frame earlier:
+    /// what belongs to the picture (scroll, watched memory) is only there to be read now.
+    pub fn rewind_step_back_with(&mut self, look: impl FnOnce(&mut Self)) -> bool {
         let Some(ring) = self.rewind.as_mut() else {
             return false;
         };
@@ -3599,10 +3738,23 @@ impl Nes {
         // frame it just rendered and the ring would never drain.
         let saved_capture = self.rewind_capture_enabled;
         self.rewind_capture_enabled = false;
+        // Nor does a breakpoint stop the picture half way: the player asked for a step
+        // back, and nothing has run yet that the debugger could show.
+        #[cfg(feature = "debug-hooks")]
+        let breakpoints = core::mem::replace(&mut self.breakpoints_enabled, false);
+        let from = self.frame();
         self.run_frame();
-        let saved_ring = self.rewind.take();
-        let re = self.restore(&bytes);
-        self.rewind = saved_ring;
+        #[cfg(feature = "debug-hooks")]
+        {
+            self.breakpoints_enabled = breakpoints;
+        }
+        // A jammed console draws no picture to look at the end of.
+        if self.frame() != from {
+            look(self);
+        }
+        // Quietly: this is the way back to where the load above put the console, not a
+        // second jump (v3.8.3).
+        let re = self.restore_quiet(&bytes);
         self.rewind_capture_enabled = saved_capture;
         re.is_ok()
     }
@@ -8675,5 +8827,104 @@ mod dmc_stop_bug_tests {
     fn the_unexpected_reload_is_not_modelled_on_pal() {
         let pal = rustynes_mappers::Region::Pal;
         assert_eq!(sweep(pal, true, false), sweep(pal, false, false));
+    }
+}
+
+/// v3.8.3 (review on #859): what a transaction around a restore does to the debugger's
+/// records of the picture in progress.
+#[cfg(all(test, feature = "debug-hooks"))]
+mod unsaved_tests {
+    use super::*;
+
+    /// The demo in the middle of a picture with its captures on, at `scanline`.
+    fn at(scanline: i16) -> Nes {
+        let rom = include_bytes!("../../../tests/roms/ghost/ghost_demo.nes");
+        let mut nes = Nes::from_rom(rom).unwrap();
+        for _ in 0..8 {
+            nes.run_frame();
+        }
+        nes.set_pixel_provenance(true);
+        nes.set_sprite_owner_capture(true);
+        nes.run_frame();
+        while nes.bus.ppu.scanline() != scanline {
+            nes.step_instruction();
+        }
+        nes
+    }
+
+    /// A load that is refused undoes itself. The console knows again which tiles and sprites
+    /// it is drawing; the picture of the owners begins anew and says that it is not whole.
+    #[test]
+    fn a_refused_load_knows_what_is_being_drawn() {
+        let mut nes = at(200);
+        let marks = |nes: &Nes| alloc::format!("{:?}", nes.bus.ppu.drawing_marks());
+        let (before, state) = (marks(&nes), nes.snapshot());
+        assert!(nes.restore(&state[..state.len() - 1]).is_err());
+        assert_eq!(marks(&nes), before);
+        nes.run_frame();
+        assert!(!nes.sprite_owner_frame().unwrap().is_whole());
+        nes.run_frame();
+        assert!(nes.sprite_owner_frame().unwrap().is_whole());
+    }
+
+    /// Undone, it leaves no trace: the picture goes on and is whole.
+    #[test]
+    fn an_undone_load_leaves_the_picture_in_progress() {
+        let mut nes = at(200);
+        let mut twin = at(200);
+        let marks = |nes: &Nes| alloc::format!("{:?}", nes.bus.ppu.drawing_marks());
+        assert_eq!(marks(&nes), marks(&twin), "fixture");
+        let state = nes.snapshot();
+        let unsaved = nes.take_unsaved();
+        nes.restore_quiet(&state).unwrap();
+        nes.put_unsaved(unsaved);
+        assert_eq!(marks(&nes), marks(&twin));
+        nes.run_frame();
+        twin.run_frame();
+        let (got, want) = (nes.sprite_owner_frame(), twin.sprite_owner_frame());
+        let (got, want) = (got.unwrap(), want.unwrap());
+        assert!(want.is_whole() && !want.pixels().is_empty(), "fixture");
+        assert!(got.is_whole());
+        assert_eq!(got.pixels(), want.pixels());
+    }
+
+    /// Kept, the tiles that wait at the top of the picture have names.
+    #[test]
+    fn a_kept_load_names_the_waiting_tiles() {
+        let mut nes = at(0);
+        let state = nes.snapshot();
+        let unsaved = nes.take_unsaved();
+        nes.restore_quiet(&state).unwrap();
+        nes.drop_unsaved(unsaved);
+        let waiting = nes.bus.ppu.fetched_tiles().expect("tiles wait here");
+        let marks = alloc::format!("{:?}", nes.bus.ppu.drawing_marks());
+        assert!(
+            marks.contains(&alloc::format!("nt: {}", waiting[0].0)),
+            "{marks}"
+        );
+    }
+
+    /// A movie from power-on: nothing of the run before is left in the trace, whose first
+    /// instruction began at the very cycle the console now stands at.
+    #[test]
+    fn a_power_on_movie_begins_with_an_empty_trace() {
+        use crate::{Buttons, FrameInput, Movie, StartPoint};
+        let rom = include_bytes!("../../../tests/roms/ghost/ghost_demo.nes");
+        let mut nes = Nes::from_rom(rom).unwrap();
+        nes.set_trace_enabled(true);
+        for _ in 0..3 {
+            nes.run_frame();
+        }
+        assert!(!nes.trace_records().is_empty(), "fixture");
+        let movie = Movie::new(
+            nes.region(),
+            *nes.rom_sha256(),
+            crate::HardwareOptions::capture(&nes),
+            None,
+            StartPoint::PowerOn,
+            alloc::vec![FrameInput::new(Buttons::empty(), Buttons::empty())],
+        );
+        movie.seek_to_start(&mut nes).unwrap();
+        assert_eq!(nes.trace_records().len(), 0);
     }
 }

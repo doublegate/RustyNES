@@ -215,6 +215,14 @@ impl Mapper for KaiserMapper {
         }
     }
 
+    /// A read of mapper 303's `$4030` acknowledges the interrupt it reports (v3.8.3).
+    fn cpu_peek(&mut self, addr: u16) -> u8 {
+        if self.board == KaiserBoard::M303 && addr == 0x4030 {
+            return u8::from(self.irq_pending);
+        }
+        self.cpu_read(addr)
+    }
+
     fn cpu_read(&mut self, addr: u16) -> u8 {
         match self.board {
             KaiserBoard::M56 | KaiserBoard::M142 => match addr {

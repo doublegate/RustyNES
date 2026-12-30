@@ -343,14 +343,19 @@ pub const CHANNEL_MASK_ALL: u8 = 0x3F;
 /// test ROMs always run with).
 pub const CHANNEL_GAIN_UNITY: [f32; 6] = [1.0; 6];
 
+/// The CPU clock the APU's output is resampled from, in Hz.
+pub const fn cpu_hz(region: Region) -> f64 {
+    match region {
+        Region::Pal => CPU_HZ_PAL,
+        Region::Ntsc | Region::Dendy => CPU_HZ_NTSC,
+    }
+}
+
 impl Apu {
     /// New APU.
     #[must_use]
     pub fn new(region: Region, sample_rate: u32) -> Self {
-        let cpu_rate = match region {
-            Region::Pal => CPU_HZ_PAL,
-            _ => CPU_HZ_NTSC,
-        };
+        let cpu_rate = cpu_hz(region);
         // v2.1.5: the frame counter selects PAL vs NTSC sequencer step
         // positions from the region. Only true `Region::Pal` uses the PAL
         // (2A07) positions; NTSC and Dendy keep the NTSC (2A03) positions, so
