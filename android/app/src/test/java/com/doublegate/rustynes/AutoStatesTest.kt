@@ -42,6 +42,11 @@ class AutoStatesTest {
 
     private fun fail(e: Throwable): Nothing = throw AssertionError("not expected", e)
 
+    /** Every write goes well. */
+    private fun fine(thing: SavedThing, failure: Throwable?) {
+        if (failure != null) throw AssertionError("$thing", failure)
+    }
+
     private fun saver(file: File) = BatterySaver(file).also { it.baseline(byteArrayOf(0)) }
 
     /** The game changes its RAM all the time: file and state come from one call. */
@@ -56,7 +61,7 @@ class AutoStatesTest {
         )
         val file = tmp.newFile("game.sav")
         var state: AutoState? = null
-        assertTrue(keepAutoState(ctrl, saver(file), ::fail) { state = it })
+        assertTrue(keepAutoState(ctrl, saver(file), ::fine) { state = it })
         assertArrayEquals(byteArrayOf(1), file.readBytes())
         assertArrayEquals(byteArrayOf(9, 1), state?.state)
         assertEquals(listOf("autoState", "diskIsDirty"), calls)
@@ -78,7 +83,7 @@ class AutoStatesTest {
                 "diskIsDirty" to { file.last() != disk },
             )
             var state: AutoState? = null
-            assertTrue(keepAutoState(ctrl, null, ::fail, flushDisk = { file += disk }) { state = it })
+            assertTrue(keepAutoState(ctrl, null, ::fine, flushDisk = { file += disk }) { state = it })
             val same = state!!.state[0].toInt() == file.last()
             assertEquals("a game that never stops writing is not waited for", writes < 3, same)
             assertEquals(minOf(writes, 2) + 1, file.size)
@@ -90,7 +95,7 @@ class AutoStatesTest {
     fun a_session_keeps_the_save_and_no_state() {
         val ctrl = bridge("autoState" to { null }, "batteryRam" to { byteArrayOf(7) })
         val file = tmp.newFile("game.sav")
-        assertFalse(keepAutoState(ctrl, saver(file), ::fail) { fail(IllegalStateException("a state")) })
+        assertFalse(keepAutoState(ctrl, saver(file), ::fine) { throw AssertionError("a state") })
         assertArrayEquals(byteArrayOf(7), file.readBytes())
     }
 
@@ -122,15 +127,21 @@ class AutoStatesTest {
         val off = saver(tmp.newFile("off.sav")).also { it.disable() }
         for (saver in listOf(null, off)) {
             var kept = 0
-            assertTrue(keepAutoState(bridge("autoState" to answer), saver, ::fail) { kept++ })
+            assertTrue(keepAutoState(bridge("autoState" to answer), saver, ::fine) { kept++ })
             assertEquals(1, kept)
         }
-        var failures = 0
+        val failures = mutableListOf<SavedThing>()
+        val written = mutableListOf<SavedThing>()
+        fun count(thing: SavedThing, failure: Throwable?) {
+            (if (failure == null) written else failures) += thing
+        }
         val broken = saver(File(tmp.newFile("a file"), "below it.sav"))
-        assertTrue(keepAutoState(bridge("autoState" to answer), broken, { failures++ }) {})
-        assertEquals(1, failures)
-        assertFalse(keepAutoState(bridge("autoState" to answer), null, { failures++ }) { throw IOException() })
-        assertEquals(2, failures)
+        assertTrue(keepAutoState(bridge("autoState" to answer), broken, ::count) {})
+        assertEquals(listOf(SavedThing.BATTERY), failures)
+        assertFalse(keepAutoState(bridge("autoState" to answer), null, ::count) { throw IOException() })
+        assertEquals(listOf(SavedThing.BATTERY, SavedThing.STATE), failures)
+        // The end of a row of failures is known by the writes that went well.
+        assertEquals(listOf(SavedThing.STATE), written)
     }
 
     @Test
@@ -194,19 +205,19 @@ class AutoStatesTest {
     @Test
     fun achievement_progress_is_kept_before_the_next_session() {
         val kept = mutableListOf<ByteArray>()
-        keepProgress(bridge("raSerializeProgress" to { ByteArray(0) })) { kept += it }
+        keepProgress(bridge("raSerializeProgress" to { ByteArray(0) }), ::fine) { kept += it }
         assertEquals(0, kept.size)
-        keepProgress(bridge("raSerializeProgress" to { byteArrayOf(5) })) { kept += it }
+        keepProgress(bridge("raSerializeProgress" to { byteArrayOf(5) }), ::fine) { kept += it }
         assertArrayEquals(byteArrayOf(5), kept.single())
         val failures = mutableListOf<Throwable>()
         val asked = bridge("raSerializeProgress" to { byteArrayOf(5) })
-        keepProgress(asked, failures::add) { throw IOException("full") }
+        keepProgress(asked, { thing, why -> assertEquals(SavedThing.PROGRESS, thing); why?.let(failures::add) }) { throw IOException("full") }
         assertEquals("full", failures.single().message)
         val app = File("src/main/java/com/doublegate/rustynes/MainActivity.kt").readText()
         val publish = app.substringAfter("private fun publishRom(").substringBefore("\n}\n")
-        val keep = publish.indexOf("keepProgress(outgoingCtrl)")
+        val keep = publish.indexOf("keepProgress(outgoingCtrl")
         assertTrue("on this thread, before the swap", keep in 0..<publish.indexOf("emulator.controller = prepared.ctrl"))
-        assertEquals(keep, publish.lastIndexOf("RaProgressStore.save") - "keepProgress(outgoingCtrl) { ".length)
+        assertEquals("in one place", publish.indexOf("RaProgressStore.save"), publish.lastIndexOf("RaProgressStore.save"))
     }
 
     /** One that waits from a file that failed is not written for a later recording. */

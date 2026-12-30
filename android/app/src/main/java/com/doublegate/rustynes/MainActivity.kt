@@ -479,7 +479,7 @@ class MainActivity : AppCompatActivity() {
         // RetroAchievements progress sidecar (v1.8.6). A no-op when no RA session /
         // game is loaded (empty blob).
         if (ctrl != null && sha != null) {
-            keepProgress(ctrl) { RaProgressStore.save(this, sha, it) }
+            keepProgress(ctrl, { thing, failure -> wroteSave(sha, thing, failure) }) { RaProgressStore.save(this, sha, it) }
         }
         emulator.session?.takeIf { kept }?.let { session ->
             // v1.8.8 "Atlas" (Workstream D): mirror the auto-resume slot to the cloud as
@@ -620,7 +620,10 @@ class EmulatorHandle {
      */
     fun releaseSaves(context: Context) {
         val ctrl = controller ?: return
-        romSha?.let { sha -> FdsSaves.close(context, ctrl, sha) }
+        romSha?.let { sha ->
+            FdsSaves.close(context, ctrl, sha)
+            Saving.reports.ended(sha)
+        }
     }
 
     /** Lowercase hex SHA-256 of the loaded ROM — the save-state directory key. */
@@ -839,9 +842,9 @@ internal class GameSession(context: Context, private val ctrl: NesController, va
         keepAutoState(
             ctrl,
             battery,
-            onFailure = {
-                failed = true
-                android.util.Log.w("RustyNES", "keeping the save or the state failed", it)
+            wrote = { thing, failure ->
+                if (failure != null) failed = true
+                wroteSave(sha, thing, failure)
             },
             flushDisk = { FdsSaves.flushIfDirty(context, ctrl, sha) },
         ) { if (AutoSlot.keep(context, sha, turn, it.state)) state = it.state }
@@ -865,6 +868,12 @@ internal class GameSession(context: Context, private val ctrl: NesController, va
     }
 }
 
+
+/** A write of [thing] for the game [sha] ended. The log has every failure, the player each row of them. */
+private fun wroteSave(sha: String, thing: SavedThing, failure: Throwable?) {
+    if (failure != null) android.util.Log.w("RustyNES", "not written: $thing", failure)
+    Saving.reports.wrote(sha, thing, failure)
+}
 
 /**
  * v3.2.0 -- an FDS disk's saved image: `filesDir/fds-saves/<identity>.fds.sav`,
@@ -937,7 +946,7 @@ internal object FdsSaves {
      */
     fun finalFlush(context: Context, ctrl: NesController, sha: String) {
         owners.write(sha, ctrl) {
-            logRefusal(ctrl, closing = true)
+            tellRefusal(ctrl, sha, closing = true)
             writeIfDirty(context, ctrl, sha)
         }
         owners.finish(sha, ctrl)
@@ -946,7 +955,7 @@ internal object FdsSaves {
     /** Closing a ROM: one last write, then nothing writes [sha] until the next load. */
     fun close(context: Context, ctrl: NesController, sha: String) =
         owners.close(sha, ctrl) {
-            logRefusal(ctrl, closing = true)
+            tellRefusal(ctrl, sha, closing = true)
             writeIfDirty(context, ctrl, sha)
         }
 
@@ -956,9 +965,10 @@ internal object FdsSaves {
      * tells each one once. [closing] when the game goes with this call: a write
      * it leaves half done is then lost too.
      */
-    fun logRefusal(ctrl: NesController, closing: Boolean) {
+    fun tellRefusal(ctrl: NesController, sha: String, closing: Boolean) {
         ctrl.diskSaveRefusal(closing)?.let {
             android.util.Log.w("RustyNES", "the last FDS disk write was not saved: $it")
+            Saving.diskRefused(sha, it)
         }
     }
 
@@ -999,10 +1009,7 @@ internal object FdsSaves {
                 throw e
             }
             retry.remove(sha)
-        }.onFailure {
-            retry.add(sha)
-            android.util.Log.w("RustyNES", "FDS disk save failed", it)
-        }
+        }.onFailure { retry.add(sha) }.also { wroteSave(sha, SavedThing.DISK, it.exceptionOrNull()) }
     }
 }
 
@@ -1138,15 +1145,18 @@ private fun publishRom(
     // made later on an I/O thread left a window in which a close or a pause
     // was refused, and two quick switches could finish out of order.
     FdsSaves.transfer(outgoingSha, outgoingCtrl, prepared.sha, prepared.ctrl)
+    // Its last writes come now, and nothing tries them again.
+    if (outgoingCtrl != null && outgoingSha != null) Saving.reports.ending(outgoingSha)
     // What the achievements of that game had counted, which until v3.8.3 only closing it
     // kept. Here and not below, for the game may be the same one: its new session reads the
     // file as soon as it has logged in, and writes it later.
     if (outgoingCtrl != null && outgoingSha != null) {
-        keepProgress(outgoingCtrl) { RaProgressStore.save(context, outgoingSha, it) }
+        keepProgress(outgoingCtrl, { thing, failure -> wroteSave(outgoingSha, thing, failure) }) { RaProgressStore.save(context, outgoingSha, it) }
     }
     emulator.controller = prepared.ctrl
     emulator.romSha = prepared.sha
     emulator.title = prepared.name
+    Saving.begins(context, prepared.sha, prepared.name, emulator.notices)
     emulator.romBytes = prepared.bytes
     emulator.battery = prepared.battery
     emulator.session = GameSession(context, prepared.ctrl, prepared.sha, prepared.battery)
@@ -1158,7 +1168,10 @@ private fun publishRom(
             // The outgoing disk's last write, through its retiring right: a
             // no-op if the incoming controller has already written the same
             // key (the same disk, reopened), whose image is then the newer one.
-            if (outgoingSha != null) FdsSaves.finalFlush(context, outgoingCtrl, outgoingSha)
+            if (outgoingSha != null) {
+                FdsSaves.finalFlush(context, outgoingCtrl, outgoingSha)
+                Saving.reports.ended(outgoingSha)
+            }
         }
     }
     // Apply this game's remembered video filter (per-game DB), if any.
@@ -2151,7 +2164,7 @@ private fun EmulatorScreen(
         val ctrl = emulator.controller ?: return
         val sha = emulator.romSha ?: return
         if (!settings.raEnabled) return
-        keepProgress(ctrl) { RaProgressStore.save(context, sha, it) }
+        keepProgress(ctrl, { thing, failure -> wroteSave(sha, thing, failure) }) { RaProgressStore.save(context, sha, it) }
     }
 
     // v3.6.0 (`T-ANDROID-API37`): LAN / direct-IP netplay needs
@@ -2782,6 +2795,8 @@ private fun EmulatorScreen(
         // Close the current ROM: persist RA progress, unload, and return to the idle
         // screen (Open button + recent-ROMs list). Mirrors the desktop close_rom.
         fun closeRom() {
+            val closing = emulator.romSha
+            closing?.let(Saving.reports::ending)
             raSaveProgress()
             // v2.7.4 (AND-09): the final battery write before the controller goes. v3.8.3:
             // and its state, so that the game goes on from here and not from an earlier
@@ -3541,15 +3556,14 @@ private fun EmulatorScreen(
                     }
                     audio.resume()
                     val saver = emulator.battery
+                    val savedSha = emulator.romSha
                     if (saver != null && ++batteryFrame >= 60) {
                         batteryFrame = 0
                         if (saver.tryBegin()) {
                             launch(Dispatchers.IO) {
                                 try {
-                                    runCatching { saver.flushIfChanged { ctrl.batteryRam() } }
-                                        .onFailure {
-                                            android.util.Log.w("RustyNES", "battery save failed", it)
-                                        }
+                                    val saved = runCatching { saver.flushIfChanged { ctrl.batteryRam() } }
+                                    savedSha?.let { wroteSave(it, SavedThing.BATTERY, saved.exceptionOrNull()) }
                                 } finally {
                                     saver.end()
                                 }
@@ -3571,7 +3585,7 @@ private fun EmulatorScreen(
                     val fdsSha = emulator.romSha
                     if (fdsSha != null && ++fdsFrame >= 60) {
                         fdsFrame = 0
-                        FdsSaves.logRefusal(ctrl, closing = false)
+                        FdsSaves.tellRefusal(ctrl, fdsSha, closing = false)
                         if (FdsSaves.needsFlush(ctrl, fdsSha)) {
                             launch(Dispatchers.IO) { FdsSaves.flushIfDirty(context, ctrl, fdsSha) }
                         }

@@ -24,7 +24,7 @@ import uniffi.rustynes_mobile.ResumeOutcome
 internal fun keepAutoState(
     ctrl: NesControllerInterface,
     saver: BatterySaver?,
-    onFailure: (Throwable) -> Unit,
+    wrote: (SavedThing, Throwable?) -> Unit,
     flushDisk: () -> Unit = {},
     store: (AutoState) -> Unit,
 ): Boolean {
@@ -33,17 +33,17 @@ internal fun keepAutoState(
     // is not resumed. A game that writes for ever gets the third.
     repeat(2) {
         flushDisk()
-        val kept = keepOnce(ctrl, saver, onFailure, store)
+        val kept = keepOnce(ctrl, saver, wrote, store)
         if (!runCatching { ctrl.diskIsDirty() }.getOrDefault(false)) return kept
     }
     flushDisk()
-    return keepOnce(ctrl, saver, onFailure, store)
+    return keepOnce(ctrl, saver, wrote, store)
 }
 
 private fun keepOnce(
     ctrl: NesControllerInterface,
     saver: BatterySaver?,
-    onFailure: (Throwable) -> Unit,
+    wrote: (SavedThing, Throwable?) -> Unit,
     store: (AutoState) -> Unit,
 ): Boolean {
     var asked = false
@@ -54,10 +54,15 @@ private fun keepOnce(
         return auto
     }
     // Under the saver's lock, as every read of the RAM is (see BatterySaver).
-    runCatching { saver?.flushIfChanged { ask()?.battery ?: ctrl.batteryRam() } }.onFailure(onFailure)
-    if (!asked) runCatching { ask() }.onFailure(onFailure)
+    if (saver != null) {
+        val saved = runCatching { saver.flushIfChanged { ask()?.battery ?: ctrl.batteryRam() } }
+        wrote(SavedThing.BATTERY, saved.exceptionOrNull())
+    }
+    if (!asked) runCatching { ask() }.onFailure { wrote(SavedThing.STATE, it) }
     val state = auto ?: return false
-    return runCatching { store(state) }.onFailure(onFailure).isSuccess
+    val kept = runCatching { store(state) }
+    wrote(SavedThing.STATE, kept.exceptionOrNull())
+    return kept.isSuccess
 }
 
 /** Go on from [state] in a game that has just been opened with its save, if it may. */
@@ -86,12 +91,11 @@ internal fun loadCloudState(ctrl: NesControllerInterface, state: ByteArray): Aut
  */
 internal fun keepProgress(
     ctrl: NesControllerInterface,
-    onFailure: (Throwable) -> Unit = {
-        android.util.Log.w("RustyNES", "the achievements' progress was not kept", it)
-    },
+    wrote: (SavedThing, Throwable?) -> Unit,
     store: (ByteArray) -> Unit,
 ) {
-    runCatching { ctrl.raSerializeProgress().takeIf { it.isNotEmpty() }?.let(store) }.onFailure(onFailure)
+    val kept = runCatching { ctrl.raSerializeProgress().takeIf { it.isNotEmpty() }?.let(store) }
+    wrote(SavedThing.PROGRESS, kept.exceptionOrNull())
 }
 
 /**

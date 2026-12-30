@@ -217,6 +217,15 @@
     <string name="notice_cloud_not_stored">la copia de la nube está en marcha, pero no se pudo guardar en este dispositivo; no se envía nada hasta que se abra el juego otra vez</string>
     <string name="notice_cloud_unsettled">la nube tiene una copia que no se pudo leer; se deja como está, y no se envía nada hasta que se abra el juego otra vez</string>
     <string name="notice_save_not_written">no se pudo guardar la partida del juego en marcha, así que no se abrió de nuevo</string>
+    <string name="save_not_written_battery">No se pudo guardar la partida del juego</string>
+    <string name="save_not_written_disk">No se pudo guardar el disco del juego</string>
+    <string name="save_not_written_state">No se pudo conservar el punto en que estás del juego</string>
+    <string name="save_not_written_progress">No se pudo conservar el progreso de los logros</string>
+    <string name="save_storage_full">el almacenamiento está lleno, libera espacio</string>
+    <string name="save_goes_on">%1$s: %2$s. El juego sigue y se volverá a intentar; si lo cierras, se pierde lo nuevo.</string>
+    <string name="save_lost">%1$s: %2$s. El juego se ha cerrado y lo nuevo se ha perdido.</string>
+    <string name="save_written_again">Lo que antes no se pudo guardar ya está guardado</string>
+    <string name="save_disk_refused">No se conservó lo último que el juego escribió en su disco: %1$s</string>
     <string name="notice_choice_not_settled">no se pudo aplicar la elección entre las dos copias; ambas se dejan como están</string>
     <string name="notice_choice_not_here">la nube tiene la copia que elegiste, pero no se pudo guardar en este dispositivo: aquí la ranura conserva su propio estado, y guardar en ella reemplaza el de la nube</string>
     <string name="notice_choice_not_noted">no se pudo guardar tu elección en este dispositivo; no se envía nada y la pregunta volverá al abrir el juego</string>
