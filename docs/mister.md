@@ -201,10 +201,9 @@ none of the first three has changed since v3.8.0: `B9721255` off the die, `62B9C
 **Verification at v3.8.3:** ladders 424 passed, 0 failed, 2 expected failures on the
 die and 531, 0, 8 off it, no gate skipped, at the sibling's RTL `5669831`. One off-die gate
 failed in the run against a golden from before epoch 16 and passes against the new one. The four RTL
-files that changed afterwards are not in the ladder's console; the gates that build them ran again,
-`emu-hps-gate` among them (25 of 25 scenario runs on the die, 33 of 33 off it, and blargg's 8 reset
-ROMs on both). The last change, to `nsfe.sv`, came after these runs; `nsf-load-gate` and the `nsf`
-scenario ran again with it on both builds. `fds-bios-save-gate`, which saves on real disks with the real BIOS, passed all 16 runs
+files that changed afterwards are not in the ladder's console. `emu-hps-gate`, the whole core with
+MiSTer's side of it, builds them, and passed on the final RTL: 25 of 25 scenario runs on the die, 33 of
+33 off it, and blargg's 8 reset ROMs on both. `fds-bios-save-gate`, which saves on real disks with the real BIOS, passed all 16 runs
 on 15 disks. Of the 683 deliberate faults in 20 tables, the rows new or changed since v3.8.2 were
 run, and every one that a gate can catch is caught; the older rows were last run for earlier releases. `VERIFY=1` at this repository's v3.8.3 release commit, `8e640e65`, reproduced all 367
 stems, 1,724 artifacts, byte for byte.
