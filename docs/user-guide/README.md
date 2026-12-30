@@ -9,6 +9,12 @@ debugger and tool panels that open
 directly as windows from the menu bar. Settings live in a TOML file under your OS's standard
 config directory (and most of them are also reachable from View → Settings…).
 
+New in v3.8.3 "Straightedge": quitting, closing a game or opening another asks first if something
+would be lost (see the [Menu reference](./menus.md)); the Datach games share their adapter's memory
+([File locations](./file-locations.md)); and movies, shared races and netplay partners of v3.8.2
+are refused, because the emulation has been corrected
+([Save states and rewind](./save-states-and-rewind.md)).
+
 New in v3.8.2 "Fairlead": "Find my character", "Mark my character" and two keys for ghost races (`[` and `]`),
 four screens by hand on phones and in RetroArch, a rewind limit in MiB, and
 RetroAchievements hardcore that needs a login. See

@@ -49,6 +49,7 @@ console moves in any row.
 | `AG+desktop M-02`: so does a mouse, light gun, mat or keyboard | high | real, and Four Score, DIP, console model, PPU and OAM settings too | The devices rest, and the settings wait until the session is left | `netplay_has_the_console_to_itself` |
 | `CX-DE-15`: a session asked for from a paused game has no sound | medium | real | The pause ends with the request, and is back if nothing comes of it | `a_pause_gives_way_to_netplay` |
 | `CX-DE-18`: direct Spectate waits for ever for a stream no RustyNES host sends | medium | real | The window says who it is for; the game is left alone until there is a match; after 15 s without one it says so. A host that sends to direct spectators is not in it: the relay is that way | `a_match_that_never_comes_costs_the_player_nothing` |
+| Item 3 that Codex's check added to Antigravity's report on unfinished work: a spectator can miss that the match ended | low | real | The relay's close is kept until the frames before it are shown | `a_relay_that_closed_is_told_after_the_last_frame` |
 | `AG-DE-08`: refusals are on stderr, or nowhere | medium | real | On the status line, or below the field | `a_refusal_is_shown`, `a_field_that_does_not_do_is_named` |
 | `AG-DE-10`: Netplay and Turbo settings are not kept, and the address to watch comes back | medium | real | Saved when changed; filled in once | `changes_are_saved_and_the_address_stays_empty` |
 
@@ -70,7 +71,7 @@ console moves in any row.
 | Finding | Verdict | What became of it |
 | --- | --- | --- |
 | `CX-UN-05`: the NSF ripper verifies a recording that stops early | real | It has to run to the end, make about the calls that are due (`docs/audio-stems.md` has the allowance), and write in at least one |
-| `CX-UN-08`: HD pack conditions read the banks of the frame's end | real | Open here: `T-HDPACK-CONTENT-AT-FETCH`. The change is on the branch of the core and the boards, and is done when that lands |
+| `CX-UN-08`: HD pack conditions read the banks of the frame's end | real | Done with the core and the boards (#859, `core-and-boards.md`) |
 | `CX-UN-09`: one setting of the wrong kind puts all back to their defaults | real | It costs that setting; the file is copied first |
 | `CX-UN-12`: the ripper goes through the whole run once for each frame | real | Once |
 | `CX-UN-13`, `AG-UN-11`: the ripper drops an init that only writes `$4015`, and takes one in RAM (`T-DEBUG-REVIEW-774`) | real | Both fixed |
@@ -78,6 +79,6 @@ console moves in any row.
 | `AG-UN-12`: the TAStudio cell callbacks are never asked (`T-LUA-TAS-CELLS`) | real | They are, between two passes |
 | `T-NETPLAY-PING` | done for the desktop | Measured by the sealed UDP transports, without a new protocol number. Open: Android and iOS, where the bridge still returns no `ping_ms` during a match (`Transport::round_trip` has it) |
 | `T-RACE-BENCH-FOLLOWUPS`, `T-GFX-SHADER-COUNT` | done | |
-| `T-FRONTEND-REVIEW-834` | done | The frame dumps of the test harness still go to a fixed folder under `/tmp`. The arithmetic on an HD pack's coordinates is with the core's HD work |
+| `T-FRONTEND-REVIEW-834` | done, but for two | Open, for v3.8.4: the frame dumps of the test harness still go to a fixed folder under `/tmp`, and the arithmetic on an HD pack's coordinates on a 32-bit target was not looked at again |
 | `T-FINDER-FOLLOWUPS` | in part | Open: a camera shift over the seam (needs a recording that shows it), a witness with nothing in common, `Follower::step`'s allocation (needs a measurement) |
 | `T-MARK-FOLLOWUPS` | in part | Open: what changes which answer is found (the order in `Solver::held`, the reasons of `first_to_race`), which needs the recordings measured again, and the tidying from #840 |

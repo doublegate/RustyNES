@@ -35,7 +35,7 @@ RustyNES employs a layered testing strategy combining unit tests, integration te
 
 The layers, in the numbering of
 [`../testing-strategy.md`](../testing-strategy.md) (the spec); the counts are
-the v3.8.2 figures from [`../STATUS.md`](../STATUS.md) ("Top-line counts").
+the v3.8.3 figures from [`../STATUS.md`](../STATUS.md) ("Top-line counts").
 
 | Layer | What it checks | Where |
 |-------|----------------|-------|
@@ -43,13 +43,13 @@ the v3.8.2 figures from [`../STATUS.md`](../STATUS.md) ("Top-line counts").
 | 2 | nestest golden log, CPU from `$C000` | `rustynes-test-harness/tests/nestest.rs` |
 | 3 | Test-ROM corpus: blargg, kevtris, AccuracyCoin (147/147), others | `rustynes-test-harness/tests/`, ROMs in `tests/roms/` |
 | 4 | Golden framebuffers and audio | `screenshots/`, `rustynes-test-harness/golden/` |
-| 4.5 | Commercial-ROM oracle over your own dumps (60/0, 169/0 and 10/0 at v3.8.2) | `external_real_games.rs` and siblings, `--features commercial-roms` |
+| 4.5 | Commercial-ROM oracle over your own dumps (60/0, 169/0 and 10/0 at v3.8.3) | `external_real_games.rs` and siblings, `--features commercial-roms` |
 | 4.7 | Co-simulation: RustyNES as the oracle for the MiSTer core | `crates/rustynes-cosim` (outside the workspace) |
 | 5 | Fuzzing | `fuzz/fuzz_targets/` (cargo-fuzz, nightly) |
 | 6 | CI gating | `.github/workflows/ci.yml`, the `CI success` check |
 
-At v3.8.2, `cargo test --workspace --features test-roms,commercial-roms`
-reports **6,203 passed, 0 failed, 26 ignored** across 239 test binaries and
+At v3.8.3, `cargo test --workspace --features test-roms,commercial-roms`
+reports **6,488 passed, 0 failed, 24 ignored** across 247 test binaries and
 doc-test runs.
 
 ---

@@ -99,6 +99,7 @@ gate bench-ceiling-selftest bash scripts/bench_regression_check-selftest.sh
 gate review-helpers-selftest bash scripts/ci/review-helpers-selftest.sh
 gate macos-app-selftest bash scripts/package/macos-app-selftest.sh
 gate figure-test python3 -IB docs/images/test_figure_scripts.py
+gate mermaid-style python3 -IB docs/images/apply_mermaid_style.py --check
 gate web-perf-tools-test python3 -B scripts/perf/test_web_perf_tools.py
 gate coverage-test python3 -B scripts/ci/test_coverage.py
 gate api-compat-test python3 -B scripts/ci/test_api_compat.py

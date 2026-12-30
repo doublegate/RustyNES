@@ -79,7 +79,7 @@ default-members = ["crates/rustynes-libretro"]
 # `release-auto.yml` reads the `## [X.Y.Z]` line for BOTH the release body
 # fallback and the title codename — so the date and quoted codename are load-
 # bearing, not decoration.
-version = "3.8.2"
+version = "3.8.3"
 edition = "2024"
 # The toolchain is 1.101.0 (rust-toolchain.toml); the floor below is 1.101,
 # and every crate inherits this floor, the libretro path included: the libretro buildbot follows the same pin

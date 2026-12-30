@@ -8,7 +8,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/doublegate/RustyNES/actions/workflows/ci.yml?query=branch%3Amain"><img src="https://github.com/doublegate/RustyNES/actions/workflows/ci.yml/badge.svg?branch=main&event=push" alt="CI (main)"></a> <a href="#license"><img src="https://img.shields.io/badge/license-GPL--3.0--only-blue.svg" alt="License: GPL-3.0-only"></a> <a href="https://github.com/doublegate/RustyNES/releases"><img src="https://img.shields.io/badge/version-v3.8.2-blue.svg" alt="Version"></a> <a href="rust-toolchain.toml"><img src="https://img.shields.io/badge/rust-1.101.0-orange.svg" alt="Rust: 1.101.0"></a><br>
+  <a href="https://github.com/doublegate/RustyNES/actions/workflows/ci.yml?query=branch%3Amain"><img src="https://github.com/doublegate/RustyNES/actions/workflows/ci.yml/badge.svg?branch=main&event=push" alt="CI (main)"></a> <a href="#license"><img src="https://img.shields.io/badge/license-GPL--3.0--only-blue.svg" alt="License: GPL-3.0-only"></a> <a href="https://github.com/doublegate/RustyNES/releases"><img src="https://img.shields.io/badge/version-v3.8.3-blue.svg" alt="Version"></a> <a href="rust-toolchain.toml"><img src="https://img.shields.io/badge/rust-1.101.0-orange.svg" alt="Rust: 1.101.0"></a><br>
   <a href="#accuracy"><img src="https://img.shields.io/badge/AccuracyCoin-100%25%20(147%2F147)-brightgreen.svg" alt="AccuracyCoin"></a> <a href="#accuracy"><img src="https://img.shields.io/badge/nestest-0--diff-brightgreen.svg" alt="nestest"></a> <a href="docs/mappers.md"><img src="https://img.shields.io/badge/mapper%20families-265-informational.svg" alt="Mapper families"></a> <a href="https://doublegate.github.io/RustyNES/"><img src="https://img.shields.io/badge/play-in%20browser-success.svg" alt="Try in browser"></a><br>
   <a href="#platforms"><img src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS%20%7C%20Web%20%7C%20Android%20%7C%20iOS%20%7C%20RetroArch-lightgrey.svg" alt="Platform"></a>
 </p>
@@ -245,6 +245,8 @@ the frontend's unit tests cannot obtain the real config path at all
 
 - **Netplay:** GGPO-style rollback for two to four players over UDP or browser
   WebRTC, with a deployable signaling bundle in [`deploy/`](deploy/).
+  The phone apps have three and four players since v3.8.3, on a local network or by
+  address; no device has tried it.
   Spectators can join a match mid-session through the hosted relay, which
   carries only the players' confirmed inputs. An opt-in desync report names
   the frame, part of the console and byte where two peers first differed
@@ -325,7 +327,8 @@ the frontend's unit tests cannot obtain the real config path at all
   models.
 - An optional model of the console's board-level composite output stage
   (amplifier and RC network) in the raw-signal decode pass.
-- An NSF / NSFe player through the real APU and expansion synths.
+- An NSF / NSFe player through the real APU and expansion synths, NSF2's timer interrupt
+  included (v3.8.3).
 - A 5- or 20-band graphic equalizer on the output (a flat setting leaves the
   audio bit-identical).
 - Every display option is off the core's path, so the emulated framebuffer is
@@ -486,17 +489,18 @@ detailed in [`docs/architecture.md`](docs/architecture.md) and
 
 ## Current release
 
-RustyNES's current release is **v3.8.2 "Fairlead"** (2026-12-27). What it
+RustyNES's current release is **v3.8.3 "Straightedge"** (2026-12-30). What it
 changed is in [`CHANGELOG.md`](CHANGELOG.md), which lists every release back to
 v0.1.0, and in the [release notes](.github/release-notes/); the binaries are on
 the [Releases page](https://github.com/doublegate/RustyNES/releases).
 
-v3.8.2 makes ghost races keep their speed and draw a ghost only when something says
-who the player is, lets save states, rewind and cheats work without a
-RetroAchievements account, brings your save back after a movie, and makes breakpoints
-and HD packs do what they say. The emulation epoch is 15, so movies and netplay
-partners of v3.8.0 and v3.8.1 are refused with a reason (a player who joins one of
-those hosts sees a time-out); saves and save states load. v3.8.0 brought ghost racing
+v3.8.3 checks what we measure against: 41 accuracy tests could not fail, and four test
+programs behind them and behind one picture did; they pass now. Quitting, closing and
+opening games lose no work, saves are safer in the browser, on phones and in RetroArch,
+and a number of boards follow their documentation more closely. The emulation epoch is
+16, so movies, shared races and netplay partners of v3.8.2 and earlier are refused with a
+reason (a player who joins a host on v3.8.1 or earlier sees a time-out); saves and save
+states load. v3.8.0 brought ghost racing
 with same-seed and daily challenges, 43 more mapper families (265), the VRC7's FM
 sound and four-screen cartridges, and put the whole under the GNU GPL, version 3 only
 ([ADR 0054](docs/adr/0054-the-geranes-ports-and-gpl-version-3-only.md)).
@@ -519,7 +523,9 @@ release in [`to-dos/plans/`](to-dos/plans/README.md) (shipped plans in
 [`to-dos/archive/plans/`](to-dos/archive/plans/README.md)), indexed by the
 [v3.1-to-v4.0 line plan](to-dos/plans/v3.1-to-v4.0-line-plan.md). In outline:
 
-- **v3.9.0** (next): the MiSTer RTL feature freeze and its release-candidate pair.
+- **v3.8.4:** what v3.8.3 leaves open, another outside audit, and more of the Vs. System
+  (two-console cabinets, the light gun, the protection chips).
+- **v3.9.0:** the MiSTer RTL feature freeze and its release-candidate pair.
 - **The hardware release** (the last v3.9.x): the MiSTer core on a SuperStation
   One and the mobile apps on real devices, with the fixes each produces
   ([`v3.x-hardware-verification-plan.md`](to-dos/plans/v3.x-hardware-verification-plan.md)).

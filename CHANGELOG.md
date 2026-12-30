@@ -25,7 +25,7 @@ cycle-accurate core later replaced.
 
 **Contents, by release line** (newest first; each version links to its section):
 
-- **v3.8.x:** [3.8.2](#382---2026-12-27---fairlead-ghost-races-that-keep-their-speed-and-draw-a-ghost-only-when-something-says-who-the-player-is-save-states-and-cheats-without-an-achievements-login-saves-that-come-back-after-a-movie-breakpoints-and-hd-packs-that-work-emulation-epoch-15-and-a-mister-core-in-which-a-reset-or-a-load-no-longer-spoils-a-save) · [3.8.1](#381---2026-12-23---whetstone-a-remediation-release-the-web-demo-draws-in-chrome-a-slightly-faster-core-with-the-same-output-the-handbook-on-zensical-with-zoomable-figures-figures-that-follow-the-page-theme-and-the-mister-cores-known-defects-of-v380-fixed-in-two-rebuilt-bitstreams) · [3.8.0](#380---2026-12-20---slipstream-race-a-recorded-run-as-a-ghost-same-seed-and-daily-challenges-43-more-mapper-families-for-265-the-vrc7s-fm-sound-four-screen-cartridges-the-web-version-keeps-your-save-gpl-version-3-only-and-emulation-epoch-14)
+- **v3.8.x:** [3.8.3](#383---2026-12-30---straightedge-accuracy-tests-that-can-fail-and-the-four-programs-they-had-hidden-progress-that-is-no-longer-lost-on-the-desktop-in-the-browser-on-phones-and-in-retroarch-boards-that-follow-their-pages-emulation-epoch-16-and-a-mister-core-with-three-more-boards-and-nsfe-music) · [3.8.2](#382---2026-12-27---fairlead-ghost-races-that-keep-their-speed-and-draw-a-ghost-only-when-something-says-who-the-player-is-save-states-and-cheats-without-an-achievements-login-saves-that-come-back-after-a-movie-breakpoints-and-hd-packs-that-work-emulation-epoch-15-and-a-mister-core-in-which-a-reset-or-a-load-no-longer-spoils-a-save) · [3.8.1](#381---2026-12-23---whetstone-a-remediation-release-the-web-demo-draws-in-chrome-a-slightly-faster-core-with-the-same-output-the-handbook-on-zensical-with-zoomable-figures-figures-that-follow-the-page-theme-and-the-mister-cores-known-defects-of-v380-fixed-in-two-rebuilt-bitstreams) · [3.8.0](#380---2026-12-20---slipstream-race-a-recorded-run-as-a-ghost-same-seed-and-daily-challenges-43-more-mapper-families-for-265-the-vrc7s-fm-sound-four-screen-cartridges-the-web-version-keeps-your-save-gpl-version-3-only-and-emulation-epoch-14)
 - **v3.7.x:** [3.7.6](#376---2026-12-19---readback-a-bug-fix-release-famicom-disk-system-games-can-save-to-their-disk-the-default-sound-has-its-bass-back-fixes-across-scripting-debugging-and-hd-packs-and-emulation-epoch-13) · [3.7.5](#375---2026-12-18---sideband-the-epsm-a-pure-rust-ymf288-with-six-fm-channels-three-ssg-channels-and-six-drums-from-the-users-rhythm-rom-a-faster-aligned-linux-binary-and-emulation-epoch-12) · [3.7.4](#374---2026-12-14---mosaic-the-2026-12-synthesis-in-five-waves-the-tengen-rambo-1-at-65-of-65-mmc5-audio-on-its-own-frame-clock-a-21-ms-open-bus-decay-five-mapper-families-for-222-in-all-three-famicom-input-devices-lua-scripts-in-the-debugger-and-emulation-epoch-11) · [3.7.3](#373---2026-12-10---hallmark-accuracycoin-re-synced-to-upstream-a4807f1-and-still-passed-147-of-147-owner-only-config-backups-on-unix-whenever-the-settings-change-and-the-mister-cores-end-of-head-fds-finding-refuted) · [3.7.2](#372---2026-12-10---welcome-nine-contributed-mapper-families-217-in-all-a-bare-desktop-launch-with-the-settings-file-backed-up-rust-11001-and-the-mister-cores-fds-and-save-edges) · [3.7.1](#371---2026-11-15---imprint-every-file-labelled-with-its-holder-and-licence-the-notices-the-apps-owe-the-mister-cores-fds-and-battery-save-fixes-and-a-fresh-spectator-id-per-hosted-match) · [3.7.0](#370---2026-11-10---spindle-the-famicom-disk-system-on-the-mister-core-spectators-through-the-hosted-relay-desync-forensics-and-live-rom-patching)
 - **v3.6.x:** [3.6.2](#362---2026-11-06---latchkey-the-latest-accuracycoin-147-of-147-and-rad-racers-stray-tiles-corrected) · [3.6.1](#361---2026-11-05---threshold-every-dependency-at-its-newest-the-mmc5s-fetch-window-ended-where-rendering-ends-and-mister-save-states-tied-to-their-region) · [3.6.0](#360---2026-10-28---octave-the-noise-channel-at-its-documented-pitch-pal-and-dendy-at-full-speed-on-the-mister-core-a-source-level-debugger-audio-stems-and-nsf-ripping-and-libretro-core-options-v2)
 - **v3.5.x:** [3.5.1](#351---2026-10-23---reprise-the-mmc5-outside-rendering-in-both-cores-and-the-v350-reviews-residue) · [3.5.0](#350---2026-10-22---chorus-creator-tools-the-full-movie-input-stream-lua-websockets-and-shared-memory-an-mcp-server-speedrun-timing-and-dump-checks-and-the-mister-cores-mmc5-vrc6-namco-163-vrc7-and-bandai-fcg-boards-off-the-die)
@@ -69,6 +69,16 @@ Each release section opens with a theme in its heading, and the longest ones wit
 
 ## [Unreleased]
 
+## [3.8.3] - 2026-12-30 - "Straightedge" (accuracy tests that can fail and the four programs they had hidden, progress that is no longer lost on the desktop, in the browser, on phones and in RetroArch, boards that follow their pages, emulation epoch 16, and a MiSTer core with three more boards and NSFe music)
+
+**In brief.** A release about checking what we measure against. 41 of our accuracy tests could not
+fail, and behind them and a picture nobody had read, four test programs did fail; they are
+fixed. A second audit of both projects by two outside tools found more ways to lose progress, and
+they are closed on the desktop, in the browser, on the phones and in RetroArch. A number of
+boards follow their pages more closely, so **the emulation epoch rises to 16**: movies, shared
+races and netplay partners of v3.8.2 and earlier are refused, with the reason. (A player who joins
+a netplay host on v3.8.1 or earlier sees a time-out instead: that version does not answer.)
+
 ### Added
 
 - The Netplay window shows the time to the furthest player and back.
@@ -82,7 +92,8 @@ Each release section opens with a theme in its heading, and the longest ones wit
 - **Phones:** netplay for three and four players, on a local network or by address. Nobody has tried
   it on devices yet.
 - **Online races** say which cartridge board they are for, and a copy of the game with another
-  header is told before the start (once the online service is updated).
+  header is told before the start (once the online service is updated). For that the service gets a
+  fingerprint of the board and region ([PRIVACY.md](PRIVACY.md)).
 - NSF2: the timer interrupt, an INIT routine that keeps running, and tunes without a PLAY routine.
 - VRC6: every banking style of `$B003`, with nametables from CHR-ROM. The licensed games use one
   style and look as before; a homebrew demo that sets another shows a seam, as the
@@ -102,9 +113,34 @@ Each release section opens with a theme in its heading, and the longest ones wit
 - Movies and netplay tell apart headers that build different machines from the same ROM.
 - MMC1 boards with two RAM chips (SOROM, SZROM) save only the chip with the battery. Older saves load
   and are kept beside the new one as `.before-v3.8.3`; if such a copy cannot be made, the old save is
-  not written over.
+  not written over. In RetroArch the `.srm` keeps its 16 KiB and no copy is made.
 - Disk System: the envelopes run four times as fast while the wave is halted (`$4083` bit 7). This
   follows loopy's measurement of 2019 on the hardware; we have no recording that confirms it.
+
+### Performance
+
+Measured on one quiet desktop against v3.8.2, twice each
+([performance.md](docs/performance.md#v383-release-against-v382)).
+
+- Races and plain play hold 60 frames a second with 20 busy processes beside them, without a time drop
+  or a gap in the sound.
+- The core as RetroArch runs it takes 0.0 to 1.7 % more time a frame. A turn of the desktop program
+  takes between 1.6 % less and 0.3 % more on the bench, and a frame 2.5 to 3.6 % more in the running
+  program without load.
+- The Linux download is built with a profile of the emulator where that build passes its three
+  checks at the release. In two trial runs it was 16 to 22 % faster than the plain build.
+
+### Verification
+
+- `cargo test --workspace --features test-roms,commercial-roms`: 6,488 passed, 0 failed, 24 ignored
+  (v3.8.2: 6,203 / 0 / 26); AccuracyCoin 147 of 147.
+- **Not done:** a race by hand, and RetroAchievements with a real login.
+
+### Removed
+
+- The Cargo feature `mmc3-a12-phase-probe` of the core and mapper crates, a measuring probe that
+  nothing used ([ADR 0002](docs/adr/0002-irq-timing-coordination.md)). Nothing else is gone from the
+  public Rust API since v3.8.2.
 
 ### Fixed
 
@@ -133,7 +169,8 @@ Each release section opens with a theme in its heading, and the longest ones wit
 - **Settings:** one wrong value in `config.toml` no longer resets every setting, the Netplay and
   Turbo settings are kept, and the shortcuts window shows the keys as they are bound.
 - Lua's `emu:setScreenBuffer` is shown on the desktop.
-- `rustynes nsf-rip` no longer calls a rip verified when it stops early or is silent.
+- `rustynes nsf-rip` no longer calls a rip verified when it stops early or is silent, and finds an
+  init routine that is called from an interrupt.
 - **Android** no longer resumes a state that is older than the game's own save, or one taken in a
   movie or a netplay match.
 - **The web version** never replaces a save that it could not read, and finds a save that the
@@ -177,11 +214,10 @@ Each release section opens with a theme in its heading, and the longest ones wit
   signalling server, and gamepad and touch input survive an error at the start.
 - **Quitting** holds the game from the last write of its save until the program has ended. If the
   program is ended while a quit waits for an A/V recording, unsaved work is recovered.
-- `rustynes nsf-rip` finds an init routine that is called from an interrupt.
 - HD packs: a tile is named by the bytes the game drew it with, also when CHR banks change inside
   a picture; the first tiles after a load are not missing; the row is right in the last column;
-  parallax and conditions go with the picture shown, under run-ahead and in the rewind; with
-  netplay a pack's volume, fade and effects work.
+  parallax and conditions go with the picture shown, under run-ahead, in the rewind and after a step
+  in the debugger; with netplay a pack's volume, fade and effects work.
 - A state that is refused, or a movie that ends, no longer loses the sound still to be played, the
   reason a disk could not be written or a cabinet's history.
 - The TAS editor keeps every state when one is stored out of order.
@@ -200,7 +236,8 @@ Each release section opens with a theme in its heading, and the longest ones wit
   overclocked CPU, and a palette file does not change what a light gun sees.
 - **Boards:** banks out of reach in images whose size is between two powers of two (MMC3, UxROM,
   CNROM, 185), CHR-RAM past 8 KiB (176, 268), images with a trainer (some showed nothing), four UNIF
-  boards and their mirroring, and QD disk images. Disabled MMC3 RAM is open bus. The MMC5's CHR
+  boards (the NINA ones under both of their names) and their mirroring, SZROM with 24 or 48 KiB of
+  CHR, and QD disk images. Disabled MMC3 RAM is open bus. The MMC5's CHR
   registers, the Namco 163's write protection, `$5800` and interrupt, the X1-005 and mapper 117
   follow their pages.
 - **Disk writes** that are cut off, or shorter than before, keep the finished blocks and what lies
@@ -212,7 +249,8 @@ Each release section opens with a theme in its heading, and the longest ones wit
 ### Security
 
 - A damaged `config.toml` is no longer quoted on the terminal or in the system log. The faulty line
-  could be the one with the RetroAchievements login.
+  could be the one with the RetroAchievements login. The message names only settings that RustyNES has,
+  so a login pasted in the place of a name is not printed either.
 - A save state made to hang or crash the emulator is refused: a sample rate, a frame-counter
   position or clocks no console could have, a tape that fills for hours. The two consoles of a Vs.
   cabinet can no longer hang it by standing far apart. A movie file cannot ask for more than 1 GiB
@@ -235,10 +273,12 @@ Each release section opens with a theme in its heading, and the longest ones wit
   listed as passes (`dma_2007_read`, `dma_4016_read` and `double_2007_read`). A fourth
   program, `read_joy3/thorough_test`, says "Failed" too; we compared its picture and never read it.
   The four are fixed, see the next entry. The full account is in `docs/STATUS.md`.
-- **Reading the controller while a sampled sound plays goes wrong about half as often.** A real
+- **Reading the controller while a sampled sound plays goes wrong less often.** A real
   console can misread the controller, or a byte of picture memory, in the instant in which it
   fetches a piece of sampled sound. RustyNES did so in two neighbouring instants where the console
-  does in one. A game that reads the controller while samples play can behave a little differently
+  does in one, by blargg's test programs. In the one game we traced, 1,141 frames with only START
+  pressed, a "Right" that nobody pressed came 22 times before and comes 12 times now; those follow
+  the console's rule. A game that reads the controller while samples play can behave a little differently
   from v3.8.2, and nearer to the console (`T-DMC-DMA-READ-ALIGNMENT`).
 - **Two reads of picture memory (`$2007`) in immediate succession** return the same byte twice and
   skip one, as on the console. Few programs do this.
@@ -291,6 +331,75 @@ Each release section opens with a theme in its heading, and the longest ones wit
   with its older rounds is long, and `pr-thread-answer.sh` takes no number with a leading zero.
 - Before a release, `scripts/ci/api_compat.py` compares the public Rust API of the library crates
   with the release before, and fails when something is gone or could not be compared.
+
+### The MiSTer core (`RustyNES_MiSTer`)
+
+**No hardware has run any bitstream** (ADR 0043). What follows was checked in simulation.
+
+- **New: three more boards** on the headline build, the Konami VRC1 (mappers 75 and 151) and the
+  Sunsoft-3 (67), in home cartridges and in the Vs. System; 40 mapper numbers in all.
+- **New: NSFe files play,** and NSF2 tunes with the timer interrupt, an INIT that stays, or no PLAY,
+  on both builds. An NSFe's times, playlists and track names are not shown.
+- **Saves that could be lost.** Bytes of a disk were lost while its save was loaded and the game
+  was drawing. A state loaded over another disk side could write on it. A save that the card did not take
+  whole counted as done, and a save file that was too short was written over.
+- **Every memory is clear for a new game,** not work RAM alone.
+- **A missing disk BIOS, a refused disk and a refused save state say why,** and the menu offers every side of a
+  disk (it had four).
+- **As in this emulator,** with epoch 16: two `$2007` accesses in a row, the Disk System's envelopes
+  under `$4083` bit 7, and two rules of the MMC5 and the Namco 163.
+- **Save states of v3.8.0 to v3.8.2 load.**
+- **Ladders:** 424 passed, 0 failed, 2 expected failures on the die (Lite), and 531, 0 and 8 off it, no
+  gate skipped; v3.8.2 had 412 / 0 / 2 and 510 / 0 / 7. One off-die gate failed in the run, against a
+  reference file from before this emulator's epoch 16, and passes against the new one. The ladders ran
+  before the last four RTL files changed. Those are not in the console that the ladder runs; the gates that
+  build them ran again, on both builds. The last change of all, to `nsfe.sv`, came after the runs of the whole
+  core; its own gate and the music scenario ran again with it. The core is held to
+  367 golden stems, 1,724 artifacts, and `VERIFY=1` made them again byte for byte. Two of v3.8.2's 345
+  stems moved, both with the epoch, and 22 are new.
+- **Bitstreams**, build date 261230. Headline: Fitter seed 1, +0.387 / +0.115 ns setup / hold,
+  28,779 ALMs, 197 M10K, 52 DSP, md5 `ad15fea0aa32f2de54a16a964560cb34`. Lite: seed 8, +0.270 /
+  +0.109 ns, 24,841 ALMs, 476 M10K, 37 DSP, md5 `f283d2e60cf045ff7a8973914f5e4046`. Each was compiled
+  twice to the same bytes.
+- **Deliberate faults:** the core has 683 rows of them in 20 tables. Those new or changed since v3.8.2
+  were run, and every one that a gate can catch is caught; one that changes nothing stands in its table
+  with the reason. The older rows were last run for earlier releases.
+- **Disk System saves with the real BIOS:** 16 runs on 15 disks, 0 failed.
+
+### Known issues
+
+- **Two corrections follow a document that no recording of ours confirms:** the Disk System's envelopes under `$4083`
+  bit 7, and the seam that one VRC6 banking style shows. No licensed game we have looks
+  different with the second.
+- **v3.8.2 opened later** shows the Datach adapter's memory as it was before v3.8.3, and refuses the
+  8 KiB save of a cartridge with two RAM chips; the copy beside it, `.before-v3.8.3`, is for that version. In
+  RetroArch v3.8.2 does not find the save of an SZROM board in a `.srm` written since.
+- **Cloud saves on Android** are off in every build we make, and have never run against Play Games or
+  on a phone. No phone has run the Android and iOS apps of this version.
+- **Four Vs. System games with a protection chip** (*RBI Baseball*, *TKO Boxing*, *Super Xevious* and the
+  Japanese *Ice Climber*) load without that chip, and nothing says so, here and on the MiSTer core
+  (`T-MISTER-VS-PROTECTION`).
+- **Music files:** the metadata behind an NSF2 tune is skipped (`T-NSF2-METADATA`).
+- **RetroArch:** after a disk write of more than about eight seconds, a step back to before it can
+  leave the later content in the save file (`T-LIBRETRO-FILED-HASHES`).
+- **MiSTer:** KI-1 stays: a battery save is cut short when a game is started before the "Saving..." message has
+  gone. An MMC5 game's save holds the first 8 KiB of its RAM (`T-MISTER-MMC5-SAVE`). blargg's
+  `dma_2007_read` fails on the headline build, as in v3.8.2 (`T-MISTER-OFFDIE-PD-DMA`). The Vs. DualSystem and the Vs. light gun are not built (`T-MISTER-VS-DUAL`, `T-MISTER-VS-GUN`).
+- **Carried from v3.8.2:** "Find my character" often finds nobody or somebody else; ghosts are not drawn
+  under the Bisqwit NTSC filter, shaders that read the console's colour numbers, or HD packs; an older netplay host stays
+  silent; the EPSM items of v3.7.5; the PPU type of one Vs. game (`T-PROV-VSDB-PENDING`).
+
+### Pull requests
+
+- #853 (the plan)
+- #854 (dependencies)
+- #855 (accuracy tests that can fail)
+- #856 and #862 (browser, phones, RetroArch, services)
+- #857 and #861 (the desktop)
+- #858 and #860 (building, testing, describing)
+- #859 (core and boards, without a change of output)
+- #863 (emulation epoch 16)
+- #864 (the last points of the reviews)
 
 ## [3.8.2] - 2026-12-27 - "Fairlead" (ghost races that keep their speed and draw a ghost only when something says who the player is, save states and cheats without an achievements login, saves that come back after a movie, breakpoints and HD packs that work, emulation epoch 15, and a MiSTer core in which a reset or a load no longer spoils a save)
 

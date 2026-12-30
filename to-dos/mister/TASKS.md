@@ -3,10 +3,10 @@
 Legend: `[ ]` open · `[~]` in progress (built on a sibling branch, gates
 passing, not released) · `[x]` done
 
-> **Summary (v3.8.2).** Rungs 0 to 5 are closed, rung 7's banking
+> **Summary (v3.8.3).** Rungs 0 to 5 are closed, rung 7's banking
 > half is green, and rung 6 (hardware) is open: **no board has run any
-> bitstream** (ADR 0043). Phase F4c is released (sibling v3.8.0); v3.8.1 and v3.8.2,
-> below, fix the defects review found in it and before it. What is next: the v3.9.0 freeze (M29) and
+> bitstream** (ADR 0043). Phase F4c is released (sibling v3.8.0); v3.8.1 to v3.8.3,
+> below, fix the defects review found in it and before it, and v3.8.3 adds three boards and NSFe. What is next: v3.8.4, then the v3.9.0 freeze (M29) and
 > the board session (M16). Sprint
 > order: [`SPRINT_PLAN.md`](SPRINT_PLAN.md).
 
@@ -558,6 +558,26 @@ something as blocked, check the blocker applies to the WHOLE item.**
       Measured: 13 rows, R1 to R10 with R1a, R9d and R10b, all CAUGHT on
       their expected lines.
 
+## v3.8.3 "Straightedge" — saves again, and the features that had no release
+
+The plan is the oracle's `to-dos/plans/v3.8.3-plan.md`, sprint S3; the audit's findings, one row
+each, are in the sibling's `docs/audit-v3.8.3.md`. No board has run it.
+
+- [x] **S3.1 to S3.3** (sibling #112): saves that could be lost, loads that meet a save, every
+      memory clear for a new game; `T-MISTER-FDS-MENU-SIDES`, `T-MISTER-OSD-REFUSAL-MESSAGES`,
+      `T-MISTER-DIVIDERS`.
+- [x] **The gates that measured nothing** (sibling #114).
+- [x] **S3.4, S3.5 in part** (sibling #115): NSFe and NSF2 (`T-MISTER-NSFE-NSF2`), mappers 67,
+      75 and 151 (`T-MISTER-VS-BOARDS`).
+- [x] **The oracle's epoch 16** (sibling #115): two `$2007` accesses in a row, `$4083` bit 7, and
+      two board rules.
+- [x] **S3.6**, the re-pin at the oracle's release commit, both ladders (424/0/2 and 531/0/8), the
+      seeds (1 off the die, 8 on it) and the pair, each build compiled twice to the same bytes.
+- [ ] All 683 mutant rows in one run. For v3.8.3 the new and changed ones were run.
+- [ ] Planned for v3.8.4: `T-MISTER-VS-DUAL`, `T-MISTER-VS-GUN`, `T-MISTER-VS-PROTECTION`,
+      `T-MISTER-OFFDIE-PD-DMA`, `T-MISTER-MMC5-SAVE`, `T-MISTER-LOAD-FOLLOWUPS`,
+      `T-MISTER-BENCH-ZERO-COUNTS`, `T-MISTER-FDS-WRITE-CORNERS` and `T-MISTER-SYNC-COLUMN`.
+
 ## v3.8.2 "Fairlead" — saves, resets and loads
 
 The plan is the oracle's `to-dos/plans/v3.8.2-plan.md`, sprints S6, S7 and S8.3; its
@@ -580,10 +600,11 @@ has run it.
       it, each compiled three times to the same bytes. Released, with the pair on both
       repositories' releases and the four downloads checked by hash.
 - [ ] **New features** (NSFe and NSF2, the Vs. boards, gun and protection, the EPSM, the
-      hazard check through the RTL): moved to a later release (maintainer, 2026-12-26).
-      v3.9.0's freeze has to say where they go.
-- [ ] Left from S6.18: `T-MISTER-FDS-MENU-SIDES`, `T-MISTER-OSD-REFUSAL-MESSAGES`,
-      `T-MISTER-DIVIDERS`; and `T-MISTER-SYNC-COLUMN`.
+      hazard check through the RTL): moved to a later release (maintainer, 2026-12-26):
+      v3.8.3 has NSFe, NSF2 and three boards, v3.8.4 is to have the rest of the Vs. System; the EPSM
+      has no release.
+- [x] Left from S6.18, and done in v3.8.3: `T-MISTER-FDS-MENU-SIDES`,
+      `T-MISTER-OSD-REFUSAL-MESSAGES`, `T-MISTER-DIVIDERS`. `T-MISTER-SYNC-COLUMN` is open.
 
 ## v3.8.1 "Whetstone" — the remediation release (2026-12-23)
 

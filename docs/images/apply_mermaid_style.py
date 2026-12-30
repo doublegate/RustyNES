@@ -235,6 +235,8 @@ NODE_OVERRIDES: dict[tuple[str, str], str | None] = {
     ("roadmap/at-a-glance.mmd", "F"): "bus",
     ("roadmap/at-a-glance.mmd", "G"): "frontend",
     ("roadmap/at-a-glance.mmd", "H"): "service",
+    # v3.8.4, a release of both projects like E; "release" marks the current one.
+    ("roadmap/at-a-glance.mmd", "I"): "neutral",
     ("roadmap/at-a-glance.mmd", "V"): "mister",  # v3.8.1, on the MiSTer line
     # v3.8.1 visual audit (T-DOCS-MERMAID-IMAGES): nodes the keywords missed.
     ("cpu-6502/cycle-execution.mmd", "S"): "bus",  # start_cycle: the clock and the bus

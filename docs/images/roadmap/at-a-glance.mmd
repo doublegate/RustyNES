@@ -1,22 +1,23 @@
 %% SPDX-FileCopyrightText: 2026 DoubleGate
 %% SPDX-License-Identifier: GPL-3.0-or-later
-%% to-dos/ROADMAP.md, "At a glance (v3.8.2, 2026-12-27)". Render: python3 docs/images/render_mermaid.py
+%% to-dos/ROADMAP.md, "At a glance (v3.8.3, 2026-12-30)". Render: python3 docs/images/render_mermaid.py
 flowchart TB
-  A["<b>v3.8.2</b> <b>Fairlead</b><br/>current, 2026-12-27"]
-  B["MiSTer Core v3.8.2:<br/>saves guarded against resets<br/>and loads, two new bitstreams"]
+  A["<b>v3.8.3</b> <b>Straightedge</b><br/>current, 2026-12-30"]
+  B["MiSTer Core v3.8.3:<br/>safer saves, three boards<br/>and NSFe, two new bitstreams"]
+  I["v3.8.4: a new audit, known<br/>issues, the rest of the Vs. System"]
   C["v3.9.0: RTL freeze,<br/>parity measure, the RC pair"]
   D["v3.9.x: distribution, signed<br/>leaderboards, v4.0 prep"]
   E["Hardware release (last v3.9.x):<br/>board session, device runs"]
   F["<b>v4.0.0</b>: enums non_exhaustive,<br/>MiSTer parity"]
   G["v4.1-v4.5:<br/>power-user line (D33)"]
   H["v4.6-v4.9:<br/>agents and scale (D34)"]
-  A --> B --> C --> E --> F
-  A --> D --> E
+  A --> B --> I --> C --> E --> F
+  A --> I --> D --> E
   F --> G --> H
 %% style: subject classes and areas (docs/images/STYLE.md)
 class A release
 class B,C mister
+class I,E neutral
 class D,G frontend
-class E neutral
 class F bus
 class H service

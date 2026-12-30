@@ -1,7 +1,7 @@
 # Fact sheet: RustyNES release lines (for one blueprint drawing)
 
 Title: RustyNES release lines
-Subtitle: v1.0.0 to v3.8.2 "Fairlead", and the plan to v4.x
+Subtitle: v1.0.0 to v3.8.3 "Straightedge", and the plan to v4.x
 
 ## Shipped lines (counts are versions with a CHANGELOG heading)
 
@@ -24,17 +24,17 @@ Subtitle: v1.0.0 to v3.8.2 "Fairlead", and the plan to v4.x
 
 ### v3.x line
 
-- 23 versions, v3.0.0 "Cornerstone" (2026-10-06) to v3.8.2 "Fairlead" (2026-12-27)
+- 24 versions, v3.0.0 "Cornerstone" (2026-10-06) to v3.8.3 "Straightedge" (2026-12-30)
 - v3.0.0 "Cornerstone": the API major, a release-candidate FPGA core
-- v3.1.0 to v3.8.2: oracle themes beside MiSTer phases F1 to F4
+- v3.1.0 to v3.8.3: oracle themes beside MiSTer phases F1 to F4
 - v3.7.5 "Sideband": the EPSM (YMF288) sound board
-- v3.8.2 "Fairlead" (CURRENT): ghost races keep their speed; save states, rewind and cheats work without an achievements login
+- v3.8.3 "Straightedge" (CURRENT): accuracy tests that can fail; progress no longer lost; boards that follow their pages
 
-## v3.8.2 at a glance
+## v3.8.3 at a glance
 
 - AccuracyCoin 147/147
 - 265 mapper families
-- emulation epoch 15
+- emulation epoch 16
 - movie format 10, netplay protocol 10
 - licence: GPL-3.0-only
 
@@ -43,11 +43,11 @@ Subtitle: v1.0.0 to v3.8.2 "Fairlead", and the plan to v4.x
 - rungs 0 to 5 closed
 - rung 6 (hardware) open: no hardware has run any bitstream
 - rung 7: banking green, SDRAM not run on a board
-- MiSTer v3.8.2: built, released after the RustyNES v3.8.2 release
+- MiSTer v3.8.3: built, released after the RustyNES v3.8.3 release
 
 ## Planned (no dates)
 
-1. v3.9.0: the MiSTer RTL feature freeze, the parity re-measure, the release-candidate pair
+1. v3.8.4, then v3.9.0: a new audit, the rest of the Vs. System; then the MiSTer RTL freeze, parity re-measure, release-candidate pair
 2. v3.9.x: distribution, signed leaderboards, v4.0.0 preparation
 3. The hardware release (the last v3.9.x): the board session and the device runs
 4. v4.0.0: the remaining public enums non_exhaustive, MiSTer feature parity

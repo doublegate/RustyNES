@@ -51,7 +51,10 @@ longer in the tree: both were removed in the pre-v1.0.0 documentation cleanup
 * **Mesen2's Lua sandbox blocks `io.open` by default.** Set
   `~/.config/Mesen2/settings.json` `"AllowIoOsAccess": true` once
   per investigator's machine before the reference-trace script can
-  write its `.bin` output.
+  write its `.bin` output. Without `MESEN2_PPU_TRACE_OUT` that is
+  `mesen2_ppu_trace.bin` in `$XDG_RUNTIME_DIR`, or in `$HOME` where that is unset
+  or empty, or else in the current folder; the other `scripts/mesen2_*.lua` do the
+  same under their own names.
 * **`emu.getState()` returns a FLAT table with dotted-string keys.**
   E.g. `state["ppu.frameCount"]` works, `state.ppu.frameCount` is
   always nil. The Session-10 script's nested-table assumption was

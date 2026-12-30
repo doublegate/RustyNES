@@ -6,6 +6,8 @@ from either report. IDs: `CX-CO` and `CX-BO` are Codex's core and boards reports
 and `AG-BO` Antigravity's; `CX+` and `AG+` are the numbered items each checker added to the
 other's report ("Missed by the report"), with `core` or `boards` for the report they were
 added to. Antigravity's own numbers for the core ones, `MIS-01` to `MIS-06`, are given too.
+`AG-UN` is Antigravity's report on unfinished work; its other items are in the desktop, platform and
+tooling ledgers.
 
 "Moves output" means a frame, a sample or a bus cycle can differ from v3.8.2. Those are on
 the epoch branch, which lands with emulation epoch 16; the others are on the main branch.
@@ -87,12 +89,12 @@ the epoch branch, which lands with emulation epoch 16; the others are on the mai
 | Ticket | Verdict | What became of it | Moves output |
 | --- | --- | --- | --- |
 | `T-MMC5-SPLIT-PREFETCH-ROW` | matches | `Talk:MMC5`, pins 29 and 30: the split's line counter goes up at PPU cycle 336, after the two tiles in question. An editor's analysis, not a recording. A test holds the two columns | no |
-| `T-DATACH-SHARED-MAIN-UNIT` | built | One file for the main unit's memory; the last game that changes it wins. Each byte has one home: a game's own save keeps the 256 bytes it had before v3.8.3, unchanged, so opening a game replaces nothing. (Two earlier designs of this branch kept the memory in both files and joined them; each review of #859 found another way to lose one of them.) A file that cannot be read or has a wrong length is not written over, and the player is told; of a libretro `.srm` the frontend takes care, and the core copies one before the shared memory first replaces its bytes, unless those are all zeros or all `$FF`, which nobody has used | no |
-| `T-HDPACK-CONTENT-AT-FETCH` | built | A tile's bytes are those of its fetch | no |
+| `T-DATACH-SHARED-MAIN-UNIT`, `AG-UN-16` | built | One file for the main unit's memory; the last game that changes it wins. Each byte has one home: a game's own save keeps the 256 bytes it had before v3.8.3, unchanged, so opening a game replaces nothing. (Two earlier designs of this branch kept the memory in both files and joined them; each review of #859 found another way to lose one of them.) A file that cannot be read or has a wrong length is not written over, and the player is told; of a libretro `.srm` the frontend takes care, and the core copies one before the shared memory first replaces its bytes, unless those are all zeros or all `$FF`, which nobody has used | no |
+| `T-HDPACK-CONTENT-AT-FETCH`, `AG-UN-08`, and item 4 that Codex's check added to Antigravity's report on unfinished work (the HD-Pack Builder) | built | A tile's bytes are those of its fetch, for the Builder too | no |
 | `T-HDPACK-RESTORE-PREFETCH` | built | The waiting tiles are named again after a load, where the pattern in the shifters is still that of the tile there now | no |
-| `T-DUALSYSTEM-REFUSED-LOAD-HISTORY` | built | A refused load keeps both consoles' histories | no |
-| `T-EPOCH15-FOLLOWUPS` | built, but for one item | An ADC on a kept place can still come out a page off: the byte does not say which way, and the nearer is taken (`stack_follow.rs`) | no |
-| `T-FDS-WRITE-CORNERS` | done | Brad Taylor's *FDS technical reference* says what the drive records, which decides the first three (`docs/accuracy-ledger.md`, "The corners of a disk write"). The mark that the disk has changed is set early on purpose, so that a host tries again when a game is closed inside a write; `$4023.D1` stays as it is, on a hardware test | programs that write so |
+| `T-DUALSYSTEM-REFUSED-LOAD-HISTORY`, `AG-UN-10` | built | A refused load keeps both consoles' histories | no |
+| `T-EPOCH15-FOLLOWUPS` | built; one limit stays | An ADC on a kept place can still come out a page off: the byte does not say which way. The likelier reading is taken, and the call's return puts a wrong one right (`stack_follow.rs`) | no |
+| `T-FDS-WRITE-CORNERS`, `AG-UN-09` | done | Brad Taylor's *FDS technical reference* says what the drive records, which decides the first three (`docs/accuracy-ledger.md`, "The corners of a disk write"). The mark that the disk has changed is set early on purpose, so that a host tries again when a game is closed inside a write; `$4023.D1` stays as it is, on a hardware test | programs that write so |
 | NSF2's timer interrupt and non-returning INIT | built | Also the suppressed PLAY and the program's length | such tunes |
 | `$4083` bit 7 of the Disk System | changed, `BestEffort` | The documents contradict each other; the later one was measured with the chip's test registers and an oscilloscope, and is followed: both envelopes run four times as fast (`docs/accuracy-ledger.md`). A recording from the machine would still be welcome | Disk System games that rest that way |
 

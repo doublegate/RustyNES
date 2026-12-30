@@ -15,7 +15,8 @@ Every number comes from a file in the tree, never from this script:
 * ticket-slots-{light,dark}.svg: every ticket row (`| `T-...` |`) of to-dos/ROADMAP.md from
   its Status section on (the summary table above it repeats tickets),
   grouped by the release its last column (the slot) names first, and split by
-  whether that cell or the row says the ticket is done/closed/fixed/refuted.
+  whether that cell or the row says the ticket is done/closed/fixed/refuted;
+  "done but for ..." in the cell counts as open.
 * release-timeline.csv and ticket-slots.csv: the extracted data, committed
   beside the figures so a reader can check them without running anything.
 
@@ -78,6 +79,8 @@ def releases() -> list[tuple[str, int, int, int, dt.date, str]]:
 DONE = re.compile(
     r"(?i)\*\*(done|fixed|closed|shipped|refuted|retired|released)\b|\((done|closed)\b|\bdone in (v|#)|\*\*done\*\*"
 )
+# A slot that says "**done** but for ..." has work left.
+PARTLY = re.compile(r"(?i)\*\*done\*\*,? but\b")
 VER = re.compile(r"v(\d+)\.(\d+)(?:\.(\d+|x))?")
 
 
@@ -101,7 +104,7 @@ def ticket_slots() -> list[tuple[str, str, bool]]:
             key = "HW"
         else:
             key = "unscheduled"
-        rows.append((m.group(1), key, bool(DONE.search(line))))
+        rows.append((m.group(1), key, bool(DONE.search(line)) and not PARTLY.search(slot)))
     return rows
 
 
@@ -245,6 +248,7 @@ def timeline(rel) -> None:
     )
 
     planned = [
+        ("v3.8.4", "a new audit, known\nissues, the rest of\nthe Vs. System"),
         ("v3.9.x", "the RTL freeze,\ndistribution, v4.0.0\npreparation"),
         ("HW", "the hardware release\n(the last v3.9.x)"),
         ("v4.0.0", "the API major,\nMiSTer parity"),
