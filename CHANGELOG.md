@@ -124,7 +124,12 @@ Each release section opens with a theme in its heading, and the longest ones wit
   that only the idle screen of a tablet shows.
 - **A save that Android cannot write is told**, once, with the reason and what you can do: the game's
   save, its disk, the place where you are and the achievements' progress. Until now only the system's
-  log had it. When the storage has room again and the save is written, that is told too.
+  log had it. When the storage has room again and the save is written, that is told too. On iOS the
+  alert tells it for the save, the disk and the achievements' progress, and an error no longer
+  replaces the one before it.
+- **Android shows the library again** when a game is closed. On a phone the game's last picture stayed.
+- **Datach games:** when neither of the two save files can be written, the message has both reasons.
+  In RetroArch a write that fails after a state was loaded is tried again in the next frame.
 - **Cloud saves on Android:** a copy from another device never gets into the running game by itself:
   you are asked which one to keep. It is stored here before it counts as taken, and nothing in the
   cloud is replaced that this device has not sent, taken or been told to replace. Two phones that both

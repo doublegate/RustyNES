@@ -127,10 +127,12 @@ impl SharedUnit {
         if !std::mem::take(&mut self.stored) {
             return Ok(());
         }
-        match self.try_store(nes, write) {
-            Err((e, true)) => Err(e),
-            _ => Ok(()),
-        }
+        let Err((e, first)) = self.try_store(nes, write) else {
+            return Ok(());
+        };
+        // The file has what was taken back: the next frame tries again, and not the next second.
+        self.frames = PERIOD;
+        if first { Err(e) } else { Ok(()) }
     }
 
     /// Once a frame: [`Self::store`] a second after the last look. An error is the first
@@ -324,6 +326,14 @@ mod tests {
         assert_eq!(std::fs::read(&path).unwrap(), [0x22; 256]);
         nes.save_data_mut()[..256].fill(0x11);
         unit.restored(&nes, write).unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), [0x11; 256]);
+        // If that write fails, the very next frame makes it.
+        nes.save_data_mut()[..256].fill(0x22);
+        unit.store(&nes, write).unwrap();
+        nes.save_data_mut()[..256].fill(0x11);
+        let full = |_: &Path, _: &[u8]| Err(io::Error::other("full"));
+        assert!(unit.restored(&nes, full).is_err());
+        unit.tick(&nes, write).unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), [0x11; 256]);
         // With nothing to take back, a state writes nothing: there is one in every frame.
         unit.restored(&nes, write).unwrap();

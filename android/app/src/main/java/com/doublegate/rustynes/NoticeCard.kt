@@ -18,6 +18,7 @@ import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 
@@ -45,6 +46,9 @@ internal fun NoticeCard(notices: Notices, running: String?, modifier: Modifier =
     Text(
         notice.over(running),
         color = if (notice.kind == NoticeKind.FAILED) Color(0xFFFFB4AB) else Color.White,
+        // A reason out of the system can be a page long. The log has all of it.
+        maxLines = 8,
+        overflow = TextOverflow.Ellipsis,
         modifier = modifier
             .safeDrawingPadding()
             .padding(8.dp)

@@ -68,7 +68,8 @@ final class AppModel: ObservableObject {
         get { shownError }
         set {
             guard let message = newValue else {
-                shownError = waitingErrors.isEmpty ? nil : waitingErrors.removeFirst()
+                shownError = nil
+                showWaitingError()
                 return
             }
             if shownError == nil {
@@ -76,6 +77,24 @@ final class AppModel: ObservableObject {
             } else if shownError != message, !waitingErrors.contains(message), waitingErrors.count < 8 {
                 waitingErrors.append(message)
             }
+        }
+    }
+
+    /// v3.8.3: tells of the saves that could not be written, and when they are.
+    private lazy var saveReports = SaveReports { [weak self] text, failed in
+        Task { @MainActor in
+            if failed { self?.errorMessage = text } else { self?.warningMessage = text }
+        }
+    }
+
+    /// The next one, when the alert of the last is gone: SwiftUI shows no alert anew whose
+    /// condition was never false.
+    private func showWaitingError() {
+        guard !waitingErrors.isEmpty else { return }
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            guard let self, self.shownError == nil, !self.waitingErrors.isEmpty else { return }
+            self.shownError = self.waitingErrors.removeFirst()
         }
     }
 
@@ -362,6 +381,11 @@ final class AppModel: ObservableObject {
         // changes (no-op when no game is running). v1.9.9.
         audioDepth.onChange = { [weak self] in self?.applyAudioDepth() }
 
+        ra.onProgressWritten = { [weak self] sha, error in
+            guard let self else { return }
+            self.saveReports.wrote(.progress, sha: sha, title: self.currentEntry?.name ?? "RustyNES", error: error)
+        }
+
         // Check the iCloud account status at launch so the save-state sync indicator
         // and reconciliation are ready by the time a game opens (a no-op when the
         // sync toggle is off / iCloud is unavailable).
@@ -411,7 +435,7 @@ final class AppModel: ObservableObject {
             // v2.7.4 (MOB-05): the outgoing game's final battery write (done above,
             // with its disk), then the incoming game's `.sav`, loaded before its
             // first frame.
-            let batteryNotice = attachBattery(core: core, sha: entry.sha)
+            let batteryNotice = attachBattery(core: core, sha: entry.sha, title: entry.name)
             // Tear any prior session's connectivity state down before freeing its core
             // (RA persists per-game progress; netplay ends on a ROM swap).
             ra.detachFromGame()
@@ -1138,8 +1162,15 @@ final class AppModel: ObservableObject {
         guard let core = emulator, let sha = currentEntry?.sha else { return }
         if let why = core.diskSaveRefusal(closing: closing) {
             NSLog("%@", "RustyNES: the last FDS disk write was not saved: \(why)")
+            errorMessage = String(
+                format: String(localized: "The game's last write to its disk was not kept: %@"), why
+            )
         }
-        fdsSaver.flush(core, sha: sha, to: AppModel.fdsSaveUrl(forSha: sha), wait: wait)
+        let title = currentEntry?.name ?? "RustyNES"
+        fdsSaver.flush(
+            core, sha: sha, to: AppModel.fdsSaveUrl(forSha: sha), wait: wait,
+            onWritten: { [saveReports] in saveReports.wrote(.disk, sha: sha, title: title, error: $0) }
+        )
     }
 
     /// v3.6.0 (`T-IOS-FDS-PERIODIC`): check the running disk once a second, as
@@ -1160,15 +1191,18 @@ final class AppModel: ObservableObject {
     /// Bind `core`'s battery RAM to its `.sav` and load it. Returns a message
     /// when an existing save could not be used (that session is then not saved,
     /// so the file is never overwritten).
-    private func attachBattery(core: EmulatorCore, sha: String) -> String? {
+    private func attachBattery(core: EmulatorCore, sha: String, title: String) -> String? {
         battery = nil
         batteryTimer?.invalidate()
         batteryTimer = nil
         guard core.hasBattery else { return nil }
         let url = BatterySaver.url(forSha: sha)
-        let saver = BatterySaver(url: url, storeShared: core.storeMainUnit) { [weak self] why in
-            Task { @MainActor in self?.errorMessage = why }
-        }
+        let saver = BatterySaver(
+            url: url,
+            storeShared: core.storeMainUnit,
+            onWritten: { [saveReports] in saveReports.wrote(.battery, sha: sha, title: title, error: $0) },
+            onTrouble: { [weak self] why in Task { @MainActor in self?.errorMessage = why } }
+        )
         var notice: String?
         var usable = true
         // v3.4.0: the bridge names the sizes the cartridge takes (a board

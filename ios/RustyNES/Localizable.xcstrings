@@ -27,6 +27,41 @@
         "es" : { "stringUnit" : { "state" : "translated", "value" : "Diagnósticos" } }
       }
     },
+    "The game's save could not be written" : {
+      "localizations" : {
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "No se pudo guardar la partida del juego" } }
+      }
+    },
+    "The disk's save could not be written" : {
+      "localizations" : {
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "No se pudo guardar el disco del juego" } }
+      }
+    },
+    "The progress of the achievements could not be kept" : {
+      "localizations" : {
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "No se pudo conservar el progreso de los logros" } }
+      }
+    },
+    "the storage is full, free some of it" : {
+      "localizations" : {
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "el almacenamiento está lleno, libera espacio" } }
+      }
+    },
+    "It is tried again while the game runs; closing the game loses what is new." : {
+      "localizations" : {
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Se volverá a intentar mientras el juego siga; si lo cierras, se pierde lo nuevo." } }
+      }
+    },
+    "What could not be saved before is saved now." : {
+      "localizations" : {
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Lo que antes no se pudo guardar ya está guardado." } }
+      }
+    },
+    "The game's last write to its disk was not kept: %@" : {
+      "localizations" : {
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "No se conservó lo último que el juego escribió en su disco: %@" } }
+      }
+    },
     "No crash logs." : {
       "localizations" : {
         "es" : { "stringUnit" : { "state" : "translated", "value" : "No hay registros de fallos." } }

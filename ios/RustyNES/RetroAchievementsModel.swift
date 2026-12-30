@@ -127,12 +127,15 @@ final class RetroAchievementsModel: ObservableObject {
         }
     }
 
+    /// v3.8.3: called after each write of the progress of a game, with the error if it failed.
+    var onProgressWritten: ((String, Error?) -> Void)?
+
     /// Write what the loaded set has counted so far. Also when the app goes to the
     /// background (v3.8.3), as on Android.
     func saveProgress() {
         guard isGameLoaded, let core, let sha = currentSha else { return }
         let blob = core.raSerializeProgress()
-        if !blob.isEmpty { writeSidecar(blob, sha: sha) }
+        if !blob.isEmpty { onProgressWritten?(sha, writeSidecar(blob, sha: sha)) }
     }
 
     /// Persist progress + unload the game's set before the core is torn down.
@@ -260,8 +263,14 @@ final class RetroAchievementsModel: ObservableObject {
         try? Data(contentsOf: sidecarURL(sha: sha))
     }
 
-    private func writeSidecar(_ data: Data, sha: String) {
-        try? fileManager.createDirectory(at: sidecarDir, withIntermediateDirectories: true)
-        try? DurableWrite.write(data, to: sidecarURL(sha: sha))
+    private func writeSidecar(_ data: Data, sha: String) -> Error? {
+        do {
+            try fileManager.createDirectory(at: sidecarDir, withIntermediateDirectories: true)
+            try DurableWrite.write(data, to: sidecarURL(sha: sha))
+            return nil
+        } catch {
+            NSLog("%@", "RustyNES: the achievements' progress was not kept: \(error)")
+            return error
+        }
     }
 }

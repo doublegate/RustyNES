@@ -71,6 +71,14 @@ class Notices(private val now: () -> Long = SystemClock::elapsedRealtime) {
         if (current === notice) current = waiting.removeFirstOrNull()
     }
 
+    /** [notice] is no longer true: it goes, shown or not. The same said again would be news. */
+    @Synchronized
+    fun withdraw(notice: Notice) {
+        waiting.removeAll { it === notice }
+        reported.removeAll { it.first.same(notice) }
+        done(notice)
+    }
+
     /**
      * Whether [notice] was reported a moment ago. What is tried again in every frame or with
      * every flush is said once, however long it goes on; tried by hand, it is said again.

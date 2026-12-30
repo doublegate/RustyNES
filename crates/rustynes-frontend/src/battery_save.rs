@@ -150,7 +150,11 @@ impl BatteryWrite {
             .as_ref()
             .map_or(Ok(()), |(unit, main)| unit.store(main, write));
         self.stored = (own.is_ok(), unit.is_ok());
-        own.and(unit)
+        let unit = unit.map_err(|e| io::Error::new(e.kind(), format!("the Datach's memory: {e}")));
+        match (own, unit) {
+            (Err(own), Err(unit)) => Err(io::Error::new(own.kind(), format!("{own}; {unit}"))),
+            (own, unit) => own.and(unit),
+        }
     }
 
     /// The file it writes.
@@ -737,6 +741,24 @@ mod tests {
         assert_eq!(play(2, 0x21, 0x22), (0x11, 0xFF));
         assert_eq!(play(1, 0x31, 0x32), (0x21, 0x12));
         assert_eq!(play(2, 0, 0), (0x31, 0x22));
+    }
+
+    /// Neither file can be written: the message has both reasons, and names the shared one.
+    #[test]
+    fn both_failures_of_a_datach_save_are_named() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut nes = datach(1);
+        let mut save = BatterySave::attach(&mut nes, dir.path()).unwrap().unwrap();
+        let unit = shared_save::shared_path(save.path());
+        std::fs::create_dir_all(&unit).unwrap(); // in the way
+        nes.save_data_mut()[..256].fill(1);
+        let alone = save.flush(&mut nes, true).unwrap_err().to_string();
+        assert!(alone.starts_with("the Datach's memory: "), "{alone}");
+        std::fs::create_dir_all(save.path()).unwrap();
+        nes.save_data_mut().fill(2);
+        let both = save.flush(&mut nes, true).unwrap_err().to_string();
+        let (own, shared) = both.split_once("; ").expect("two reasons");
+        assert!(!own.contains("Datach") && shared == alone, "{both}");
     }
 
     /// A write of the shared file that fails is reported once and tried again, and the

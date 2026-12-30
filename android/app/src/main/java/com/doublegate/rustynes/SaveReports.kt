@@ -84,9 +84,29 @@ internal fun isStorageFull(why: Throwable): Boolean =
         "ENOSPC" in text || "EDQUOT" in text || "No space left" in text
     }
 
+/** The notices of one game's saves. One report at a time ([SaveReports] sees to it). */
+internal class SaveNotices(private val notices: Notices, private val game: NoticeGame) {
+    /** Said of saves that are tried again. */
+    private val open = mutableListOf<Notice>()
+
+    /** Tell [report] in the words of [text]. Its end, good or bad, takes back what it ends. */
+    fun tell(report: SaveReport, text: String) {
+        val goesOn = report is SaveReport.NotWritten && !report.over
+        if (!goesOn) {
+            open.forEach(notices::withdraw)
+            open.clear()
+        }
+        val notice = Notice(if (report is SaveReport.NotWritten) NoticeKind.FAILED else NoticeKind.DONE, text, game)
+        if (goesOn) open += notice
+        notices.say(notice)
+    }
+
+    fun failed(text: String) = notices.say(Notice(NoticeKind.FAILED, text, game))
+}
+
 /** The saves' way to the player: one for the app, since a game's last write comes after its end. */
 internal object Saving {
-    private class Told(val context: Context, val notices: Notices, val title: String?)
+    private class Told(val context: Context, val notices: SaveNotices)
 
     private val told = java.util.concurrent.ConcurrentHashMap<String, Told>()
 
@@ -94,13 +114,23 @@ internal object Saving {
 
     /** The game [sha] is opened: what its saves have to tell goes to [notices]. */
     fun begins(context: Context, sha: String, title: String?, notices: Notices) {
-        told[sha] = Told(context.applicationContext, notices, title)
+        // The activity's language, without the activity: up to Android 12 the language chosen in
+        // the app does not reach the application's own context.
+        val texts = context.applicationContext.createConfigurationContext(context.resources.configuration)
+        told[sha] = Told(texts, SaveNotices(notices, NoticeGame(sha, title ?: "ROM")))
         reports.begins(sha)
     }
 
     /** A write of the game itself that the disk drive did not finish. It is not tried again. */
     fun diskRefused(sha: String, why: String) {
-        told[sha]?.run { say(this, sha, NoticeKind.FAILED, context.getString(R.string.save_disk_refused, why)) }
+        told[sha]?.run { notices.failed(context.getString(R.string.save_disk_refused, why)) }
+    }
+
+    /** [text] tells what failed. The Datach's memory comes with its own words from the bridge, which
+     *  also says a row of failures once. */
+    fun failed(sha: String, text: String) {
+        android.util.Log.w("RustyNES", text)
+        told[sha]?.notices?.failed(text)
     }
 
     private fun say(to: Told, report: SaveReport) {
@@ -118,9 +148,6 @@ internal object Saving {
                 }
             }
         }
-        say(to, report.sha, if (report is SaveReport.NotWritten) NoticeKind.FAILED else NoticeKind.DONE, text)
+        to.notices.tell(report, text)
     }
-
-    private fun say(to: Told, sha: String, kind: NoticeKind, text: String) =
-        to.notices.say(Notice(kind, text, NoticeGame(sha, to.title ?: "ROM")))
 }

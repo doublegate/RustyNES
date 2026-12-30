@@ -45,11 +45,19 @@ final class BatterySaver: @unchecked Sendable {
     private let storeShared: () -> String?
     /// Called on the main queue with that reason, once until a store succeeds again.
     private let onTrouble: (String) -> Void
+    /// Called on this saver's queue after each write of the `.sav`, with the error if it failed.
+    private let onWritten: (Error?) -> Void
 
-    init(url: URL, storeShared: @escaping () -> String?, onTrouble: @escaping (String) -> Void) {
+    init(
+        url: URL,
+        storeShared: @escaping () -> String?,
+        onWritten: @escaping (Error?) -> Void,
+        onTrouble: @escaping (String) -> Void
+    ) {
         self.url = url
         self.storeShared = storeShared
         self.onTrouble = onTrouble
+        self.onWritten = onWritten
     }
 
     /// The `.sav` URL for the ROM with SHA-256 `sha`.
@@ -128,8 +136,10 @@ final class BatterySaver: @unchecked Sendable {
             )
             try DurableWrite.write(current, to: url)
             last = current
+            onWritten(nil)
         } catch {
             NSLog("%@", "RustyNES: battery save failed: \(error)")
+            onWritten(error)
         }
     }
 }

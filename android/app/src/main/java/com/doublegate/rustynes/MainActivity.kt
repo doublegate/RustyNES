@@ -814,8 +814,6 @@ private class PreparedRom(
     val filter: Int?,
     val battery: BatterySaver?,
     val batteryNotice: String?,
-    /** v3.8.3: why the Datach's memory cannot be used, if it cannot. */
-    val sharedNotice: String?,
     /** v3.7.0 (`T-RA-HARDCORE-RESUME`) — what happened to the on-background state. */
     val resume: AutoResume = AutoResume.NONE,
 )
@@ -1126,7 +1124,7 @@ private fun prepareRom(
     }
     val notice = attached.notice ?: sharedNotice ?: diskNotice
     val filter = GameConfig.filter(context, sha)
-    return PreparedRom(ctrl, sha, bytes, name, filter, attached.saver, notice, sharedNotice, resume)
+    return PreparedRom(ctrl, sha, bytes, name, filter, attached.saver, notice, resume)
 }
 
 /**
@@ -1159,7 +1157,6 @@ private fun publishRom(
     if (outgoingCtrl != null && outgoingSha != null) {
         keepProgress(outgoingCtrl, { thing, failure -> wroteSave(outgoingSha, thing, failure) }) { RaProgressStore.save(context, outgoingSha, it) }
     }
-    prepared.sharedNotice?.let { showOverGame(context, it) }
     emulator.controller = prepared.ctrl
     emulator.romSha = prepared.sha
     emulator.title = prepared.name
@@ -1246,7 +1243,7 @@ private fun attachBattery(
     sha: String,
 ): AttachedBattery {
     if (!ctrl.hasBattery()) return AttachedBattery(null, null, onFile = false)
-    val saver = BatterySaver(BatteryStore.file(context, sha)) { ctrl.storeMainUnit()?.let { sharedNotSaved(context, it) } }
+    val saver = BatterySaver(BatteryStore.file(context, sha)) { ctrl.storeMainUnit()?.let { why -> Saving.failed(sha, why) } }
     // v3.4.0: the bridge names the sizes the cartridge takes (a board whose
     // save grew still loads its earlier file).
     var onFile = false
@@ -1263,21 +1260,6 @@ private fun attachBattery(
     }
     saver.baseline(ctrl.batteryRam())
     return AttachedBattery(saver, notice, onFile)
-}
-
-/**
- * v3.8.3: the Datach's memory could not be stored, for the first time in a row of tries; the
- * flushes that follow try again. Called on the thread that wrote.
- */
-private fun sharedNotSaved(context: Context, why: String) {
-    android.util.Log.w("RustyNES", why)
-    val app = context.applicationContext
-    android.os.Handler(android.os.Looper.getMainLooper()).post { showOverGame(app, why) }
-}
-
-/** Say [text] where it is seen: the status line is not on the screen while a game runs. */
-private fun showOverGame(context: Context, text: String) {
-    android.widget.Toast.makeText(context, text, android.widget.Toast.LENGTH_LONG).show()
 }
 
 /** Resolve a SAF document's human-readable display name for the recents list. */
@@ -3726,8 +3708,9 @@ private fun EmulatorScreen(
                         // Lua: drain the script's print/log output (cheap when empty).
                         if (scriptLoaded) logLines = ctrl.drainScriptLog()
                     } }
-                    if (ran == null) {
-                        // Another game is taking its place.
+                    if (ran == null || emulator.controller !== ctrl) {
+                        // Another game is taking its place, or it was closed while this frame
+                        // ran: shown now, the frame would stay, and hide the library.
                         delay(5)
                         continue
                     }

@@ -82,6 +82,34 @@ class SaveReportsTest {
         assertFalse(isStorageFull(IOException()))
     }
 
+    /** "The game goes on" is taken back when it does not, and when the save is written. */
+    @Test
+    fun what_is_no_longer_true_goes() {
+        val notices = Notices { 0L }
+        val saves = SaveNotices(notices, NoticeGame("a", "A"))
+        fun shown() = generateSequence { notices.current?.also(notices::done)?.text }.toList()
+        saves.tell(lost("a", BATTERY), "battery, goes on")
+        saves.tell(lost("a", STATE), "state, goes on")
+        saves.tell(lost("a", BATTERY, over = true), "battery, lost")
+        saves.tell(lost("a", STATE, over = true), "state, lost")
+        assertEquals(listOf("battery, lost", "state, lost"), shown())
+        // Not suppressed as a repetition, although it is the same moment.
+        saves.tell(lost("a", BATTERY), "battery, goes on")
+        assertEquals("battery, goes on", notices.current?.text)
+        saves.tell(SaveReport.WrittenAgain("a"), "written")
+        assertEquals("written", notices.current?.text)
+        saves.tell(lost("a", BATTERY), "battery, goes on")
+        assertEquals(listOf("battery, goes on", "written"), shown())
+    }
+
+    /** The last frame of a closed game took the library's place (v3.8.3). */
+    @Test
+    fun a_closed_games_last_frame_is_not_shown() {
+        val app = File("src/main/java/com/doublegate/rustynes/MainActivity.kt").readText()
+        val check = app.indexOf("if (ran == null || emulator.controller !== ctrl) {")
+        assertTrue(check in 0..<app.indexOf("if (producedFrame) {", check))
+    }
+
     /** Each of the four, and each way a game ends, goes through the reports. */
     @Test
     fun no_save_fails_in_silence() {
@@ -96,6 +124,9 @@ class SaveReportsTest {
         assertTrue(close.indexOf("reports::ending") in 0..<close.indexOf("raSaveProgress()"))
         val release = app.substringAfter("fun releaseSaves(").substringBefore("\n    }\n")
         assertTrue(release.indexOf("FdsSaves.close(") in 0..<release.indexOf("reports.ended(sha)"))
+        val reports = File("src/main/java/com/doublegate/rustynes/SaveReports.kt").readText()
+        assertTrue("in the language of the app", "createConfigurationContext(context.resources.configuration)" in reports)
+        assertTrue("the Datach's memory", "ctrl.storeMainUnit()?.let { why -> Saving.failed(sha, why) }" in app)
         assertTrue("Saving.begins(context, prepared.sha, prepared.name, emulator.notices)" in publish)
     }
 }
