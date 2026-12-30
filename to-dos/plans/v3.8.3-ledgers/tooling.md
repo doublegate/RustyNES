@@ -39,8 +39,8 @@ the emulated console moves in any row.
 | `CX-UN-11`, `AG-UN-04`, `T-BENCH-SHIPPED-TELEMETRY`: the `shipped` rows time the HD record, which the programs switch off | medium | real | Off, as in the programs, and a row of its own has it on. Both commits are timed by the newer one's bench | `bench_relative_check-selftest.sh` |
 | `T-CI-BENCH-ZEN5-PLACEMENT` | medium | real | The gate's half: a row that fails twice is decided on six copies of each program, or not at all. The cause needs such a processor at hand | same |
 | `CX-TO-10`: the race benchmark builds without the release's alignment | low | real; what it changes there is not measured | The release's flags | `test_race_bench.py` compares them with `release.yml` |
-| `CX-TO-11`, `T-RACE-BENCH-FOLLOWUPS`: a wait for the lock is counted as playing time | low | real at the start; at the end it is the other way round | Built by the desktop track; it is on that track's branch and lands with it (`desktop.md`) | there |
-| `CX-UN-15`: a race that runs too fast is taken as healthy | low | real | The same, and open until that branch lands | there |
+| `CX-TO-11`, `T-RACE-BENCH-FOLLOWUPS`: a wait for the lock is counted as playing time | low | real at the start; at the end it is the other way round | Done by the desktop track (#857, `desktop.md`) | there |
+| `CX-UN-15`: a race that runs too fast is taken as healthy | low | real | The same (#857) | there |
 | A move of the compiler's pin was timed as a change of the code (the plan's own review) | medium | real | `ab_check.sh` builds both sides with one compiler, or each with its own if asked | `ab_check-selftest.sh` |
 
 ## Tests

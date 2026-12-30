@@ -70,7 +70,7 @@ the rest; no phone and no Mac was used, and the Swift side was read and audited 
 | Item | Reports | Verdict | Why |
 | --- | --- | --- | --- |
 | RetroArch's memory map without the four-screen RAM; a state without an options record | A-P PL-11 | refuted | Both are the documented contract (`docs/libretro/implementation_specifics.md`), and the second has an ABI test, `states_without_a_record_load_and_bad_records_refuse` |
-| Seek and rewind for a spectator, and spectating on phones and in the browser | A-U UN-06 | real as a promise without a ticket | A feature. Ticket `T-NETPLAY-EDGE-CONTROLS` proposed |
+| Seek and rewind for a spectator, and spectating on phones and in the browser | A-U UN-06 | real as a promise without a ticket | A feature. Ticket `T-NETPLAY-EDGE-CONTROLS`, for v3.8.4 |
 | A desktop spectator can miss that the match ended | C-A-U missed 3 | not mine | Desktop |
 
 Not mine, for the other tracks' ledgers: C-U UN-04, UN-05, UN-08, UN-09, UN-11, UN-12, UN-13, UN-15,
@@ -82,4 +82,4 @@ UN-17 the service worker's part stays open under `T-WEB-TOOLS-FOLLOWUPS`); A-C-U
 
 - A Dendy console's sound is made with the NTSC processor clock, so there is 0.9 % too little
   of it for its own frames. It is in the core and changes samples: ticket
-  `T-DENDY-AUDIO-CLOCK` proposed.
+  `T-DENDY-AUDIO-CLOCK`, done in v3.8.3 with emulation epoch 16 (#863).
