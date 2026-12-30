@@ -678,9 +678,16 @@ any Worker and Durable Object request; the kill switch is the stop for that.
 
 ### Deploying it
 
-**v3.8.3 is not deployed by its release.** Its code adds the machine (above) and keeps a
-spectated match for its whole time after the publisher has left. A client of v3.8.3 works
-with the service as it was: that ignores the machine and says none.
+**Live since 2026-12-30: v3.8.3**, version `0ec448f0`, deployed from the release commit
+`8e640e65`; `f2b96b7e` (2026-12-26, #844) is what a rollback returns to. It adds the machine (above) and keeps
+a spectated match for its whole time after the publisher has left. A client of v3.8.3 works with an
+older service too: that ignores the machine and says none.
+
+Before it, all 42 settings in the dashboard equalled `wrangler.jsonc`, but for `RA_USER_AGENT`, which
+names the release. After it, steps 1 to 3 below passed, and so did `edge_live`, one viewer who watches
+a match; a wrong spectate id was answered 400, `/spectate/x` 426 and a `GET` for TURN credentials 405.
+**Not tried live:** a session relayed between two networks, credentials that expire, and the switches
+(step 4).
 
 There is no migration and no secret. The deploy adds the `/challenge` routes, the
 `CHALLENGE_*` vars, and, in the `Budget` class, the methods behind them; the data

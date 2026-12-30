@@ -206,7 +206,7 @@ files that changed afterwards are not in the ladder's console; the gates that bu
 ROMs on both). The last change, to `nsfe.sv`, came after these runs; `nsf-load-gate` and the `nsf`
 scenario ran again with it on both builds. `fds-bios-save-gate`, which saves on real disks with the real BIOS, passed all 16 runs
 on 15 disks. Of the 683 deliberate faults in 20 tables, the rows new or changed since v3.8.2 were
-run, and every one that a gate can catch is caught; the older rows were last run for earlier releases. `VERIFY=1` against this repository's epoch 16, at `710274a9`, reproduced all 367
+run, and every one that a gate can catch is caught; the older rows were last run for earlier releases. `VERIFY=1` at this repository's v3.8.3 release commit, `8e640e65`, reproduced all 367
 stems, 1,724 artifacts, byte for byte.
 Two of v3.8.2's 345 stems moved, both by this repository's corrections: `mapper19n163437` (bit 7
 of the Namco 163's `$5800`) and `fdsenvelope542` (the sound under `$4083` bit 7). 22 are new.
