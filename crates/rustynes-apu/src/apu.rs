@@ -2168,9 +2168,10 @@ impl Apu {
         }
     }
 
-    /// CPU register read (only `$4015` is meaningful).  Reading clears the
-    /// frame IRQ flag.
-    pub fn read_status(&mut self) -> u8 {
+    /// What a read of `$4015` returns now, without its effect on the frame IRQ flag
+    /// (v3.8.4, for a debugger's peek).
+    #[must_use]
+    pub const fn peek_status(&self) -> u8 {
         let mut v = 0u8;
         if self.pulse1.length.active() {
             v |= 0x01;
@@ -2199,6 +2200,13 @@ impl Apu {
         if self.dmc.irq_flag {
             v |= 0x80;
         }
+        v
+    }
+
+    /// CPU register read (only `$4015` is meaningful).  Reading clears the
+    /// frame IRQ flag.
+    pub fn read_status(&mut self) -> u8 {
+        let v = self.peek_status();
         // Reading clears frame IRQ flag (NOT DMC IRQ). The clear is
         // SCHEDULED for a future CPU cycle (1 cycle delta on a "get"
         // cycle, 2 cycles on a "put") and matured by a subsequent

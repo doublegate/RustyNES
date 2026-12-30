@@ -2031,28 +2031,9 @@ impl SystemBus {
                     _ => 0,
                 }
             }
-            0x4015 => {
-                let mut v = 0u8;
-                if self.apu.pulse1_out() != 0 {
-                    v |= 0x01;
-                }
-                if self.apu.pulse2_out() != 0 {
-                    v |= 0x02;
-                }
-                if self.apu.triangle_out() != 0 {
-                    v |= 0x04;
-                }
-                if self.apu.noise_out() != 0 {
-                    v |= 0x08;
-                }
-                if self.apu.frame_irq_pending() {
-                    v |= 0x40;
-                }
-                if self.apu.dmc_irq_pending() {
-                    v |= 0x80;
-                }
-                v
-            }
+            // What the CPU would get (`raw_cpu_read`). Until v3.8.4 the channels' bits
+            // followed their output at that instant, and the DMC had none.
+            0x4015 => (self.apu.peek_status() & 0xDF) | (self.internal_data_bus & 0x20),
             0x4016 => {
                 0x40 | self.peek_port(0) | (u8::from(self.famicom_mic) << 2) | self.tape_bit()
             }
@@ -2826,6 +2807,21 @@ impl SystemBus {
         self.event_bp_mask
     }
 
+    /// v1.4.0 Workstream D (D2) — event-breakpoint write taps. Output-only.
+    #[cfg(feature = "debug-hooks")]
+    const fn note_write_event(&mut self, addr: u16) {
+        // `$4014` starts the OAM DMA, and is an APU / I/O write as well (v3.8.4).
+        if addr == REG_OAM_DMA {
+            self.record_event_break(EventBpKind::OamDma, addr);
+        }
+        match addr {
+            0x2000..=0x3FFF => self.record_event_break(EventBpKind::PpuWrite, addr),
+            0x4000..=0x4017 => self.record_event_break(EventBpKind::ApuWrite, addr),
+            0x4020..=0xFFFF => self.record_event_break(EventBpKind::MapperWrite, addr),
+            _ => {}
+        }
+    }
+
     /// Take the first event-breakpoint hit of the current frame (cleared on
     /// read). The frontend polls this after `run_frame`.
     #[cfg(feature = "debug-hooks")]
@@ -3597,13 +3593,22 @@ impl SystemBus {
         if !self.four_score || self.controllers[port].strobe {
             return self.controllers[port].peek();
         }
-        let idx = self.four_score_idx[port];
+        // The next read advances the chain before it serves (v3.8.4: the peek showed the
+        // place before that, so the wrong pad after every eighth read).
+        let mut idx = self.four_score_idx[port];
+        let mut sig = self.four_score_sig[port];
+        if self.four_score_pending[port] && idx < 24 {
+            if idx >= 16 {
+                sig >>= 1;
+            }
+            idx += 1;
+        }
         if idx < 8 {
             self.controllers[port].peek()
         } else if idx < 16 {
             self.controllers34[port].peek()
         } else if idx < 24 {
-            self.four_score_sig[port] & 1
+            sig & 1
         } else {
             1
         }
@@ -4528,6 +4533,9 @@ impl SystemBus {
                 // `OAMDMA_Aligned = false`, the emergent post-GET realign).
                 let addr = self.apu.dmc_dma_addr();
                 let byte = self.dmc_dma_read(addr, halted_addr);
+                // The category was offered from v1.4.0 and never came until v3.8.4.
+                #[cfg(feature = "debug-hooks")]
+                self.record_event_break(EventBpKind::DmcDma, addr);
                 #[cfg(feature = "irq-timing-trace")]
                 self.set_trace_dma_access(BusAccess::DmaRead, addr, byte);
                 self.apu.complete_dmc_dma(byte);
@@ -5529,10 +5537,12 @@ impl Bus for SystemBus {
         // it: a `$2002` read returning bit 6 set.
         #[cfg(feature = "debug-hooks")]
         if self.event_bp_mask != 0 {
+            // Beside the window's own category, not instead of it, and at every mirror of
+            // the register (v3.8.4).
+            if addr & 0xE007 == 0x2002 && value & 0x40 != 0 {
+                self.record_event_break(EventBpKind::Sprite0Hit, addr);
+            }
             match addr {
-                0x2002 if value & 0x40 != 0 => {
-                    self.record_event_break(EventBpKind::Sprite0Hit, addr);
-                }
                 0x2000..=0x3FFF => self.record_event_break(EventBpKind::PpuRead, addr),
                 0x4000..=0x4017 => self.record_event_break(EventBpKind::ApuRead, addr),
                 0x4020..=0xFFFF => self.record_event_break(EventBpKind::MapperRead, addr),
@@ -5595,17 +5605,9 @@ impl Bus for SystemBus {
                 });
             }
         }
-        // v1.4.0 Workstream D (D2) — event-breakpoint write taps. Output-only.
-        // `$4014` is the OAM-DMA trigger; the rest classify by window.
         #[cfg(feature = "debug-hooks")]
         if self.event_bp_mask != 0 {
-            match addr {
-                0x2000..=0x3FFF => self.record_event_break(EventBpKind::PpuWrite, addr),
-                REG_OAM_DMA => self.record_event_break(EventBpKind::OamDma, addr),
-                0x4000..=0x4017 => self.record_event_break(EventBpKind::ApuWrite, addr),
-                0x4020..=0xFFFF => self.record_event_break(EventBpKind::MapperWrite, addr),
-                _ => {}
-            }
+            self.note_write_event(addr);
         }
         match addr {
             0x0000..=0x1FFF => self.ram[(addr & 0x07FF) as usize] = value,

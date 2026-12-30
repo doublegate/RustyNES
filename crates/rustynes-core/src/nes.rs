@@ -926,9 +926,13 @@ impl Nes {
         }
         self.bus.power_cycle();
         // What the old run did is not this one's history. The accesses of the
-        // reset below are, and stay.
+        // reset below are, and stay. The cycle counter starts again too, so older trace
+        // records would stand in front of earlier cycles (v3.8.4; `Self::trace_since`).
         #[cfg(feature = "debug-hooks")]
-        self.bus.clear_accesses();
+        {
+            self.bus.clear_accesses();
+            self.trace.clear();
+        }
         place(&mut self.bus);
         // Cold-boot path: see comment in `from_rom`.
         self.cpu = Cpu::power_on();
@@ -997,10 +1001,10 @@ impl Nes {
         // before the stop, so it is not reported as a lag frame.
         // v1.4.0 Workstream D (D2) — start each frame with no event-breakpoint
         // hit so the frontend's "first hit of the frame" pause is per-frame.
+        // Also with none armed (v3.8.4): a hit of one that was taken off since is not this
+        // frame's.
         #[cfg(feature = "debug-hooks")]
-        if self.bus.event_breakpoints() != 0 {
-            self.bus.clear_event_break_hit();
-        }
+        self.bus.clear_event_break_hit();
         while !self.bus.take_frame_complete() {
             if self.cpu.is_jammed() {
                 break;
@@ -1106,7 +1110,9 @@ impl Nes {
         // the frontend's hold-F5 UX has somewhere to walk back from.
         // v2.8.0 Phase 3 — run-ahead suppresses the capture for its hidden
         // + visible frames via `set_rewind_capture(false)`.
-        if self.rewind.is_some() && self.rewind_capture_enabled {
+        // A jammed console that stood still through this call has nothing new (v3.8.4): it
+        // filled the ring with one state and pushed out the play before the jam.
+        if self.rewind.is_some() && self.rewind_capture_enabled && self.bus.cycle() != start {
             self.rewind_capture();
         }
         self.bus.framebuffer()
@@ -3754,11 +3760,17 @@ impl Nes {
         // back, and nothing has run yet that the debugger could show.
         #[cfg(feature = "debug-hooks")]
         let breakpoints = core::mem::replace(&mut self.breakpoints_enabled, false);
+        // An event breakpoint would leave its hit behind (v3.8.4).
+        #[cfg(feature = "debug-hooks")]
+        let events = self.bus.event_breakpoints();
+        #[cfg(feature = "debug-hooks")]
+        self.bus.set_event_breakpoints(0);
         let from = self.frame();
         self.run_frame();
         #[cfg(feature = "debug-hooks")]
         {
             self.breakpoints_enabled = breakpoints;
+            self.bus.set_event_breakpoints(events);
         }
         // A jammed console draws no picture to look at the end of.
         if self.frame() != from {
