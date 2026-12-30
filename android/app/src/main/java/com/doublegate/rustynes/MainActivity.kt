@@ -1881,11 +1881,13 @@ private fun EmulatorScreen(
                     recents = withContext(Dispatchers.IO) { RomLibrary.recents(context) }
                     libraryVersion++
                 }.onFailure {
-                    say(NoticeKind.FAILED, "$errPrefix: ${it.message}", game = null)
                     // v2.9.7: an FDS disk with no BIOS stored -- ask for disksys.rom once,
-                    // then load the same disk again (fdsBiosPicker below).
+                    // then load the same disk again (fdsBiosPicker below, which also tells
+                    // what came of it: until then this is a question and not a failure).
                     if (it is MobileException.MissingFdsBios) {
                         pendingFdsRetry = { openRom(uri, name, read, errPrefix) }
+                    } else {
+                        say(NoticeKind.FAILED, "$errPrefix: ${it.message}", game = null)
                     }
                 }
             }
@@ -1936,8 +1938,7 @@ private fun EmulatorScreen(
                 }
             }
         } else {
-            // Cancelled: say what the disk needs and how to supply it, rather
-            // than leave the raw load error showing (CodeRabbit on #577).
+            // Cancelled: say what the disk needs and how to supply it (CodeRabbit on #577).
             say(NoticeKind.FAILED, "FDS disks need the BIOS: load the disk again and choose disksys.rom", game = null)
         }
     }

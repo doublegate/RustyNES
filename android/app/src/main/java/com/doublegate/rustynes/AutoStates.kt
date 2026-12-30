@@ -50,7 +50,7 @@ private fun keepOnce(
     var auto: AutoState? = null
     fun ask(): AutoState? {
         asked = true
-        auto = ctrl.autoState()
+        runCatching { auto = ctrl.autoState() }.onFailure { wrote(SavedThing.STATE, it) }
         return auto
     }
     // Under the saver's lock, as every read of the RAM is (see BatterySaver).
@@ -58,7 +58,7 @@ private fun keepOnce(
         val saved = runCatching { saver.flushIfChanged { ask()?.battery ?: ctrl.batteryRam() } }
         wrote(SavedThing.BATTERY, saved.exceptionOrNull())
     }
-    if (!asked) runCatching { ask() }.onFailure { wrote(SavedThing.STATE, it) }
+    if (!asked) ask()
     val state = auto ?: return false
     val kept = runCatching { store(state) }
     wrote(SavedThing.STATE, kept.exceptionOrNull())

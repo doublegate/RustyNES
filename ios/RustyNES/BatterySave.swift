@@ -43,7 +43,7 @@ final class BatterySaver: @unchecked Sendable {
 
     /// Store the Datach's memory, which has a file of its own (v3.8.3); why not, if not.
     private let storeShared: () -> String?
-    /// Called on the main queue with that reason, once until a store succeeds again.
+    /// Called on this saver's queue with that reason, once until a store succeeds again.
     private let onTrouble: (String) -> Void
     /// Called on this saver's queue after each write of the `.sav`, with the error if it failed,
     /// and without one when the file has all there is.
@@ -127,7 +127,7 @@ final class BatterySaver: @unchecked Sendable {
         guard !disabled else { return }
         if let why = storeShared() {
             NSLog("%@", "RustyNES: \(why)")
-            DispatchQueue.main.async { [onTrouble] in onTrouble(why) }
+            onTrouble(why)
         }
         guard !current.isEmpty else { return }
         guard current != last else {

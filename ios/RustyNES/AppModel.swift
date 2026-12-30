@@ -83,12 +83,19 @@ final class AppModel: ObservableObject {
     /// v3.8.3: tells of the running session's saves that could not be written, and when they are.
     private var saveReports: SaveReports?
 
+    /// The last warning that told of saves which are written now.
+    private var savedAgain: String?
+
     private func makeSaveReports(title: String) -> SaveReports {
         SaveReports(title: title) { [weak self] text, failed in
             // The main queue keeps the order of the writes; tasks need not.
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
-                    if failed { self?.errorMessage = text } else { self?.warningMessage = text }
+                    guard let self else { return }
+                    // "It is saved now" would be shown after the next failure, when it is not.
+                    if self.warningMessage == self.savedAgain { self.warningMessage = nil }
+                    self.savedAgain = failed ? nil : text
+                    if failed { self.errorMessage = text } else { self.warningMessage = text }
                 }
             }
         }
@@ -522,6 +529,12 @@ final class AppModel: ObservableObject {
             return current
         }
         return library.finishMigration(of: identity, from: legacy) ?? current
+    }
+
+    /// The player closed the picker without a file (v3.8.3): say what the disk needs, as on Android.
+    func cancelFdsBios() {
+        pendingFdsEntry = nil
+        errorMessage = "FDS disks need the BIOS: open the disk again and choose disksys.rom."
     }
 
     /// v2.9.7 "Tandem" (plan item 6): store the FDS BIOS the user picked (checked at
@@ -1176,9 +1189,9 @@ final class AppModel: ObservableObject {
         guard let core = emulator, let sha = currentEntry?.sha else { return }
         if let why = core.diskSaveRefusal(closing: closing) {
             NSLog("%@", "RustyNES: the last FDS disk write was not saved: \(why)")
-            errorMessage = String(
+            saveReports?.said(String(
                 format: String(localized: "The game's last write to its disk was not kept: %@"), why
-            )
+            ))
         }
         fdsSaver.flush(
             core, sha: sha, to: AppModel.fdsSaveUrl(forSha: sha), wait: wait,
@@ -1214,7 +1227,7 @@ final class AppModel: ObservableObject {
             url: url,
             storeShared: core.storeMainUnit,
             onWritten: { reports.wrote(.battery, error: $0) },
-            onTrouble: { [weak self] why in Task { @MainActor in self?.errorMessage = why } }
+            onTrouble: { reports.said($0) }
         )
         var notice: String?
         var usable = true

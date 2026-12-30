@@ -19,8 +19,14 @@ internal enum class SavedThing(val notWritten: Int) {
 
 /** One thing to tell of the saves of a session. */
 internal sealed interface SaveReport {
-    /** [over]: the game is closed, and nothing tries again. */
-    data class NotWritten(val thing: SavedThing, val why: Throwable, val over: Boolean) : SaveReport
+    /** It is tried again. */
+    data class NotWritten(val thing: SavedThing, val why: Throwable) : SaveReport
+
+    /** The game is closed and nothing tries again: what was not written, and what else was [said]. */
+    data class Lost(val failed: Map<SavedThing, Throwable>, val said: List<String>) : SaveReport
+
+    /** A failure that comes with its own words. */
+    data class Said(val text: String) : SaveReport
 
     /** All that could not be written before is written now. */
     data object WrittenAgain : SaveReport
@@ -32,26 +38,43 @@ internal sealed interface SaveReport {
  * is full, so a row of failures is said when it begins and when it ends. Until then they went
  * into the system's log alone, and the player learnt of it by the loss.
  *
+ * While the session ends nothing is said, for a later one of its last writes may still go the
+ * other way. Then one report tells how it ended.
+ *
  * Of a session and not of a game: the last writes of one come late, when the same game may be
  * open again. Any thread: the saves are written on several.
  */
 internal class SaveReports(private val tell: (SaveReport) -> Unit) {
     private val failing = LinkedHashMap<SavedThing, Throwable>()
 
+    /** The player was told of a failure, and not yet that it is over. */
+    private var open = false
+
     /** The last writes are under way: what fails now is not tried again. */
     private var ending = false
     private var ended = false
+
+    /** What was [said] while the session ended. */
+    private val held = mutableListOf<String>()
 
     /** A write of [thing] ended, with [failure] or without. After [ended] it changes nothing. */
     @Synchronized
     fun wrote(thing: SavedThing, failure: Throwable?) {
         if (ended) return
-        if (failure != null) {
-            val first = failing.put(thing, failure) == null
-            if (first && !ending) tell(SaveReport.NotWritten(thing, failure, over = false))
-        } else if (failing.remove(thing) != null && failing.isEmpty()) {
-            tell(SaveReport.WrittenAgain)
+        if (failure == null) {
+            failing.remove(thing)
+            if (!ending) tellIfWritten()
+        } else if (failing.put(thing, failure) == null && !ending) {
+            open = true
+            tell(SaveReport.NotWritten(thing, failure))
         }
+    }
+
+    /** A failure in its own [words], which no later write makes good. */
+    @Synchronized
+    fun said(words: String) {
+        if (ended) return
+        if (ending) held += words else tell(SaveReport.Said(words))
     }
 
     /** The last writes come now. Then [ended]. */
@@ -63,9 +86,15 @@ internal class SaveReports(private val tell: (SaveReport) -> Unit) {
     /** They are done. What is not written by now is lost. */
     @Synchronized
     fun ended() {
+        if (ended) return
         ended = true
-        failing.forEach { (thing, why) -> tell(SaveReport.NotWritten(thing, why, over = true)) }
-        failing.clear()
+        if (failing.isEmpty() && held.isEmpty()) tellIfWritten() else tell(SaveReport.Lost(failing.toMap(), held.toList()))
+    }
+
+    private fun tellIfWritten() {
+        if (!open || failing.isNotEmpty()) return
+        open = false
+        tell(SaveReport.WrittenAgain)
     }
 }
 
@@ -78,22 +107,22 @@ internal fun isStorageFull(why: Throwable): Boolean =
 
 /** The notices of one session's saves. One report at a time ([SaveReports] sees to it). */
 internal class SaveNotices(private val notices: Notices, private val game: NoticeGame) {
-    /** Said of saves that are tried again. */
+    /** Said of the saves, and true until the next report turns it. */
     private val open = mutableListOf<Notice>()
 
-    /** Tell [report] in the words of [text]. Its end, good or bad, takes back what it ends. */
+    /** Tell [report] in the words of [text]. It takes back what is no longer true. */
     fun tell(report: SaveReport, text: String) {
-        val goesOn = report is SaveReport.NotWritten && !report.over
-        if (!goesOn) {
-            open.forEach(notices::withdraw)
-            open.clear()
+        val kind = if (report is SaveReport.WrittenAgain) NoticeKind.DONE else NoticeKind.FAILED
+        val notice = Notice(kind, text, game, from = this)
+        if (report !is SaveReport.Said) {
+            // Another save that fails leaves the first one's failure as it is.
+            val stale = open.filter { report !is SaveReport.NotWritten || it.kind == NoticeKind.DONE }
+            stale.forEach(notices::withdraw)
+            open -= stale.toSet()
+            if (report !is SaveReport.Lost) open += notice
         }
-        val notice = Notice(if (report is SaveReport.NotWritten) NoticeKind.FAILED else NoticeKind.DONE, text, game, from = this)
-        if (goesOn) open += notice
         notices.say(notice)
     }
-
-    fun failed(text: String) = notices.say(Notice(NoticeKind.FAILED, text, game, from = this))
 }
 
 /** The way from the saves of one session of [game] to the player. It goes with the session. */
@@ -115,25 +144,33 @@ internal class SaveSession(context: Context, val game: NoticeGame, notices: Noti
     fun ended() = reports.ended()
 
     /** A write of the game itself that the disk drive did not finish. It is not tried again. */
-    fun diskRefused(why: String) = told.failed(texts.getString(R.string.save_disk_refused, why))
+    fun diskRefused(why: String) = reports.said(texts.getString(R.string.save_disk_refused, why))
 
     /** [text] tells what failed. The Datach's memory comes with its own words from the bridge, which
      *  also says a row of failures once. */
     fun failed(text: String) {
         android.util.Log.w("RustyNES", text)
-        told.failed(text)
+        reports.said(text)
     }
 
     private fun words(report: SaveReport): String = when (report) {
         is SaveReport.WrittenAgain -> texts.getString(R.string.save_written_again)
-        is SaveReport.NotWritten -> {
-            val why = if (isStorageFull(report.why)) {
-                texts.getString(R.string.save_storage_full)
-            } else {
-                report.why.message ?: report.why.javaClass.simpleName
-            }
-            val sentence = if (report.over) R.string.save_lost else R.string.save_goes_on
-            texts.getString(sentence, texts.getString(report.thing.notWritten), why)
-        }
+        is SaveReport.Said -> report.text
+        is SaveReport.NotWritten ->
+            texts.getString(R.string.save_goes_on, texts.getString(report.thing.notWritten), reason(report.why))
+        is SaveReport.Lost -> texts.getString(
+            R.string.save_lost,
+            lossOf(report.failed.map { (thing, why) -> texts.getString(thing.notWritten) to reason(why) }, report.said),
+        )
     }
+
+    private fun reason(why: Throwable): String =
+        if (isStorageFull(why)) texts.getString(R.string.save_storage_full) else why.message ?: why.javaClass.simpleName
+}
+
+/** What a session lost, as one text without its last stop: what [failed] with its reasons, and what was [said]. */
+internal fun lossOf(failed: List<Pair<String, String>>, said: List<String>): String {
+    val reasons = failed.map { it.second }.distinct().joinToString("; ")
+    val saves = if (failed.isEmpty()) emptyList() else listOf(failed.joinToString(". ") { it.first } + ": $reasons")
+    return (saves + said).joinToString(". ") { it.trimEnd('.') }
 }

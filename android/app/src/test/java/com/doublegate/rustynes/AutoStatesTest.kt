@@ -142,6 +142,13 @@ class AutoStatesTest {
         assertEquals(listOf(SavedThing.BATTERY, SavedThing.STATE), failures)
         // The end of a row of failures is known by the writes that went well.
         assertEquals(listOf(SavedThing.STATE), written)
+        // A state that cannot be taken does not keep the save from being written.
+        failures.clear()
+        val file = tmp.newFile("still.sav")
+        val refuses = bridge("autoState" to { throw IllegalStateException("no state") }, "batteryRam" to { byteArrayOf(7) })
+        assertFalse(keepAutoState(refuses, saver(file), ::count) {})
+        assertArrayEquals(byteArrayOf(7), file.readBytes())
+        assertEquals(listOf(SavedThing.STATE), failures)
     }
 
     @Test

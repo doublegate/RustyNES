@@ -41,9 +41,14 @@ final class SaveReports: @unchecked Sendable {
     private let lock = NSLock()
     /// In the order of their first failure.
     private var failing: [(thing: Thing, error: Error)] = []
-    /// The last writes are under way: what fails now is not tried again.
+    /// The player was told of a failure, and not yet that it is over.
+    private var isOpen = false
+    /// The last writes are under way: what fails now is not tried again. Nothing is told until
+    /// `ended`, for a later one of them may still go the other way.
     private var isEnding = false
     private var hasEnded = false
+    /// What was `said` while the session ended.
+    private var held: [String] = []
 
     /// `title`: what the player knows the game by.
     init(title: String, tell: @escaping @Sendable (String, Bool) -> Void) {
@@ -63,13 +68,24 @@ final class SaveReports: @unchecked Sendable {
                 return
             }
             failing.append((thing, error))
-            if !isEnding { tellFailure(thing, error) }
+            guard !isEnding else { return }
+            isOpen = true
+            let goesOn = String(
+                localized: "RustyNES will try again. If you close the game before that works, new progress is lost."
+            )
+            tell("\(title): \(thing.notWritten) (\(Self.reason(error))). \(goesOn)", true)
         } else if let known {
             failing.remove(at: known)
-            if failing.isEmpty {
-                tell("\(title): " + String(localized: "What could not be saved before is saved now."), false)
-            }
+            if !isEnding { tellIfWritten() }
         }
+    }
+
+    /// A failure in its own words, which no later write makes good.
+    func said(_ words: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard !hasEnded else { return }
+        if isEnding { held.append(words) } else { tell("\(title): \(words)", true) }
     }
 
     /// The last writes come now. Then `ended`.
@@ -79,23 +95,40 @@ final class SaveReports: @unchecked Sendable {
         isEnding = true
     }
 
-    /// They are done. What is not written by now is lost.
+    /// They are done, and one text tells how it ended. What is not written by now is lost.
     func ended() {
         lock.lock()
         defer { lock.unlock() }
+        guard !hasEnded else { return }
         hasEnded = true
-        for failure in failing { tellFailure(failure.thing, failure.error) }
-        failing = []
+        if failing.isEmpty, held.isEmpty {
+            tellIfWritten()
+            return
+        }
+        var parts = held
+        if !failing.isEmpty {
+            var reasons: [String] = []
+            for failure in failing {
+                let why = Self.reason(failure.error)
+                if !reasons.contains(why) { reasons.append(why) }
+            }
+            let things = failing.map { $0.thing.notWritten }.joined(separator: ". ")
+            parts.insert("\(things) (\(reasons.joined(separator: "; ")))", at: 0)
+        }
+        let lost = parts.map { $0.hasSuffix(".") ? String($0.dropLast()) : $0 }.joined(separator: ". ")
+        tell("\(title): \(lost). " + String(localized: "The game is closed, and the new progress is lost."), true)
     }
 
-    private func tellFailure(_ thing: Thing, _ error: Error) {
-        let why = Self.isStorageFull(error)
+    private func tellIfWritten() {
+        guard isOpen, failing.isEmpty else { return }
+        isOpen = false
+        tell("\(title): " + String(localized: "What could not be saved before is saved now."), false)
+    }
+
+    private static func reason(_ error: Error) -> String {
+        isStorageFull(error)
             ? String(localized: "the storage is full, please free some space")
             : error.localizedDescription
-        let follows = hasEnded
-            ? String(localized: "The game is closed, and the new progress is lost.")
-            : String(localized: "RustyNES will try again. If you close the game before that works, new progress is lost.")
-        tell("\(title): \(thing.notWritten) (\(why)). \(follows)", true)
     }
 
     /// Whether a write failed for want of room, which the player can do something about.
