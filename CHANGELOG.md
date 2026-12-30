@@ -92,7 +92,7 @@ a netplay host on v3.8.1 or earlier sees a time-out instead: that version does n
 - **Phones:** netplay for three and four players, on a local network or by address. Nobody has tried
   it on devices yet.
 - **Online races** say which cartridge board they are for, and a copy of the game with another
-  header is told before the start (once the online service is updated). For that the service gets a
+  header is told before the start. The online service has done this since 2026-12-30. For that it gets a
   fingerprint of the board and region ([PRIVACY.md](PRIVACY.md)).
 - NSF2: the timer interrupt, an INIT routine that keeps running, and tunes without a PLAY routine.
 - VRC6: every banking style of `$B003`, with nametables from CHR-ROM. The licensed games use one
@@ -127,8 +127,9 @@ Measured on one quiet desktop against v3.8.2, twice each
 - The core as RetroArch runs it takes 0.0 to 1.7 % more time a frame. A turn of the desktop program
   takes between 1.6 % less and 0.3 % more on the bench, and a frame 2.5 to 3.6 % more in the running
   program without load.
-- The Linux download is built with a profile of the emulator where that build passes its three
-  checks at the release. In two trial runs it was 16 to 22 % faster than the plain build.
+- The Linux download is built with a profile of the emulator: the release run chose that build. The
+  emulator was 20 % (`nestest`) and 10 % (`flowing_palette`) faster than in the plain build there, and 16
+  to 22 % in two trial runs, timed in the training program of the same build.
 
 ### Verification
 
@@ -352,9 +353,9 @@ Measured on one quiet desktop against v3.8.2, twice each
 - **Ladders:** 424 passed, 0 failed, 2 expected failures on the die (Lite), and 531, 0 and 8 off it, no
   gate skipped; v3.8.2 had 412 / 0 / 2 and 510 / 0 / 7. One off-die gate failed in the run, against a
   reference file from before this emulator's epoch 16, and passes against the new one. The ladders ran
-  before the last four RTL files changed. Those are not in the console that the ladder runs; the gates that
-  build them ran again, on both builds. The last change of all, to `nsfe.sv`, came after the runs of the whole
-  core; its own gate and the music scenario ran again with it. The core is held to
+  before the last four RTL files changed. Those are not in the console that the ladder runs; the gate of
+  the whole core builds them, and passed on the final RTL: 25 of 25 scenario runs on the die, 33 of 33 off it.
+  The core is held to
   367 golden stems, 1,724 artifacts, and `VERIFY=1` made them again byte for byte. Two of v3.8.2's 345
   stems moved, both with the epoch, and 22 are new.
 - **Bitstreams**, build date 261230. Headline: Fitter seed 1, +0.387 / +0.115 ns setup / hold,

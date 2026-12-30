@@ -2025,10 +2025,10 @@ starting another game while "Saving..." shows).
 |---|---|---|
 | Co-simulation ladder, on-die (`RustyNES_Lite`), passed / failed / expected failures | 412 / 0 / 2 | **424 / 0 / 2** |
 | Co-simulation ladder, off-die (`RustyNES`, `USE_SDRAM=1`) | 510 / 0 / 7 | **531 / 0 / 8** |
-| Gates in those totals run apart from the main run | none, and none skipped | one off-die gate, which failed against a golden from before epoch 16 and passes against the new one; none skipped. The four RTL files that changed after the ladders are not in their console; the gates that build them ran again, after the last change (`nsfe.sv`) those for music files |
+| Gates in those totals run apart from the main run | none, and none skipped | one off-die gate, which failed against a golden from before epoch 16 and passes against the new one; none skipped. The four RTL files that changed after the ladders are not in their console; `emu-hps-gate` builds them, and passed on the final RTL: 25 of 25 scenario runs on the die, 33 of 33 off it |
 | Mutants | 550 rows in 17 tables, all caught | **683 rows in 20 tables.** The rows new or changed since v3.8.2 were run, and every one that a gate can catch is caught; those marked equivalent stand in the tables with the reason. The older rows were last run for earlier releases: the whole list was not run for v3.8.3 |
 | Disk System saves with the real BIOS | 16 runs on 15 disks, 0 failed, in each of the two simulated memory configurations | **16 runs on 15 disks, 0 failed**, on the final RTL; of the shipped builds only the headline one runs disks |
-| Golden reproduction (`VERIFY=1`) | 345 of 345 stems, 1,613 artifacts | **367 of 367 stems, 1,724 artifacts**, of this emulator's epoch 16, at `710274a9`; the sibling's v3.8.3 release moves its pin from there to this repository's v3.8.3 release commit |
+| Golden reproduction (`VERIFY=1`) | 345 of 345 stems, 1,613 artifacts | **367 of 367 stems, 1,724 artifacts**, of this emulator's epoch 16, at the v3.8.3 release commit `8e640e65`, which the sibling's v3.8.3 release pins |
 | Bitstreams | BUILD_DATE 261226: headline seed 8, +0.327 / +0.116 ns, 28,481 ALMs, 197 M10K, 52 DSP, md5 `60d72f16…`; Lite seed 10, +0.279 / +0.117 ns, 24,274 ALMs, 476 M10K, 37 DSP, md5 `d4d2ee21…` | BUILD_DATE 261230, each compiled twice to the same bytes: headline seed 1, +0.387 / +0.115 ns, 28,779 ALMs, 197 M10K, 52 DSP, md5 `ad15fea0…`; Lite seed 8, +0.270 / +0.109 ns, 24,841 ALMs, 476 M10K, 37 DSP, md5 `f283d2e6…` |
 
 Update this table at each sibling release from the sibling's README, not from
