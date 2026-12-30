@@ -1193,9 +1193,11 @@ in no save file (`Mmc1::with_one_battery_chip`).
   and leaves it alone; give it the kept copy.
 - **libretro** goes on showing the frontend 16 KiB. RetroArch loads a `.srm` by copying its
   start into the buffer, so with 8 KiB asked for, bank 0's half of an older file would have
-  gone into the save. Bank 0's half of the `.srm` is written and not read. A shorter `.srm`,
-  8 KiB from another program, goes into bank 1: the core marks that bank before the load and
-  sees whether the file reached it (`two_chips.rs`).
+  gone into the save. The 16 KiB are a buffer of the core's, zeros and then the save, and
+  bank 0's bytes never get there: with them, the file of an SZROM game that has saved nothing
+  looked like one of v3.8.2, whose first half is the save. A shorter `.srm`, 8 KiB from another
+  program, goes into bank 1: the core marks the second half before the load and sees whether
+  the file reached it (`two_chips.rs`).
 - **Save states** of before load. An SZROM's has the state version 3 now; one of version 2
   gives both banks what bank 0 had, which is what its program saw in both.
 

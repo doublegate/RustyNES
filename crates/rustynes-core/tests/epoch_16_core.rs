@@ -73,9 +73,15 @@ fn an_interrupt_latched_before_reset_is_gone() {
 /// The mode of the frame counter is written again by Reset, and a state holds which it was.
 #[test]
 fn a_loaded_state_resets_as_the_machine_it_is_of() {
-    // LDX $00; BNE +7; INC $00; LDA #$80; STA $4017; JMP *: once, for RAM outlives a Reset.
+    for value in [0x00, 0x40, 0x80, 0xC0] {
+        resets_as_the_machine_that_wrote(value);
+    }
+}
+
+fn resets_as_the_machine_that_wrote(value: u8) {
+    // LDX $00; BNE +7; INC $00; LDA #value; STA $4017; JMP *: once, for RAM outlives a Reset.
     let main: &[u8] = &[
-        0xA6, 0x00, 0xD0, 0x07, 0xE6, 0x00, 0xA9, 0x80, 0x8D, 0x17, 0x40, 0x4C, 0x0B, 0xE0,
+        0xA6, 0x00, 0xD0, 0x07, 0xE6, 0x00, 0xA9, value, 0x8D, 0x17, 0x40, 0x4C, 0x0B, 0xE0,
     ];
     let image = rom(0, &[(0, main)], [0xE000; 3]);
     let mut nes = Nes::from_rom(&image).expect("NROM");
@@ -88,13 +94,15 @@ fn a_loaded_state_resets_as_the_machine_it_is_of() {
         nes.reset();
     }
     assert!(nes.snapshot() == other.snapshot());
-    // Five steps have no interrupt: the flag tells the two sequences apart. (The program
-    // does not write $4017 again.)
+    // Five steps have no interrupt: the flag tells the two sequences apart. Reset writes the
+    // mode again and not the inhibit bit, so $40 has its interrupt back, in both machines
+    // (blargg's `4017_timing` needs that). The program does not write $4017 again.
+    let flag = if value & 0x80 == 0 { 0x40 } else { 0 };
     for nes in [&mut nes, &mut other] {
         for _ in 0..3 {
             nes.run_frame();
         }
-        assert_eq!(nes.cpu_bus_peek(0x4015) & 0x40, 0);
+        assert_eq!(nes.cpu_bus_peek(0x4015) & 0x40, flag, "{value:#04x}");
     }
 }
 
@@ -288,15 +296,19 @@ fn an_overclocked_cabinet_finishes_its_frames() {
         half[0x7FFD] = 0x80;
         half[0x7FFF] = 0x80;
     }
-    let mut dual = VsDualSystem::from_rom(&image).expect("a cabinet");
-    dual.main_mut().set_cpu_overclock(4);
-    dual.main_mut().set_extra_scanlines(80);
-    dual.sub_mut().set_cpu_overclock(4);
-    dual.sub_mut().set_extra_scanlines(80);
-    dual.run_frame();
-    for _ in 0..3 {
-        let frame = dual.main().frame();
+    // The two are set one by one, so they may differ too.
+    for (main, sub) in [(4, 4), (1, 4), (4, 1)] {
+        let mut dual = VsDualSystem::from_rom(&image).expect("a cabinet");
+        dual.main_mut().set_cpu_overclock(main);
+        dual.main_mut().set_extra_scanlines(80);
+        dual.sub_mut().set_cpu_overclock(sub);
+        dual.sub_mut().set_extra_scanlines(80);
         dual.run_frame();
-        assert_eq!(dual.main().frame(), frame + 1);
+        for _ in 0..3 {
+            let frame = dual.main().frame();
+            dual.run_frame();
+            assert_eq!(dual.main().frame(), frame + 1, "{main}, {sub}");
+            assert!(dual.sub().frame() > frame, "{main}, {sub}");
+        }
     }
 }

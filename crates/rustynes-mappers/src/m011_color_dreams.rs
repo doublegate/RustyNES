@@ -183,13 +183,9 @@ impl Mapper for ColorDreams {
             // (on mapper 144 the CPU's D0 never pulls the ROM's down).
             let conflict = self.cpu_read(addr);
             let v = match self.conflict {
-                BusConflict::And => value,
-                BusConflict::RomWinsD0 => value | 0x01,
+                BusConflict::And => value & conflict,
+                BusConflict::RomWinsD0 => (value | 0x01) & conflict,
                 BusConflict::None => value,
-            } & if self.conflict == BusConflict::None {
-                0xFF
-            } else {
-                conflict
             };
             self.prg_bank = v & 0x03;
             self.chr_bank = (v >> 4) & 0x0F;

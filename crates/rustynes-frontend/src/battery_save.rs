@@ -223,7 +223,7 @@ impl BatterySave {
         // is kept as it was.
         let mut longest = expected;
         if let Some(longer) = nes.longer_save_len() {
-            longest = longer;
+            longest = expected.max(longer);
             let write = crate::atomic_write::write_atomic;
             if let Err(e) = longer_save::keep(&path, longer, write) {
                 return Err(AttachError::NotCopied(path, e));

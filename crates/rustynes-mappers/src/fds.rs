@@ -839,7 +839,8 @@ fn qd_side(qd: &[u8]) -> Option<Box<[u8]>> {
             return None;
         }
         side.extend_from_slice(block);
-        pos += len + 2;
+        // The image may end before a last CRC, or in it.
+        pos = (pos + len + 2).min(qd.len());
     }
     side.resize(FDS_SIDE_LEN, 0);
     Some(side.into_boxed_slice())
@@ -3861,6 +3862,46 @@ mod tests {
         let disk = parse_fds(&bytes).unwrap();
         assert_eq!(disk.side_count(), 1);
         assert_eq!(disk.side(0).len(), FDS_SIDE_LEN);
+    }
+
+    /// A QD side's last block may end anywhere in the image's last bytes, with room for its
+    /// CRC, for half of it or for none, or run past the end (review on #863: the first two
+    /// after the last byte were a panic).
+    #[test]
+    fn a_qd_side_may_end_inside_a_block_or_its_crc() {
+        let mut start = Vec::new();
+        for block in [
+            [SIDE_SIGNATURE, &[0x5A; 41]].concat(),
+            vec![0x02, 1],
+            [&[0x03][..], &[0; 15]].concat(),
+        ] {
+            assert_eq!(fds_block_len(&block, &mut None), Some(block.len()));
+            start.extend_from_slice(&block);
+            start.extend(fds_block_crc(WIRE_START_MARK, &block).to_le_bytes());
+        }
+        // Behind the header of the one file: how many bytes its data has at most.
+        let header = start.len() - 18;
+        let room = QD_SIDE_LEN - start.len() - 1;
+        for size in room - 40..=room + 2 {
+            let mut qd = start.clone();
+            qd[header + 13..header + 15]
+                .copy_from_slice(&u16::try_from(size).unwrap().to_le_bytes());
+            qd.push(0x04);
+            qd.resize(QD_SIDE_LEN, 0xC3);
+            let disk = parse_fds(&qd).unwrap();
+            let side = disk.side(0);
+            // The blocks without their CRCs, up to what a side holds.
+            assert_eq!(side.len(), FDS_SIDE_LEN, "{size}");
+            assert_eq!((side[56], side[58]), (0x02, 0x03), "{size}");
+            let whole = size <= room;
+            assert_eq!(
+                side[74] == 0x04,
+                whole,
+                "{size}: the block is whole or not there"
+            );
+            let last = (75 + size).min(FDS_SIDE_LEN) - 1;
+            assert_eq!(side[last] == 0xC3, whole, "{size}");
+        }
     }
 
     #[test]

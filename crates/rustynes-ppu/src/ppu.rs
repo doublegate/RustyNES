@@ -2585,7 +2585,9 @@ impl Ppu {
     }
 
     /// Pixel `at` of the picture as a light gun sees it: in the colours of the chip,
-    /// whatever palette the player looks at it through (v3.8.3). A palette file that is
+    /// whatever palette the player looks at it through (v3.8.3). In the frame after a load
+    /// under a palette file that gives two of the chip's colours the same one, it may be the
+    /// other of the two ([`Self::index_the_picture`]). A palette file that is
     /// dark or bright throughout decided whether a gun saw light, and a movie recorded
     /// without it played differently with it.
     #[must_use]

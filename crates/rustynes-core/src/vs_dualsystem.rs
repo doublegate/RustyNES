@@ -278,7 +278,10 @@ impl VsDualSystem {
         let start_cycle = self.main.cycle();
         // As many cycles more as the overclock fits into a frame, as in `Nes::run_frame`
         // (v3.8.3; a frame of an overclocked cabinet was cut off).
-        let budget = MAX_CYCLES_PER_FRAME * u64::from(self.main.cpu_overclock());
+        // The faster of the two decides: the sub console has to reach both the main one's
+        // cycle and its frame.
+        let faster = self.main.cpu_overclock().max(self.sub.cpu_overclock());
+        let budget = MAX_CYCLES_PER_FRAME * u64::from(faster);
         // A sub console far behind catches up over several calls (v3.8.3): one that had
         // jammed for a minute and was reset would otherwise run that minute in this one,
         // and a damaged state could ask for any time at all. In step, it runs a fifth of

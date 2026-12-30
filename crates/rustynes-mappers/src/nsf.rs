@@ -249,8 +249,10 @@ pub fn parse_nsf(bytes: &[u8]) -> Result<Nsf, MapperError> {
     }
 
     let mut prg: Vec<u8> = bytes[NSF_HEADER_LEN..].to_vec();
-    // "24-bit length of the NSF program data, allowing metadata to follow the data"; "if
-    // the file version is 1, any flags in byte $7C should be ignored".
+    // "If the file version is 1, any flags in byte $7C should be ignored" (NSF2 page). Not so
+    // the length behind it, which the page of version 1 has as well: "24-bit length of
+    // contained program data. If 0, all data until end of file is part of the program", for
+    // metadata "in a backward compatible way".
     let nsf2 = if bytes[0x05] >= 2 {
         bytes[0x7C] & NSF2_FEATURES
     } else {
@@ -579,6 +581,9 @@ pub struct NsfMapper {
     /// gathers from call to call.
     play_period: u64,
     play_phase: u64,
+    /// [`Self::play_period`] in v3.8.2, which did not read an `NSFe`'s RATE. Its states are
+    /// checked against it.
+    play_period_v3: u64,
     /// `init` has returned ([`REG_START`]); no `play` is due before.
     play_started: bool,
     /// A `play` is due ([`REG_DUE`]).
@@ -652,6 +657,11 @@ impl NsfMapper {
             irq_vector: [0; 2],
             play_period: u64::from(nsf.effective_speed_us()) * u64::from(nsf.cpu_hz()),
             play_phase: 0,
+            play_period_v3: u64::from(match nsf.legacy_speed_us {
+                Some(_) if nsf.pal => PAL_STD_SPEED_US,
+                Some(_) => NTSC_STD_SPEED_US,
+                None => nsf.effective_speed_us(),
+            }) * u64::from(nsf.cpu_hz()),
             play_started: false,
             play_due: false,
             play_again: false,
@@ -1483,6 +1493,11 @@ impl NsfMapper {
         let fds_banked = self.bankswitched && self.fds_image.is_some();
         // Of v3.8.2 or before: the tune was played as one of version 1 is, and goes on so.
         let nsf2 = if flags & 0x40 != 0 { self.nsf2_file } else { 0 };
+        let period = if data[0] == 3 {
+            self.play_period_v3
+        } else {
+            self.play_period
+        };
         let possible = flags & 0x80 == 0
             && (flags & 0x40 == 0 || (data[0] == 4 && self.nsf2_file != 0))
             && !(due && nsf2 & NSF2_NO_PLAY != 0)
@@ -1493,7 +1508,7 @@ impl NsfMapper {
             && !(legacy && (self.pal || started))
             && (started || !due)
             && !(irq && old_period.is_none())
-            && play_phase < if started { self.play_period } else { 1 }
+            && play_phase < if started { period } else { 1 }
             && legacy_counter < old_period.unwrap_or(1);
         if !possible {
             return Err(MapperError::Invalid(format!(
@@ -1516,7 +1531,7 @@ impl NsfMapper {
         };
         let ram_len = self.fds_image.as_ref().map_or(0, |_| self.prg.len());
         if ram.len() != ram_len {
-            return Err(short(chips_at + used + ram_len));
+            return Err(short(data.len() - ram.len() + ram_len));
         }
         self.wram.copy_from_slice(&data[10..STATE_V1_LEN]);
         self.fds_banks = fds_banks.map(Result::ok);
@@ -1532,7 +1547,8 @@ impl NsfMapper {
         self.irq_vector = [v0, v1];
         self.legacy = legacy;
         self.irq_pending = irq;
-        self.play_phase = play_phase;
+        // Of an old state it may be past the file's own period.
+        self.play_phase = play_phase % self.play_period;
         self.legacy_counter = legacy_counter;
         self.exp_audio = exp;
         if self.fds_image.is_some() {
@@ -1727,15 +1743,31 @@ mod tests {
         assert_eq!(parse_nsf(&f).unwrap().nsf2, 0, "version 1");
         f[0x05] = 2;
         assert_eq!(parse_nsf(&f).unwrap().nsf2, NSF2_FEATURES);
-        assert_eq!(parse_nsf(&f).unwrap().prg.len(), 12);
-        f[0x7D] = 4;
-        assert_eq!(parse_nsf(&f).unwrap().prg.len(), 4);
-        f[0x7D] = 0xFF;
-        assert_eq!(
-            parse_nsf(&f).unwrap().prg.len(),
-            12,
-            "no more than there is"
-        );
+        // The length counts in both versions, unlike the flags.
+        for version in [1, 2] {
+            f[0x05] = version;
+            for (length, kept) in [(0, 12), (4, 4), (12, 12), (0xFF, 12)] {
+                f[0x7D] = length;
+                let nsf = parse_nsf(&f).unwrap();
+                assert_eq!(nsf.prg.len(), kept, "version {version}, {length}");
+            }
+        }
+    }
+
+    /// A state of the wrong length is told the right one, NSF2's timer included.
+    #[test]
+    fn a_state_of_an_nsf2_tune_has_one_length() {
+        let mut f = synth_nsf();
+        (f[0x05], f[0x7C]) = (2, NSF2_FEATURES);
+        let mut m = NsfMapper::new(&parse_nsf(&f).expect("valid nsf"));
+        let mut state = m.save_state();
+        m.load_state(&state).expect("its own");
+        let right = state.len();
+        state.push(0);
+        assert!(matches!(
+            m.load_state(&state),
+            Err(MapperError::WrongLength { expected, got }) if expected == right && got == right + 1
+        ));
     }
 
     /// v3.8.3: a state of v3.8.2 goes on as the tune was played then, and the next song
@@ -2443,6 +2475,39 @@ mod tests {
         ]);
         let m = NsfMapper::new(&parse_nsf(&file).unwrap());
         assert_eq!(m.play_period, 5003 * u64::from(NTSC_CPU_HZ));
+    }
+
+    /// v3.8.2 did not read RATE and counted to the console's own period. Its states load at
+    /// whatever cycle they were taken, and the tune goes on at its own speed (review on
+    /// #863). A count that no version could have is refused.
+    #[test]
+    fn a_v3_8_2_state_of_an_nsfe_with_a_rate_loads() {
+        let hz = u64::from(NTSC_CPU_HZ);
+        let old = u64::from(NTSC_STD_SPEED_US) * hz;
+        for rate in [5003u16, 40_000] {
+            let file = nsfe_of(&[
+                (b"INFO", &nsfe_info(0)),
+                (b"DATA", &[0x60; 8]),
+                (b"RATE", &rate.to_le_bytes()),
+            ]);
+            let period = u64::from(rate) * hz;
+            let at = STATE_V1_LEN + 2;
+            // `None`: refused; else the count the player goes on from.
+            let load = |version: u8, count: u64| {
+                let mut m = NsfMapper::new(&parse_nsf(&file).unwrap());
+                let mut state = m.save_state();
+                state[0] = version;
+                state[at] |= 1;
+                state[at + 1..at + 9].copy_from_slice(&count.to_le_bytes());
+                m.load_state(&state).ok().map(|()| m.play_phase)
+            };
+            for count in [0, 1_000_000, 10_000_000_000, old - 1] {
+                assert_eq!(load(3, count), Some(count % period), "{rate}, {count}");
+            }
+            assert_eq!(load(3, old), None, "{rate}");
+            assert_eq!(load(4, period - 1), Some(period - 1), "{rate}");
+            assert_eq!(load(4, period), None, "{rate}");
+        }
     }
 
     /// "If the bank chunk is present, this `NSFe` should use bankswitching", whatever is

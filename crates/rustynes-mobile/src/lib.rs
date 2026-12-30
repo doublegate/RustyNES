@@ -2035,8 +2035,9 @@ impl NesController {
             });
         }
         if g.nes.longer_save_len() == Some(bytes.len())
-            && let Some(why) = g.longer_not_kept.take()
+            && let Some(why) = g.longer_not_kept.clone()
         {
+            // It stays refused until a copy is there: a host may ask twice.
             drop(g);
             return Err(MobileError::Battery {
                 reason: format!("a save of an earlier version could not be copied: {why}"),
@@ -4938,15 +4939,17 @@ mod tests {
             std::fs::write(name, [0]).unwrap();
         }
         ctrl.keep_longer_save(path.display().to_string());
-        let refused = ctrl.load_battery_ram(both.clone());
+        // Asking again changes nothing (review on #863).
+        let refused = [0; 2].map(|_| ctrl.load_battery_ram(both.clone()).is_err());
+        let empty = ctrl.battery_ram();
         for name in names {
             let _ = std::fs::remove_file(name);
         }
         ctrl.keep_longer_save(path.display().to_string());
         let _ = (std::fs::remove_file(&path), std::fs::remove_file(&kept));
         assert_eq!(copy.unwrap(), both);
-        assert!(matches!(refused, Err(MobileError::Battery { .. })));
-        assert_eq!(ctrl.battery_ram(), [0; 0x2000], "not loaded");
+        assert_eq!(refused, [true; 2]);
+        assert_eq!(empty, [0; 0x2000], "not loaded");
         ctrl.load_battery_ram(both).expect("the earlier layout");
         assert_eq!(ctrl.battery_ram(), [0x22; 0x2000]);
     }

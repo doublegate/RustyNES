@@ -1666,24 +1666,43 @@ fn a_datach_cartridge_exposes_both_eeproms_as_save_ram() {
     crate::tests::assert_descriptor_shape(&descs, 384, false);
 }
 
-/// v3.8.3 (`T-MMC1-SOROM-NVRAM-BANK`). An MMC1 SOROM has two RAM chips and saves the
-/// second. The buffer stays the 16 KiB of up to v3.8.2, since a frontend copies a longer
-/// `.srm` only as far as the buffer goes: a file of 16 KiB gives its second half, one of 8 is
-/// that chip's, and the first chip starts empty whatever a file says.
-#[test]
-fn an_mmc1_with_two_ram_chips_saves_the_second() {
-    const CHIP: usize = 0x2000;
-    let _frontend = frontend();
+/// An MMC1 image of 32 KiB with two 8 KiB RAM chips: a SOROM, or an SZROM with `chr` units
+/// of CHR-ROM. The program writes $77 into the first chip and stops.
+fn two_chip_rom(chr: u8) -> &'static [u8] {
     let mut rom = b"NES\x1A".to_vec();
-    rom.extend_from_slice(&[2, 0, 0x12, 0x08, 0, 0, 0x77, 0x07]);
+    rom.extend_from_slice(&[2, chr, 0x12, 0x08, 0, 0, 0x77]);
     rom.resize(16, 0);
+    rom[11] = if chr == 0 { 0x07 } else { 0 };
     let mut prg = vec![0xEAu8; 0x8000];
-    prg[0x7FF0..0x7FF3].copy_from_slice(&[0x4C, 0xF0, 0xFF]); // JMP *
+    // LDA #$77 / STA $6000 / JMP *
+    prg[0x7FF0..0x7FF8].copy_from_slice(&[0xA9, 0x77, 0x8D, 0x00, 0x60, 0x4C, 0xF5, 0xFF]);
     for at in [0x7FFA, 0x7FFC, 0x7FFE] {
         prg[at..at + 2].copy_from_slice(&[0xF0, 0xFF]);
     }
     rom.extend_from_slice(&prg);
-    let rom: &'static [u8] = Box::leak(rom.into_boxed_slice());
+    rom.resize(rom.len() + usize::from(chr) * 0x2000, 0);
+    Box::leak(rom.into_boxed_slice())
+}
+
+/// The core's save-RAM buffer, of 16 KiB.
+fn two_chip_buffer() -> &'static mut [u8] {
+    assert_eq!(memory_size(RETRO_MEMORY_SAVE_RAM), 0x4000);
+    // SAFETY: the core keeps the save-RAM buffer alive and in place while the game is
+    // loaded (libretro.h's contract for `retro_get_memory_data`), its size was just asked,
+    // and each caller holds `frontend()`, which serialises every test that drives the core.
+    // No caller keeps the slice across a call into the core.
+    unsafe { std::slice::from_raw_parts_mut(memory_data(RETRO_MEMORY_SAVE_RAM).cast(), 0x4000) }
+}
+
+/// v3.8.3 (`T-MMC1-SOROM-NVRAM-BANK`). An MMC1 SOROM has two RAM chips and saves the
+/// second. The buffer stays the 16 KiB of up to v3.8.2, since a frontend copies a longer
+/// `.srm` only as far as the buffer goes: a file of 16 KiB gives its second half and one of 8
+/// is that chip's. The first half is empty at all times, whatever the first chip holds.
+#[test]
+fn an_mmc1_with_two_ram_chips_saves_the_second() {
+    const CHIP: usize = 0x2000;
+    let _frontend = frontend();
+    let rom = two_chip_rom(0);
     let v382 = [[0x11u8; CHIP], [0x22; CHIP]].concat();
     let unsaved = [[0x11u8; CHIP], [0x00; CHIP]].concat();
     for (srm, want) in [
@@ -1693,29 +1712,50 @@ fn an_mmc1_with_two_ram_chips_saves_the_second() {
         (&[][..], 0x00),
     ] {
         assert!(load(rom, true));
-        assert_eq!(memory_size(RETRO_MEMORY_SAVE_RAM), 2 * CHIP);
-        // SAFETY: the core keeps the save-RAM buffer alive and in place while the game is
-        // loaded (libretro.h's contract for `retro_get_memory_data`), its size was just
-        // asked, and `_frontend` serialises every test that drives the core. The slice is
-        // not kept across a call into the core.
-        let buffer = || unsafe {
-            std::slice::from_raw_parts_mut(
-                memory_data(RETRO_MEMORY_SAVE_RAM).cast::<u8>(),
-                2 * CHIP,
-            )
-        };
-        buffer()[..srm.len()].copy_from_slice(srm);
+        two_chip_buffer()[..srm.len()].copy_from_slice(srm);
+        for _ in 0..3 {
+            run_frame();
+            let now = two_chip_buffer().to_vec();
+            assert_eq!(now[..CHIP], [0u8; CHIP], "{} bytes: chip 1", srm.len());
+            assert_eq!(now[CHIP..], [want; CHIP], "{} bytes: chip 2", srm.len());
+        }
+        // A frontend that writes later, as in netplay, reaches the save too.
+        two_chip_buffer()[CHIP + 5] = 0x99;
         run_frame();
-        let now = buffer().to_vec();
-        // The next frames leave it alone: only the first one follows a load.
-        buffer()[0] = 0x77;
         run_frame();
-        let later = buffer().to_vec();
+        let later = two_chip_buffer()[CHIP + 5];
         unload();
-        assert_eq!(now[..CHIP], [0u8; CHIP], "{} bytes: chip 1", srm.len());
-        assert_eq!(now[CHIP..], [want; CHIP], "{} bytes: chip 2", srm.len());
-        assert_eq!((later[0], &later[1..]), (0x77, &now[1..]));
+        assert_eq!(later, 0x99);
     }
+}
+
+/// An SZROM's `.srm` from before v3.8.3 has the save in its first half and zeros behind it.
+/// One of today's looked the same while the game had saved nothing, with the first chip's
+/// scratch bytes, which the next start then took for the save (review on #863).
+#[test]
+fn the_volatile_chip_of_an_szrom_never_becomes_its_save() {
+    const CHIP: usize = 0x2000;
+    let _frontend = frontend();
+    let rom = two_chip_rom(2);
+    assert!(load(rom, true));
+    (0..3).for_each(|_| run_frame());
+    let srm = two_chip_buffer().to_vec();
+    unload();
+    assert_eq!(srm, [0u8; 2 * CHIP], "nothing was saved");
+    assert!(load(rom, true));
+    two_chip_buffer().copy_from_slice(&srm);
+    run_frame();
+    let again = two_chip_buffer().to_vec();
+    unload();
+    assert_eq!(again, srm);
+    // And one from before.
+    let v382 = [[0x11u8; CHIP], [0; CHIP]].concat();
+    assert!(load(rom, true));
+    two_chip_buffer().copy_from_slice(&v382);
+    run_frame();
+    let old = two_chip_buffer().to_vec();
+    unload();
+    assert_eq!(old, [[0u8; CHIP], [0x11; CHIP]].concat());
 }
 
 /// libretro re-audit NL-06. The save-RAM descriptor was
