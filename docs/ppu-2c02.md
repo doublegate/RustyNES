@@ -969,15 +969,26 @@ release and both mobile apps built the records every frame with no pack loaded, 
   power cycle and a restore keep the setting (it is configuration, never serialized); a
   restore also keeps the records, because run-ahead rolls back after the frame it shows.
   Turning it off frees the buffer.
-- **Known limit: the tiles fetched ahead of a restore**
-  (`T-HDPACK-RESTORE-PREFETCH`). No save state holds the identities of the background
-  tiles already in the shifters, so after a restore they name no tile. A state is
-  taken between frames, with the first two tiles of the top line in the shifters: a
-  player with an HD pack sees the original graphics in at most the first 16 pixels of
-  the top line, in the one picture after the load, a step back or a refused load. A
-  state taken at a breakpoint inside a picture lacks them on that line, with its
-  sprites, instead. With run-ahead on, the picture shown is not the one after the
-  rollback, and lacks nothing. Holding them would take a new save-state section.
+- **The tiles fetched ahead of a restore** (v3.8.3, `T-HDPACK-RESTORE-PREFETCH`). No save
+  state holds the identities of the background tiles already in the shifters. After a
+  load they are named again from `v`, which stands a known number of tiles past them
+  (`Ppu::fetched_tiles`), from dot 337 of the pre-render line to dot 240 of line 0:
+  where a state taken between frames, or by a debugger near them, stands. Not named: a
+  state taken further into a picture (its line lacks them, with its sprites), an MMC5
+  split and extended attributes. The bus looks the nametable up without a bus access. The
+  name is given only where the tile's row still has the bits in the shifters: a tile
+  rewritten after its fetch stays without one, but one whose other rows alone were
+  rewritten is named by the 16 bytes it has now, not by those it had.
+- **A tile's bytes are those of its fetch** (v3.8.3, `T-HDPACK-CONTENT-AT-FETCH`). A pack
+  names a CHR-RAM tile by its 16 bytes. They were read at the end of the frame, through
+  the banks mapped by then. A second list, `Ppu::hd_tile_content_ids`, now says for each
+  record which of `Ppu::hd_tile_contents` its tile is; a peek at the fetch fills it. The
+  tiles go on from frame to frame. At the end of each frame, also one that ends at the
+  skipped dot, they are cut to those shown if there are more than 24,576; there is room
+  for 49,152, and a frame fetches 23,618 at the most.
+- **The row is that of the fetch too** (v3.8.3), in the HD records and in the debugger's
+  pixel provenance, which also chooses the second tile of the shifters where fine X has
+  crossed into it. Read from `v`, it was a row too far in the last column.
 - **Who turns it off.** The desktop, unless a pack is loaded or the HD-Pack Builder
   records: `EmuCore::set_hd_capture` for the console in play, `EmuCore::set_dual` for a
   cabinet, and `hdpack_off::console` for every other console it makes (a race's ghost,

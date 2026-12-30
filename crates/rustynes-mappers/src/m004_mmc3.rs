@@ -791,7 +791,9 @@ impl Mmc3 {
                 Mirroring::Vertical
             };
             let (head, rest) = data.split_at(scalar_len + prg_ram_len);
-            let (vram, rest) = rest.split_at(2 * NAMETABLE_SIZE);
+            let Some((vram, rest)) = rest.split_first_chunk() else {
+                return Err(MapperError::Invalid("no nametables".into()));
+            };
             let mut four = head.to_vec();
             four[12] = 4;
             four[SAVE_FIXED_4SCREEN_OFFSET] = 1;

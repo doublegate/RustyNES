@@ -107,13 +107,18 @@ fn loopback() -> SocketAddr {
 /// Run the multi-joiner roster handshake on loopback, returning the per-player
 /// mesh transports in player order (index 0 = host). Bounded; never hangs.
 fn run_roster_handshake(num_players: u8, rom_hash: SessionIdentity) -> Vec<UdpMeshTransport> {
-    // Probe a free port so the host's listening addr == its gameplay addr (true
-    // on loopback; an internet deployment substitutes the STUN public addr).
-    let probe = UdpSocket::bind(loopback()).unwrap();
-    let port = probe.local_addr().unwrap();
-    drop(probe);
-
-    let mut host = MeshHost::bind(port, port, num_players, rom_hash).expect("bind host");
+    // Probe a free port so the host's listening addr == its gameplay addr (true on
+    // loopback; an internet deployment substitutes the STUN public addr). Another process
+    // can take it before the host does; then another one is probed.
+    let bind = || {
+        let probe = UdpSocket::bind(loopback()).unwrap();
+        let port = probe.local_addr().unwrap();
+        drop(probe);
+        MeshHost::bind(port, port, num_players, rom_hash)
+    };
+    let mut host = (0..16)
+        .find_map(|_| bind().ok())
+        .unwrap_or_else(|| bind().expect("bind host"));
     let host_listen = host.local_addr().unwrap();
 
     let mut joiners: Vec<MeshJoiner> = (1..num_players)

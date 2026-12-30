@@ -670,7 +670,7 @@ pub fn encode_events<'a>(frames: impl Iterator<Item = Option<&'a ExtraInput>>) -
     out.into_vec()
 }
 
-/// Decode an INPUT EVENTS block body into one `extra` value per frame.
+/// Decode an INPUT EVENTS block body: `put` gets one `extra` value per frame, in order.
 ///
 /// Strict, so that every block this accepts is one [`encode_events`] could
 /// have written (decode then encode returns the same bytes): events must be
@@ -685,7 +685,8 @@ pub fn encode_events<'a>(frames: impl Iterator<Item = Option<&'a ExtraInput>>) -
 pub fn decode_events(
     block: &[u8],
     frame_count: usize,
-) -> Result<Vec<Option<ExtraInput>>, &'static str> {
+    mut put: impl FnMut(usize, Option<ExtraInput>),
+) -> Result<(), &'static str> {
     let mut r = BinReader::new(block);
     let declared = r.u32().map_err(|_| EOF)? as usize;
     // SECURITY: `declared` is untrusted; bound any reservation by what the
@@ -709,7 +710,6 @@ pub fn decode_events(
         return Err("unexpected bytes after the input events");
     }
 
-    let mut out = Vec::with_capacity(frame_count);
     let mut cur: Option<ExtraInput> = None;
     let mut pending = events.into_iter().peekable();
     for frame in 0..frame_count {
@@ -730,7 +730,7 @@ pub fn decode_events(
                 return Err("an input event repeats the value already held");
             }
         }
-        out.push(cur);
+        put(frame, cur);
         cur = cur.map(ExtraInput::held);
     }
     // Every event lies before `frame_count` and the list is sorted, so the
@@ -739,7 +739,7 @@ pub fn decode_events(
     if pending.next().is_some() {
         return Err("an input event was not reached");
     }
-    Ok(out)
+    Ok(())
 }
 
 /// Read one event: frame index, kind and payload, validated.
@@ -918,6 +918,12 @@ pub fn attestation_tape_bytes(extra: Option<&ExtraInput>) -> Option<[u8; 2]> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn events_of(block: &[u8], frames: usize) -> Result<Vec<Option<ExtraInput>>, &'static str> {
+        let mut out = Vec::new();
+        decode_events(block, frames, |_, extra| out.push(extra))?;
+        Ok(out)
+    }
     use alloc::vec;
 
     fn zapper(x: u16, trigger: bool) -> DeviceInput {
@@ -961,7 +967,7 @@ mod tests {
     fn a_mixed_stream_round_trips_exactly() {
         let frames = mixed();
         let block = encode_events(frames.iter().map(Option::as_ref));
-        let back = decode_events(&block, frames.len()).expect("decodes");
+        let back = events_of(&block, frames.len()).expect("decodes");
         assert_eq!(back, frames);
         // And it is canonical: re-encoding gives the same bytes.
         assert_eq!(encode_events(back.iter().map(Option::as_ref)), block);
@@ -994,7 +1000,7 @@ mod tests {
     fn v374_devices_and_tape_events_round_trip_exactly() {
         let frames = v374_stream();
         let block = encode_events(frames.iter().map(Option::as_ref));
-        let back = decode_events(&block, frames.len()).expect("decodes");
+        let back = events_of(&block, frames.len()).expect("decodes");
         assert_eq!(back, frames);
         assert_eq!(encode_events(back.iter().map(Option::as_ref)), block);
         assert!(back[2].unwrap().tape_rewind);
@@ -1005,19 +1011,19 @@ mod tests {
     fn tape_and_device_payloads_are_validated() {
         let on = (0, EV_EXTRA_ON, &[][..]);
         // Unknown transport mode.
-        assert!(decode_events(&raw(&[on, (0, EV_TAPE, &[3])]), 1).is_err());
+        assert!(events_of(&raw(&[on, (0, EV_TAPE, &[3])]), 1).is_err());
         // Network Controller with the always-0 bit 22 set.
-        assert!(decode_events(&raw(&[on, (0, EV_DEVICE, &[0, 11, 0, 0, 0x40])]), 1).is_err());
+        assert!(events_of(&raw(&[on, (0, EV_DEVICE, &[0, 11, 0, 0, 0x40])]), 1).is_err());
         // Hori Track axis out of range.
-        assert!(decode_events(&raw(&[on, (0, EV_DEVICE, &[1, 10, 0, 8, 0, 0])]), 1).is_err());
+        assert!(events_of(&raw(&[on, (0, EV_DEVICE, &[1, 10, 0, 8, 0, 0])]), 1).is_err());
         // Hori Track switch byte with a stray bit.
-        assert!(decode_events(&raw(&[on, (0, EV_DEVICE, &[1, 10, 0, 0, 0, 4])]), 1).is_err());
+        assert!(events_of(&raw(&[on, (0, EV_DEVICE, &[1, 10, 0, 0, 0, 4])]), 1).is_err());
         // And the valid forms decode.
         assert!(
-            decode_events(&raw(&[on, (0, EV_TAPE, &[TAPE_ABSENT])]), 1).is_err(),
+            events_of(&raw(&[on, (0, EV_TAPE, &[TAPE_ABSENT])]), 1).is_err(),
             "absent repeats the neutral value"
         );
-        assert!(decode_events(&raw(&[on, (0, EV_TAPE, &[1])]), 1).is_ok());
+        assert!(events_of(&raw(&[on, (0, EV_TAPE, &[1])]), 1).is_ok());
     }
 
     #[test]
@@ -1035,7 +1041,7 @@ mod tests {
     #[test]
     fn a_barcode_is_one_frame_long() {
         let frames = mixed();
-        let back = decode_events(&encode_events(frames.iter().map(Option::as_ref)), 7).unwrap();
+        let back = events_of(&encode_events(frames.iter().map(Option::as_ref)), 7).unwrap();
         assert!(back[3].unwrap().barcode.is_some());
         assert!(back[4].unwrap().barcode.is_none(), "not carried forward");
     }
@@ -1045,7 +1051,7 @@ mod tests {
         let frames = vec![None; 100];
         let block = encode_events(frames.iter().map(Option::as_ref));
         assert_eq!(block, 0u32.to_le_bytes());
-        assert_eq!(decode_events(&block, 100).unwrap(), frames);
+        assert_eq!(events_of(&block, 100).unwrap(), frames);
     }
 
     /// Build a block from raw events: (frame, kind, payload).
@@ -1105,21 +1111,18 @@ mod tests {
             ),
         ];
         for (what, block, frames) in cases {
-            assert!(
-                decode_events(block, *frames).is_err(),
-                "{what} must be refused"
-            );
+            assert!(events_of(block, *frames).is_err(), "{what} must be refused");
         }
         let mut trailing = raw(&[on]);
         trailing.push(0);
-        assert!(decode_events(&trailing, 4).is_err(), "trailing bytes");
+        assert!(events_of(&trailing, 4).is_err(), "trailing bytes");
     }
 
     #[test]
     fn a_hostile_event_count_does_not_reserve_memory() {
         // Claims four billion events, holds none: refused, not allocated.
         let block = u32::MAX.to_le_bytes();
-        assert!(decode_events(&block, 10).is_err());
+        assert!(events_of(&block, 10).is_err());
     }
 
     #[test]

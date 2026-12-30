@@ -41,6 +41,15 @@
 //!    base machine, with offsets mapped around the framebuffer (see `base`).
 //!    Structure survives and every field is one patch away.
 //!
+//! # What an accepted state goes on to do (v3.8.3)
+//!
+//! Four kinds of state got through all of this. A sample rate that only a power cycle
+//! uses, a tape whose next `$4016` write filled an hour of it, a frame counter past its
+//! last step, and a cabinet whose two consoles stood any distance apart. So the program
+//! strobes the controllers, bits 4 and 5 of the first byte ask for a reset or a power
+//! cycle after the steps, bit 6 attaches a recording tape to the base machine, and a
+//! target of its own (`dual_save_state`) loads cabinets.
+//!
 //! A hang (a resampler ratio that loops forever) surfaces as a libFuzzer
 //! timeout rather than a crash; run with `-timeout=` to catch it.
 //!
@@ -140,6 +149,7 @@ fn synth(mapper: u16, prg16: u8, chr8: u8) -> Vec<u8> {
         code.extend_from_slice(&[0xA9, val, 0x8D, lo, hi]); // LDA #val; STA reg
     }
     let spin = 0xC000u16 + u16::try_from(code.len()).expect("fits");
+    code.extend_from_slice(&[0x8D, 0x16, 0x40, 0x0A]); // STA $4016; ASL A
     let [lo, hi] = spin.to_le_bytes();
     code.extend_from_slice(&[0x4C, lo, hi]); // JMP spin
     prg[..code.len()].copy_from_slice(&code);
@@ -185,14 +195,18 @@ struct Base {
 /// section among it -- which is exactly how the first version of this patch
 /// mode left every IMP-02 field unreachable (caught in review on #546).
 /// Pixels are output, not state, and corrupting them exercises nothing.
-fn base(index: usize) -> &'static Base {
-    static BASE: [std::sync::OnceLock<Base>; BASES.len()] =
-        [const { std::sync::OnceLock::new() }; BASES.len()];
-    BASE[index].get_or_init(|| {
+fn base(index: usize, tape: bool) -> &'static Base {
+    static BASE: [std::sync::OnceLock<Base>; 2 * BASES.len()] =
+        [const { std::sync::OnceLock::new() }; 2 * BASES.len()];
+    BASE[index + usize::from(tape) * BASES.len()].get_or_init(|| {
         let (mapper, prg16, chr8) = BASES[index];
         let rom = synth(mapper, prg16, chr8);
         let mut nes = Nes::from_rom(&rom)
             .unwrap_or_else(|e| panic!("synthetic mapper-{mapper} image loads: {e}"));
+        if tape {
+            nes.set_data_recorder_attached(true);
+            nes.set_tape_mode(rustynes_core::data_recorder::TapeMode::Recording);
+        }
         for _ in 0..3 {
             nes.run_frame();
         }
@@ -228,7 +242,7 @@ fuzz_target!(|data: &[u8]| {
     };
     // Bits 1-3 of the mode byte pick the base machine (`BASES`); both modes
     // restore into that machine, so raw inputs reach its mapper decoder too.
-    let base = base(usize::from(mode >> 1) % BASES.len());
+    let base = base(usize::from(mode >> 1) % BASES.len(), mode & 0x40 != 0);
     let patched;
     let state: &[u8] = if mode & 1 == 0 {
         // Patch mode: `(offset u24 LE, value)` quads over a real snapshot.
@@ -266,5 +280,16 @@ fuzz_target!(|data: &[u8]| {
         for _ in 0..STEPS_AFTER_RESTORE {
             nes.step_instruction();
         }
+        match mode >> 4 & 3 {
+            0 => return,
+            1 => nes.reset(),
+            _ => nes.power_cycle(),
+        }
+        for _ in 0..STEPS_AFTER_RESTORE {
+            nes.step_instruction();
+        }
+        // What it is now must be a state again.
+        let own = nes.snapshot();
+        nes.restore_quiet(&own).expect("its own state");
     }
 });

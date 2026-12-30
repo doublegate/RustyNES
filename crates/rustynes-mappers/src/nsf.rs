@@ -913,6 +913,16 @@ impl Mapper for NsfMapper {
         }
     }
 
+    /// The Namco 163's data port is the one read that changes something (v3.8.3).
+    fn cpu_peek(&mut self, addr: u16) -> u8 {
+        if let Some(exp) = self.exp_audio.as_mut()
+            && let Some(byte) = exp.cpu_peek(addr)
+        {
+            return byte;
+        }
+        self.cpu_read(addr)
+    }
+
     fn cpu_read(&mut self, addr: u16) -> u8 {
         // Expansion-audio read ports (N163 data port `$4800-$4FFF`, MMC5
         // status `$5015`) take precedence over the default mapper read.
@@ -1315,6 +1325,24 @@ mod tests {
         // program: RTS at init, RTS at play
         f.extend_from_slice(&[0x60, 0xEA, 0xEA, 0x60]);
         f
+    }
+
+    /// v3.8.3: a debugger that looks at the Namco 163's port leaves its address alone.
+    #[test]
+    fn a_peek_leaves_the_namco_163_where_it_was() {
+        let mut f = synth_nsf();
+        f[0x7B] = 0x10;
+        let mut m = NsfMapper::new(&parse_nsf(&f).unwrap());
+        m.cpu_write(0xF800, 0x80); // address 0, stepping on
+        for v in [0x11, 0x22, 0x33] {
+            m.cpu_write(0x4800, v);
+        }
+        m.cpu_write(0xF800, 0x80);
+        for want in [0x11, 0x22, 0x33] {
+            assert_eq!(m.cpu_peek(0x4800), want);
+            assert_eq!(m.cpu_peek(0x4800), want);
+            assert_eq!(m.cpu_read(0x4800), want);
+        }
     }
 
     #[test]

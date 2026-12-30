@@ -24,6 +24,8 @@ use std::process::ExitCode;
 use rustynes_test_harness::accuracy_coin;
 
 fn main() -> ExitCode {
+    rustynes_core::rustynes_ppu::read2007_diag::ON
+        .store(true, core::sync::atomic::Ordering::Relaxed);
     let args: Vec<String> = env::args().collect();
     let max_frames: u64 = args
         .get(1)

@@ -42,6 +42,23 @@ pub trait PpuBus {
         None
     }
 
+    /// [`Self::chr_phys`] of a sprite's tile, asked after its fetch: some boards give
+    /// sprites banks of their own.
+    fn chr_phys_sprite(&self, addr: u16) -> Option<u32> {
+        self.chr_phys(addr)
+    }
+
+    /// The 16 bytes of the tile at `base` as a fetch would find them now, changing
+    /// nothing (v3.8.3). Only asked for on the HD-pack fetch path.
+    fn peek_chr_tile(&mut self, _base: u16) -> [u8; 16] {
+        [0; 16]
+    }
+
+    /// [`Self::peek_chr_tile`] for a sprite: what [`Self::ppu_read_sprite`] would read.
+    fn peek_sprite_tile(&mut self, base: u16) -> [u8; 16] {
+        self.peek_chr_tile(base)
+    }
+
     /// v3.1.0 (`T-SPRITE-LIMIT`) — whether a CHR read through
     /// [`Self::ppu_read`] / [`Self::ppu_read_sprite`] has no effect beyond
     /// returning the byte. The "disable sprite limit" option makes extra,

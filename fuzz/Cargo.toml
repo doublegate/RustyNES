@@ -90,6 +90,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "dual_save_state"
+path = "fuzz_targets/dual_save_state.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "movie"
 path = "fuzz_targets/movie.rs"
 test = false

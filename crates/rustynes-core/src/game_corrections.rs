@@ -56,17 +56,14 @@ pub fn coherent_midline_copy_by_default(rom: &[u8]) -> bool {
 /// bounds are `rustynes_gamedb::rom_crc32`'s, so a listed CRC means the
 /// same bytes in both places.
 fn prg_chr(rom: &[u8]) -> Option<&[u8]> {
-    if rom.len() < 16 || &rom[0..4] != b"NES\x1A" {
+    // The header parser's sizes: NES 2.0 keeps their high bits elsewhere (v3.8.3).
+    let h = rustynes_mappers::parse_header(rom).ok()?;
+    let start: usize = 16 + if h.has_trainer { 512 } else { 0 };
+    let end = start.checked_add(h.prg_size)?.checked_add(h.chr_size)?;
+    if h.prg_size == 0 {
         return None;
     }
-    let prg = usize::from(rom[4]) * 16 * 1024;
-    let chr = usize::from(rom[5]) * 8 * 1024;
-    let start: usize = 16 + if rom[6] & 0x04 != 0 { 512 } else { 0 };
-    let end = start.checked_add(prg)?.checked_add(chr)?;
-    if prg == 0 || end > rom.len() {
-        return None;
-    }
-    Some(&rom[start..end])
+    rom.get(start..end)
 }
 
 /// CRC-32 (IEEE 802.3, reflected, `0xEDB88320`), as `rustynes-gamedb` and

@@ -1007,12 +1007,18 @@ pub unsafe extern "C" fn rn_drain_audio(handle: *mut c_void, out: *mut f32, cap:
 /// frame-indexed script byte-identical to the one fed here, or the two sides
 /// diverge for input reasons rather than RTL reasons.
 ///
+/// A `port` above 3 is ignored: there is no such port, and the console's own check is
+/// a panic, which must not reach the C caller.
+///
 /// # Safety
 ///
 /// `handle` must be a live pointer from [`rn_open`].
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rn_set_buttons(handle: *mut c_void, port: c_uint, mask: c_uchar) {
     let o = oracle!(handle);
+    if port > 3 {
+        return;
+    }
     o.nes.set_buttons(
         port as usize,
         rustynes_core::Buttons::from_bits_truncate(mask),
@@ -1820,5 +1826,24 @@ mod tests {
         assert!(Oracle::new_nsf(&nsf, Some(0), 0).is_err());
         assert!(Oracle::new_nsf(&nsf, Some(4), 0).is_err());
         assert!(Oracle::new_nsf(&nsf[..0x40], None, 0).is_err(), "no header");
+    }
+
+    /// v3.8.3: a port that does not exist is ignored. The console panics on one, and a
+    /// panic may not cross the C boundary.
+    #[test]
+    fn a_controller_port_that_does_not_exist_is_ignored() {
+        let mut o = Box::new(Oracle::new(&nrom(), 0).expect("an image"));
+        let handle = core::ptr::from_mut(&mut *o).cast::<c_void>();
+        for port in 0..4 {
+            // SAFETY: `handle` points to `o`, which outlives the calls.
+            unsafe { rn_set_buttons(handle, port, 0x11 << port) };
+        }
+        for port in [4, 5, 0x1_0000, c_uint::MAX] {
+            // SAFETY: as above.
+            unsafe { rn_set_buttons(handle, port, 0xFF) };
+        }
+        for port in 0..4 {
+            assert_eq!(o.nes().buttons(port).bits(), 0x11 << port);
+        }
     }
 }

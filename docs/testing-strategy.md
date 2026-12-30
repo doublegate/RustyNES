@@ -20,7 +20,7 @@ in `docs/STATUS.md`):
 | 4. Golden framebuffers and audio | `insta` snapshots; the expansion-audio decibel oracle | CI |
 | 4.5. Commercial-ROM oracle | 60 ROMs plus the coverage sweep of every staged dump | local only (dumps are never committed) |
 | 4.7. Co-simulation | the MiSTer core's RTL against RustyNES's goldens | by hand, in the sibling repository |
-| 5. Fuzzing | eleven `cargo-fuzz` targets | CI, 20,000 inputs each |
+| 5. Fuzzing | twelve `cargo-fuzz` targets | CI, 20,000 inputs each (400 for `dual_save_state`) |
 | 6. Gating | fmt, clippy, rustdoc, coverage floor, provenance citations | CI |
 
 Homebrew authors get the same machinery for their own ROMs since v3.8.0:
@@ -208,7 +208,7 @@ commit is the missing piece that would automate them.
 
 ## Layer 5 — fuzz testing
 
-Eleven `cargo-fuzz` harnesses under `fuzz/fuzz_targets/` (this said ten until v3.8.0; `epsm_registers` was the eleventh) (a standalone crate,
+Twelve `cargo-fuzz` harnesses under `fuzz/fuzz_targets/` (a standalone crate,
 nightly-only because libFuzzer needs it):
 
 - **`cartridge_parser`**: arbitrary `&[u8]` → `parse()`. Must not panic; errors typed.
@@ -219,7 +219,12 @@ nightly-only because libFuzzer needs it):
 - **`netplay_message`**: the netplay message and signalling parsers (untrusted
   network input).
 - **`save_state`** / **`movie`**: the `.rns` and `.rnm` deserialisers (untrusted
-  file input).
+  file input). Since v3.8.3 a case of `save_state` can also attach a recording tape and
+  ask for a reset or a power cycle after the load, and its program strobes `$4016`: four
+  kinds of state that hung or panicked did so only there.
+- **`dual_save_state`** (v3.8.3): the state of a Vs. `DualSystem` cabinet, patched over a
+  real one, then a frame of both consoles. The bytes of the two pictures are left out,
+  each found where it is.
 - **`movie_import`** (v3.2.0): the five foreign-movie importers (`.fm2`, `.bk2`,
   `.fcm`, `.fmv`, `.vmv`), selected by the first input byte. Promoted from a
   v2.9.9 probe that pushed 200,000 mutated inputs through them; clean over 2,000,000
@@ -237,8 +242,9 @@ nightly-only because libFuzzer needs it):
   byte, and a refused one changes nothing. The rhythm ROM is synthetic. Clean
   over 175,776 inputs in a 10-minute seed-1 run when added.
 
-**In CI since v2.9.4** (the `fuzz` job in `ci.yml`): all eleven are built and each
-runs 20,000 inputs from seed 1, so a failure is reproducible, and a crash input is
+**In CI since v2.9.4** (the `fuzz` job in `ci.yml`): all twelve are built and each
+runs 20,000 inputs from seed 1 (`dual_save_state` 400, since each is a frame of two
+consoles), so a failure is reproducible, and a crash input is
 uploaded as an artifact. Before v2.9.4 no workflow built them. Locally:
 `cd fuzz && cargo +nightly fuzz run <target> -O -- -runs=20000 -seed=1`. Under a
 debugger or a sandbox that blocks ptrace, LeakSanitizer cannot start and reports
@@ -291,7 +297,8 @@ fails if any job it aggregates failed):
   request that reaches the web version, and publishes only when they pass. The
   service worker (23 scenarios: a deploy, offline, a slow or failing server, wrong
   answers, redirects, the worker before v3.8.0), battery saves (kept over a reload,
-  and left alone by a netplay session between two pages), and the handbook's figure
+  left alone by a netplay session between two pages, and the states of a Datach game's
+  two records), and the handbook's figure
   viewer. Locally, after `trunk build --release` in `crates/rustynes-frontend/web/`:
 
   ```bash

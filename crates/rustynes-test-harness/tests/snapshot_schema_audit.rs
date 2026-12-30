@@ -282,6 +282,10 @@ const CHIPS: &[Chip] = &[
                 "output-only: `hd-pack` per-pixel telemetry, refilled every frame",
             ),
             (
+                "hd_tile_content",
+                "output-only: `hd-pack` per-pixel telemetry, beside `hd_tile_source`",
+            ),
+            (
                 "hd_armed",
                 "config: v3.8.2, whether a host wants the `hd-pack` telemetry; output-only, \
                  kept by a restore and carried across a power cycle",
@@ -297,6 +301,14 @@ const CHIPS: &[Chip] = &[
             ("hd_bg_idx_next", "output-only: `hd-pack` fetch telemetry"),
             ("hd_spr_idx", "output-only: `hd-pack` fetch telemetry"),
             ("hd_extra", "output-only: `hd-pack` fetch telemetry"),
+            ("hd_bg_con_latch", "output-only: `hd-pack` fetch telemetry"),
+            ("hd_bg_con_cur", "output-only: `hd-pack` fetch telemetry"),
+            ("hd_bg_con_next", "output-only: `hd-pack` fetch telemetry"),
+            ("hd_spr_con", "output-only: `hd-pack` fetch telemetry"),
+            (
+                "hd_contents",
+                "output-only: `hd-pack` fetch telemetry, the bytes those four name",
+            ),
             (
                 "write_attrib",
                 "output-only: v2.3.2 `debug-hooks` per-byte write attribution, never read by \

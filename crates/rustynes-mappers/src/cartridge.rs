@@ -50,7 +50,7 @@ impl Mirroring {
     /// missing pages went into the others and is not in the state. This is what
     /// the player saw as they saved, and it is right again wherever the game has
     /// drawn since.
-    pub(crate) fn as_four_screens(self, vram: &[u8]) -> Vec<u8> {
+    pub(crate) fn as_four_screens(self, vram: &[u8; 0x800]) -> Vec<u8> {
         (0..4)
             .flat_map(|table| {
                 let at = self.physical_bank(table) * 0x400;

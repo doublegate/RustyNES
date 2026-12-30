@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import contextlib
 import functools
+import hashlib
 import os
 import socket
 import subprocess
@@ -54,6 +55,49 @@ SAVES = """async () => {
     const store = db.transaction("save-states").objectStore("save-states");
     const keys = await wait(store.getAllKeys()), all = await wait(store.getAll());
     return keys.flatMap((k, i) => String(k).endsWith(":battery") ? [Array.from(all[i])] : []);
+  } finally { db.close(); }
+}"""
+
+# Every record of the store by its key, and the way to put some there.
+RECORDS = """async () => {
+  const wait = (q) => new Promise((r, j) => { q.onsuccess = () => r(q.result); q.onerror = () => j(q.error); });
+  const db = await wait(indexedDB.open("rustynes"));
+  try {
+    const store = db.transaction("save-states").objectStore("save-states");
+    const keys = await wait(store.getAllKeys()), all = await wait(store.getAll());
+    return Object.fromEntries(keys.map((k, i) => [k, Array.from(all[i])]));
+  } finally { db.close(); }
+}"""
+# Until the page is loaded again its database takes this long to open, in milliseconds.
+SLOW_DATABASE = """(late) => {
+  const open = IDBFactory.prototype.open;
+  IDBFactory.prototype.open = function (...args) {
+    return new Proxy(open.apply(this, args), {
+      get(real, name) {
+        const value = real[name];
+        return typeof value === "function" ? value.bind(real) : value;
+      },
+      set(real, name, value) {
+        real[name] = name === "onsuccess" && value ? (e) => setTimeout(() => value(e), late) : value;
+        return true;
+      },
+    });
+  };
+}"""
+
+# The key of the memory the Datach's games share.
+MAIN_UNIT = "datach-main-unit:battery"
+
+SEED = """async (records) => {
+  const open = indexedDB.open("rustynes", 1);
+  open.onupgradeneeded = () => open.result.createObjectStore("save-states");
+  const wait = (q) => new Promise((r, j) => { q.onsuccess = () => r(q.result); q.onerror = () => j(q.error); });
+  const db = await wait(open);
+  try {
+    const tx = db.transaction("save-states", "readwrite"), store = tx.objectStore("save-states");
+    store.clear();
+    for (const [k, v] of Object.entries(records)) store.put(new Uint8Array(v), k);
+    await new Promise((r, j) => { tx.oncomplete = r; tx.onabort = tx.onerror = () => j(tx.error); });
   } finally { db.close(); }
 }"""
 
@@ -322,6 +366,75 @@ class Saves(unittest.TestCase):
         p.load(self.rom)
         p.starts_with(saved)
         p.goes_on_from(saved)
+
+    def datach(self, counts_from: int | None) -> tuple[Path, str]:
+        """A Datach game's file and the key of its own record."""
+        rom = harness.datach_rom(counts_from)
+        path = self.rom.with_name(f"datach-{counts_from}.nes")
+        path.write_bytes(rom)
+        return path, hashlib.sha256(rom[16:]).hexdigest() + ":battery"
+
+    @photographed
+    def test_the_states_of_the_two_datach_records(self) -> None:
+        """The table in docs/mappers.md ("Where the Datach's memory is saved"), through the
+        browser's own store: opening a game writes nothing, whatever is there."""
+        path, own = self.datach(None)
+        ours, theirs = [0x11] * 384, [0x22] * 256
+        p = self.player("datach")
+        # What is there, and what the player is told.
+        for records, said in [
+            ({own: ours}, None),
+            ({MAIN_UNIT: theirs}, None),
+            ({own: ours, MAIN_UNIT: theirs}, None),
+            ({own: ours[:256], MAIN_UNIT: [0xFF] * 256}, None),
+            ({own: ours[:100], MAIN_UNIT: theirs}, "is 100 bytes"),
+            ({own: ours[:300]}, "is 300 bytes"),
+            ({own: ours, MAIN_UNIT: theirs[:100]}, "is not saved: the stored save is 100 bytes"),
+        ]:
+            with self.subTest(records={k[-14:]: len(v) for k, v in records.items()}):
+                p.page.evaluate(SEED, records)
+                p.open()
+                p.load(path)
+                p.page.wait_for_timeout(2500)  # longer than the game waits before it saves
+                self.assertEqual(p.page.evaluate(RECORDS), records)
+                troubles = [x for x in p.log if "is not saved" in x or "not loaded" in x]
+                self.assertEqual(len(troubles), 1 if said else 0, p.log[-12:])
+                self.assertTrue(said is None or said in troubles[0], troubles)
+
+    @photographed
+    def test_two_datach_games_and_the_memory_they_share(self) -> None:
+        """Both have a save from before the shared memory, and the second is opened while the
+        browser still opens its database for the first. What a game writes into the memory goes to
+        the shared record and to nothing else, and the other game goes on from it."""
+        (first, left), (second, stays) = self.datach(0x40), self.datach(0x80)
+        a, b = [0x11] * 384, [0x22] * 384
+        p = self.player("datach")
+        p.page.evaluate(SEED, {left: a, stays: b})
+        p.open()
+        p.page.evaluate(SLOW_DATABASE, 1200)
+        for path in (first, second):
+            p.page.set_input_files("#rom-input", path)
+            p.page.wait_for_timeout(700)
+
+        def shared(base: int) -> list[int] | None:
+            """The shared record, once it has a number of the game that counts from `base`."""
+            memory = p.page.evaluate(RECORDS).get(MAIN_UNIT)
+            return memory if memory and base <= memory[0] < base + 0x40 else None
+
+        p.until(lambda: shared(0x80) is not None, "the second game's memory", 30)
+        self.assertEqual(shared(0x80)[1:], b[1:256])
+        # The first one now starts from the second's memory, and not from its own old one.
+        p.open()
+        p.load(first)
+        p.until(lambda: shared(0x40) is not None, "the first game's memory", 30)
+        self.assertEqual(shared(0x40)[1:], b[1:256])
+        records = p.page.evaluate(RECORDS)
+        del records[MAIN_UNIT]
+        self.assertEqual(records, {left: a, stays: b})
+        # The record is damaged while the game goes on writing: it stays as it is.
+        p.page.evaluate(SEED, {left: a, MAIN_UNIT: [7] * 100})
+        p.until(lambda: any("is not replaced" in x for x in p.log), "the refusal", 30)
+        self.assertEqual(p.page.evaluate(RECORDS), {left: a, MAIN_UNIT: [7] * 100})
 
     @photographed
     def test_a_visit_that_cannot_read_the_save_does_not_replace_it(self) -> None:

@@ -122,8 +122,14 @@ impl StackFollower {
             // the one it ran in.
             0x9B | 0xBB if before != after => self.sp = self.loaded(after, idle, None),
             // `S` says that something else ran: a bank switch put these opcodes where
-            // another one was. What that did to X and A is unknown.
-            0xBA | 0x9A => {
+            // another one was. What that did to X and A is unknown. An RTS pulls two
+            // bytes and an RTI three (v3.8.3).
+            0xBA | 0x9A | 0x60 | 0x40
+                if !matches!(
+                    (step.opcode, after.wrapping_sub(before)),
+                    (0x60, 2) | (0x40, 3)
+                ) =>
+            {
                 self.sp = self
                     .sp
                     .wrapping_add(i32::from(after.wrapping_sub(before).cast_signed()));
@@ -154,7 +160,7 @@ impl StackFollower {
         // is, some way from where it starts.
         if let Some(place) = x
             && place.rem_euclid(0x100) == i32::from(s)
-            && place.abs_diff(self.sp) < 0x100
+            && place.wrapping_sub(self.sp).unsigned_abs() < 0x100
         {
             return place;
         }
@@ -315,6 +321,53 @@ mod tests {
     const INX: (u8, u8) = (0xE8, 0);
 
     /// `T-NSFRIP-TXS-RESERVE`: from `$02`, four bytes are reserved across `$00`.
+    /// v3.8.3: an RTS or RTI that pulled something else was not one, and what ran in its
+    /// place may have changed X and A.
+    #[test]
+    fn a_return_that_did_not_run_forgets_the_registers() {
+        for (opcode, ran, other) in [(0x60, 2, 1), (0x40, 3, 2)] {
+            for (pulled, known) in [(ran, true), (other, false), (0, false)] {
+                let mut f = StackFollower::new(0x80);
+                let step = |f: &mut StackFollower, opcode, s: (u8, u8), x| {
+                    let a = (x, x);
+                    let interrupt = false;
+                    f.step(
+                        StackStep {
+                            opcode,
+                            interrupt,
+                            s,
+                            a,
+                            x,
+                        },
+                        None,
+                    );
+                };
+                step(&mut f, 0xBA, (0x80, 0x80), 0x80);
+                step(&mut f, 0x8A, (0x80, 0x80), 0x80);
+                step(&mut f, opcode, (0x80, 0x80 + pulled), 0x80);
+                assert_eq!(f.sp(), 0x80 + i32::from(pulled));
+                assert_eq!(
+                    (f.x.is_some(), f.a.is_some()),
+                    (known, false),
+                    "{opcode:x} {pulled}"
+                );
+            }
+        }
+    }
+
+    /// v3.8.3: near is near at the ends of the scale too, where a plain difference does
+    /// not fit.
+    #[test]
+    fn a_kept_place_is_near_across_the_end_of_the_scale() {
+        let mut f = StackFollower::new(0);
+        f.sp = i32::MIN + 0x10;
+        f.saved[0xF0] = Some(0x5F0);
+        assert_eq!(
+            f.loaded(0xF0, false, Some(i32::MAX - 0x0F)),
+            i32::MAX - 0x0F
+        );
+    }
+
     #[test]
     fn space_reserved_from_a_tsx_is_deeper() {
         let mut c = Cpu::at(2);

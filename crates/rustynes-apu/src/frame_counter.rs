@@ -402,15 +402,26 @@ impl FrameCounter {
     /// moment, "`cycle` equals a clocking step of the current mode" is exactly
     /// "the previous tick fired that step".
     fn prev_tick_step(&self) -> (bool, bool) {
-        let (q1, h1, q2, last) = match (self.mode, self.pal) {
-            (Mode::FourStep, false) => (7457, 14913, 22371, 29829),
-            (Mode::FourStep, true) => (8313, 16627, 24939, 33253),
-            (Mode::FiveStep, false) => (7457, 14913, 22371, 37281),
-            (Mode::FiveStep, true) => (8313, 16627, 24939, 41565),
+        let last = self.last_position();
+        let (q1, h1, q2) = if self.pal {
+            (8313, 16627, 24939)
+        } else {
+            (7457, 14913, 22371)
         };
         let c = self.cycle;
         let half = c == h1 || c == last;
         (half || c == q1 || c == q2, half)
+    }
+
+    /// The last position the sequencer rests at: the next tick wraps it to 0.
+    /// What a restored position is checked against (v3.8.3).
+    pub(crate) const fn last_position(&self) -> u32 {
+        match (self.mode, self.pal) {
+            (Mode::FourStep, false) => 29_829,
+            (Mode::FourStep, true) => 33_253,
+            (Mode::FiveStep, false) => 37_281,
+            (Mode::FiveStep, true) => 41_565,
+        }
     }
 
     /// Advance the sequencer one CPU cycle and return the events it fires.

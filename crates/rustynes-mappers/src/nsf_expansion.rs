@@ -419,6 +419,14 @@ impl NsfExpansion {
         handled
     }
 
+    /// What [`Self::cpu_read`] would answer, the Namco 163's address left where it is.
+    pub(crate) fn cpu_peek(&mut self, addr: u16) -> Option<u8> {
+        match self.n163.as_ref() {
+            Some(n163) if (0x4800..=0x4FFF).contains(&addr) => Some(n163.peek_data_port()),
+            _ => self.cpu_read(addr),
+        }
+    }
+
     /// Route a CPU read to an expansion chip that exposes a readable port.
     /// Returns `Some(byte)` only for the (few) expansion read ports;
     /// everything else is left to the NSF mapper.

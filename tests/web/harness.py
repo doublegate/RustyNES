@@ -324,3 +324,32 @@ def battery_rom(pad: int = 1) -> bytes:
     prg[0x3FF0] = 0x40  # RTI, for NMI and IRQ
     prg[0x3FFA:] = bytes([0xF0, 0xFF, 0x00, 0xC0, 0xF0, 0xFF])
     return b"NES\x1a" + bytes([1, 1, 2, 0]) + bytes(8) + bytes(prg) + bytes(0x2000)
+
+
+def datach_rom(counts_from: int | None = None) -> bytes:
+    """A home-made Datach game (mapper 157) with a save chip of its own: a save of 384 bytes, of
+    which the first 256 are the adapter's that all of them share. With `counts_from` it writes
+    that number into the adapter's first byte, and the next one about every second and a half;
+    without, it does nothing."""
+    prg = bytearray(b"\xea" * 0x8000)
+    if counts_from is None:
+        code = bytes([0x4C, 0x00, 0xC0])  # JMP to itself
+    else:
+        line = [0x8D, 0x0D, 0x80]  # STA $800D: SDA is bit 6 of it, SCL bit 5
+        lines = lambda *levels: [b for level in levels for b in (0xA9, level, *line)]  # noqa: E731
+        one_bit = [*line, 0x09, 0x20, *line, 0x29, 0x40, *line]  # SCL low, high, low
+        # The byte in A, high bit first, and a clock for the chip's answer.
+        send = [0x85, 0x01, 0xA2, 0x08]  # STA $01; LDX #8
+        body = [0xA9, 0x00, 0x06, 0x01, 0x90, 0x02, 0xA9, 0x40, *one_bit, 0xCA]
+        send += [*body, 0xD0, 0x100 - len(body) - 2, 0xA9, 0x40, *one_bit, 0x60]
+        call = [0x20, 0x00, 0xC1]  # JSR $C100, where that is
+        start = [0x78, 0xA2, 0xFF, 0x9A, 0xA9, counts_from, 0x85, 0x00]
+        loop = [*lines(0x60, 0x20, 0x00), 0xA9, 0xA0, *call, 0xA9, 0x00, *call, 0xA5, 0x00, *call]
+        loop += [*lines(0x00, 0x20, 0x60), 0xE6, 0x00]  # stop; INC $00
+        loop += [0xA9, 0x08, 0xA2, 0x00, 0xA0, 0x00]  # LDA #8; LDX #0; LDY #0
+        loop += [0x88, 0xD0, 0xFD, 0xCA, 0xD0, 0xFA, 0x38, 0xE9, 0x01, 0xD0, 0xF5]  # and wait
+        loop += [0x4C, len(start), 0xC0]
+        code = bytes(start + loop).ljust(0x100, b"\xea") + bytes(send)
+    prg[0x4000 : 0x4000 + len(code)] = code
+    prg[0x7FFA:] = bytes([0x00, 0xC0] * 3)
+    return b"NES\x1a" + bytes([2, 0, 0xD2, 0x98, 0, 0, 0x10, 7, 0, 0, 0, 0]) + bytes(prg)

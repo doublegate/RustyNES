@@ -404,6 +404,14 @@ impl Mapper for Mrcm196 {
         self.inner.ppu_read_sprite(addr)
     }
 
+    fn ppu_peek_sprite(&self, addr: u16) -> u8 {
+        self.inner.ppu_peek_sprite(addr)
+    }
+
+    fn chr_phys_sprite(&self, addr: u16) -> Option<u32> {
+        self.inner.chr_phys_sprite(addr)
+    }
+
     fn ppu_write(&mut self, addr: u16, value: u8) {
         self.inner.ppu_write(addr, value);
     }

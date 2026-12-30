@@ -262,10 +262,13 @@ pub struct PpuStateRecord {
     /// `obs.bin`, the IRQ trace, the checkpoint chain — is cycle-keyed, and
     /// this one was the exception.
     ///
-    /// Set once per CPU cycle, BEFORE that cycle's dots are ticked, so every
-    /// dot carries the number of the cycle it belongs to rather than the next
-    /// one's. It counts bus-side cycles, DMC DMA included, which is the same
-    /// clock `obs.bin` records — so the two can be joined directly.
+    /// Set once per CPU cycle, by the bus's half of it, which runs after the dots
+    /// up to the access and before the ones past it. So the dots a cycle runs
+    /// before its access (two of three on NTSC) carry the number of the cycle
+    /// before, and the last one its own; until v3.8.3 this said that all three had
+    /// their own. The co-simulation joins on the number as it is, so the text was
+    /// put right and not the stamp. It counts bus-side cycles, DMC DMA included,
+    /// which is the same clock `obs.bin` records.
     pub cpu_cycle: u64,
 }
 

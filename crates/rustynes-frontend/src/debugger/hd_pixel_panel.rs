@@ -20,7 +20,7 @@
 //! established.
 //!
 //! Builds on the v1.4.0 HD-pack tile-source export + the v1.5.0
-//! [`crate::hdpack::HdCompositor::inspect_pixel`] query. Display-only: it reads
+//! [`crate::hdpack::HdCompositor::inspect_fetched`] query. Display-only: it reads
 //! the same already-deterministic per-frame snapshots `composite` consumed and
 //! mutates nothing, so the determinism contract is unaffected. The whole module
 //! is compiled only with `--features hd-pack` on native.
@@ -28,7 +28,7 @@
 use egui::{Color32, Sense, Vec2};
 
 use crate::gfx::{NES_H, NES_W};
-use crate::hdpack::{HdCompositor, PixelInspection, WatchedMemory};
+use crate::hdpack::{HdCompositor, HdFetched, PixelInspection, WatchedMemory};
 use rustynes_core::rustynes_ppu::HdTileSource;
 
 /// Persistent state of the HD pixel inspector.
@@ -77,8 +77,7 @@ fn swatch(ui: &mut egui::Ui, label: &str, rgba: [u8; 4]) {
 }
 
 /// Render the HD pixel inspector. The app passes the live compositor + the same
-/// per-frame snapshots it fed `composite`, plus a `chr_peek` over the captured
-/// CHR snapshot. `pack_active` is `false` when no HD-pack is loaded.
+/// per-frame snapshots it was fed, the tiles as `fetched` among them. `pack_active` is `false` when no HD-pack is loaded.
 #[allow(clippy::too_many_arguments)]
 pub fn show(
     ctx: &egui::Context,
@@ -89,7 +88,7 @@ pub fn show(
     framebuffer: &[u8],
     tile_source: &[HdTileSource],
     watched: &WatchedMemory,
-    chr: &[u8],
+    fetched: HdFetched<'_>,
 ) {
     egui::Window::new("HD Pixel Inspector")
         .open(open)
@@ -125,15 +124,9 @@ pub fn show(
                 return;
             }
 
-            let chr_peek = |addr: u16| chr.get((addr & 0x1FFF) as usize).copied().unwrap_or(0);
-            let Some(rep) = comp.inspect_pixel(
-                state.px,
-                state.py,
-                framebuffer,
-                tile_source,
-                watched,
-                chr_peek,
-            ) else {
+            let at = (state.px, state.py);
+            let Some(rep) = comp.inspect_fetched(at, framebuffer, tile_source, fetched, watched)
+            else {
                 ui.weak("(pixel off-screen)");
                 return;
             };
