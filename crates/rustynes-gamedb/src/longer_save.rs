@@ -18,12 +18,32 @@ pub fn copy_path(own: &Path, n: usize) -> PathBuf {
     name.into()
 }
 
+/// Why there is no copy.
+#[derive(Debug)]
+pub enum NotKept {
+    /// The save could not be read, so nobody knows whether it needs one.
+    Unreadable(io::Error),
+    /// It needs one, and none could be made.
+    NotCopied(io::Error),
+}
+
+impl core::fmt::Display for NotKept {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::Unreadable(why) | Self::NotCopied(why) => why.fmt(f),
+        }
+    }
+}
+
+impl std::error::Error for NotKept {}
+
 /// Keep a copy of a `.sav` of `longer` bytes, before the game reads it.
 ///
 /// For a game whose saves were once that long ([`rustynes_core::Nes::longer_save_len`]): the
 /// board loads its part of the file, and the next write is shorter. The copy goes under the
 /// first name that is free, and the same bytes are kept once ([`place_for`]). A file of
-/// another length is left alone.
+/// another length is left alone. The name is taken first and then written, so that two
+/// programs that start the game at once do not write one copy over the other.
 ///
 /// # Errors
 ///
@@ -33,8 +53,9 @@ pub fn keep(
     own: &Path,
     longer: usize,
     write: impl Fn(&Path, &[u8]) -> io::Result<()>,
-) -> io::Result<()> {
-    let Some(mine) = read(own, longer)?.filter(|mine| mine.len() == longer) else {
+) -> Result<(), NotKept> {
+    let mine = read(own, longer).map_err(NotKept::Unreadable)?;
+    let Some(mine) = mine.filter(|mine| mine.len() == longer) else {
         return Ok(());
     };
     let names = (0..COPIES).map(|n| match read(&copy_path(own, n), longer) {
@@ -42,10 +63,31 @@ pub fn keep(
         Ok(Some(bytes)) => Copy::Of(bytes),
         Err(_) => Copy::Unknown,
     });
-    if let Some(n) = place_for(&mine, names).map_err(io::Error::other)? {
-        write(&copy_path(own, n), &mine)?;
+    match place_for(&mine, names) {
+        Ok(None) => Ok(()),
+        Ok(Some(n)) => copy_to(&copy_path(own, n), &mine, write).map_err(NotKept::NotCopied),
+        Err(why) => Err(NotKept::NotCopied(io::Error::other(why))),
     }
-    Ok(())
+}
+
+/// Write `mine` to `path`, where nothing is.
+fn copy_to(
+    path: &Path,
+    mine: &[u8],
+    write: impl Fn(&Path, &[u8]) -> io::Result<()>,
+) -> io::Result<()> {
+    let mut reserve = std::fs::OpenOptions::new();
+    reserve.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut reserve, 0o600);
+    reserve.open(path)?;
+    write(path, mine).inspect_err(|_| {
+        // The name alone is given back. A writer that fails behind its rename has left the
+        // whole copy, which another program may have found by now.
+        if std::fs::metadata(path).is_ok_and(|file| file.len() == 0) {
+            let _ = std::fs::remove_file(path);
+        }
+    })
 }
 
 /// The file's bytes, `None` if there is none. At most one more than `max` is read, which
@@ -100,6 +142,33 @@ mod tests {
         std::fs::remove_file(copy_path(&own, 0)).unwrap();
         assert!(keep(&own, 4, |_, _| Err(io::Error::other("full"))).is_err());
         assert_eq!(std::fs::read(&own).unwrap(), [9; 4], "as it was");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_name_taken_meanwhile_is_not_written_over() {
+        let dir = std::env::temp_dir().join(format!("rustynes-taken-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("copy");
+        let full = |_: &Path, _: &[u8]| Err(io::Error::other("full"));
+        assert!(copy_to(&path, &[1], full).is_err());
+        assert!(!path.exists(), "the name is free again");
+        // A writer can fail behind its rename. The copy is whole then, and another program may
+        // have counted on it (review on #864).
+        let late = |path: &Path, bytes: &[u8]| {
+            put(path, bytes)?;
+            Err(io::Error::other("the folder could not be synced"))
+        };
+        assert!(copy_to(&path, &[1], late).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), [1]);
+        std::fs::remove_file(&path).unwrap();
+        copy_to(&path, &[1], put).unwrap();
+        assert!(copy_to(&path, &[2], put).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), [1]);
+        // A save that is no file: nothing is said of its length.
+        let unreadable = keep(&dir, 4, put);
+        assert!(matches!(unreadable, Err(NotKept::Unreadable(_))));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

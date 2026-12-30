@@ -3114,11 +3114,8 @@ impl Mapper for Fds {
     /// bus keeps the device, and all of it went on as before).
     fn power_cycle(&mut self) {
         self.commit_wire();
-        let none = FdsDisk {
-            sides: Vec::new(),
-            declared_side_count: 0,
-        };
-        let Ok(fresh) = Self::new(core::mem::replace(&mut self.disk, none), &self.bios) else {
+        // A copy, so that the disk is in whatever comes of this.
+        let Ok(fresh) = Self::new(self.disk.clone(), &self.bios) else {
             return; // the BIOS was the right size before
         };
         let was = core::mem::replace(self, fresh);

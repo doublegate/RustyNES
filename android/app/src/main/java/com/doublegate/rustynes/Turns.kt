@@ -32,4 +32,10 @@ internal class Turns {
             return true
         }
     }
+
+    /** Whether a turn later than [turn] has written [key], so that what is there is not its own. */
+    fun isPast(key: String, turn: Long): Boolean {
+        val file = written[key] ?: return false
+        return synchronized(file) { file.turn > turn }
+    }
 }

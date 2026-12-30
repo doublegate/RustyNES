@@ -407,11 +407,14 @@ impl Mmc1 {
 
     /// Resolve a PPU read at `$0000-$1FFF` into a CHR byte.
     fn map_chr(&self, addr: u16) -> usize {
+        // An SZROM's bit 4 is the RAM's bank. Only CHR of 24 or 48 KiB shows it.
+        let lines = if self.is_szrom() { 0x0F } else { 0x1F };
+        let [chr0, chr1] = [self.chr0, self.chr1].map(|reg| usize::from(reg & lines));
         let chr_mode_8k = (self.control & 0x10) == 0;
         if chr_mode_8k {
             // 8 KiB CHR bank: CHR0 selects, low bit forced to 0.
             let bank_count = (self.chr.len() / CHR_BANK_8K).max(1);
-            let bank = ((self.chr0 as usize) >> 1) % bank_count;
+            let bank = (chr0 >> 1) % bank_count;
             // 4 KiB of CHR is half a bank, and repeats (v3.8.0). Every size is a
             // multiple of 4 KiB, so the mask is one of two.
             let size = CHR_BANK_8K.min(self.chr.len());
@@ -419,11 +422,7 @@ impl Mmc1 {
         } else {
             // 4 KiB banks
             let bank_count = (self.chr.len() / CHR_BANK_4K).max(1);
-            let bank = if addr < 0x1000 {
-                self.chr0 as usize
-            } else {
-                self.chr1 as usize
-            };
+            let bank = if addr < 0x1000 { chr0 } else { chr1 };
             let bank = bank % bank_count;
             bank * CHR_BANK_4K + (addr as usize & (CHR_BANK_4K - 1))
         }

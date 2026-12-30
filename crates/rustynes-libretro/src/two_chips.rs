@@ -7,7 +7,7 @@
 //! an older core reads it.
 //!
 //! The 16 KiB are a buffer of the core's own ([`Shown`]) and not the board's memory, for the
-//! sake of the first half, which is always empty. An SZROM's file from before v3.8.3 has its
+//! sake of the first half, which has nothing of the first chip. An SZROM's file from before v3.8.3 has its
 //! save there, and nothing behind it. The first chip's scratch bytes in that place made
 //! today's file look the same while the game had saved nothing, and the next start took
 //! them for the save (review on #863).
@@ -18,8 +18,14 @@
 
 use rustynes_core::Nes;
 
-/// What the second half holds until the frontend has filled it.
-const MARK: &[u8; 32] = b"RustyNES: no save was loaded yet";
+/// What the second half holds until the frontend has filled it: an erased chip.
+///
+/// A frontend that leaves before the first frame writes it into the `.srm`, and does not say so
+/// before; so it has to be something a save may hold (it was a text; review on #863). It is
+/// taken for "nothing came" at the next start, like a file of 8 KiB, and then the first half
+/// is the save. So a save that is all this has it in both halves ([`Shown::show`]). The one
+/// file misread is a v3.8.2 one with such a save: its first chip's bytes are then the save.
+const MARK: u8 = 0xFF;
 
 /// What the frontend is shown of such a board.
 pub struct Shown {
@@ -38,11 +44,11 @@ impl Shown {
         if !nes.has_battery() || len == 0 || nes.longer_save_len() != Some(2 * len) {
             return None;
         }
-        let left: Box<[u8]> = MARK.iter().copied().cycle().take(len).collect();
-        let bytes = std::iter::repeat_n(0, len).chain(left.iter().copied());
+        let mut bytes = vec![0; 2 * len];
+        bytes[len..].fill(MARK);
         Some(Self {
-            bytes: bytes.collect(),
-            left,
+            bytes: bytes.into(),
+            left: vec![MARK; len].into(),
             waits: true,
         })
     }
@@ -79,8 +85,9 @@ impl Shown {
     /// After the console ran or took a state.
     pub fn show(&mut self, nes: &Nes) {
         let (first, second) = self.bytes.split_at_mut(self.left.len());
-        first.fill(0);
         second.copy_from_slice(nes.save_data());
+        let erased = second.iter().all(|&b| b == MARK);
+        first.fill(if erased { MARK } else { 0 });
         self.left.copy_from_slice(second);
     }
 }

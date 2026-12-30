@@ -66,7 +66,7 @@ use rustynes_core::Nes;
 
 use crate::battery_policy::BatteryPolicy;
 use rustynes_core::shared_save::image;
-use rustynes_gamedb::longer_save;
+use rustynes_gamedb::longer_save::{self, NotKept};
 use rustynes_gamedb::shared_save::{self, MainUnit};
 
 /// How often, in produced frames, the periodic flush compares the live save
@@ -229,8 +229,10 @@ impl BatterySave {
         if let Some(longer) = nes.longer_save_len() {
             longest = expected.max(longer);
             let write = crate::atomic_write::write_atomic;
-            if let Err(e) = longer_save::keep(&path, longer, write) {
-                return Err(AttachError::NotCopied(path, e));
+            match longer_save::keep(&path, longer, write) {
+                Ok(()) => {}
+                Err(NotKept::Unreadable(e)) => return Err(AttachError::Unreadable(path, e)),
+                Err(NotKept::NotCopied(e)) => return Err(AttachError::NotCopied(path, e)),
             }
         }
         let accepted = |len: u64| usize::try_from(len).is_ok_and(|n| nes.accepts_save_len(n));
@@ -639,6 +641,20 @@ mod tests {
         assert_ne!(written[1], count);
     }
 
+    /// A save that cannot be read is not said to be one of an earlier version: nobody knows
+    /// how long it is (review on #863).
+    #[test]
+    fn an_unreadable_save_of_two_ram_chips_is_called_unreadable() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut bytes = rom(true);
+        (bytes[6], bytes[7], bytes[10]) = (0x12, 0x08, 0x77);
+        let mut nes = Nes::from_rom(&bytes).unwrap();
+        let path = sav_path(dir.path(), nes.rom_sha256());
+        std::fs::create_dir_all(&path).unwrap();
+        let refused = BatterySave::attach(&mut nes, dir.path());
+        assert!(matches!(refused, Err(AttachError::Unreadable(..))));
+    }
+
     /// An MMC1 SOROM saves the second of its two RAM chips (v3.8.3). A file with both,
     /// from v3.8.2, gives its second half and is kept; the next write is 8 KiB.
     #[test]
@@ -656,6 +672,12 @@ mod tests {
         assert_eq!(nes.sram()[..0x2000], [0; 0x2000], "chip 1 has no battery");
         let kept = longer_save::copy_path(&path, 0);
         assert_eq!(std::fs::read(&kept).unwrap(), v382);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let mode = std::fs::metadata(&kept).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600, "for the owner only, as every save");
+        }
         assert!(!save.flush(&mut nes, true).unwrap(), "nothing changed yet");
         nes.save_data_mut()[7] = 0x33;
         assert!(save.flush(&mut nes, true).unwrap());

@@ -1729,6 +1729,54 @@ fn an_mmc1_with_two_ram_chips_saves_the_second() {
     }
 }
 
+/// A frontend may write the `.srm` before the console has run at all. What it finds then is
+/// bytes a chip could hold, and no text of the core's.
+#[test]
+fn a_two_chip_buffer_read_before_the_first_frame_is_no_text() {
+    let _frontend = frontend();
+    let rom = two_chip_rom(0);
+    for srm in [&[][..], &[0x11; 0x2000]] {
+        assert!(load(rom, true));
+        two_chip_buffer()[..srm.len()].copy_from_slice(srm);
+        let left = two_chip_buffer().to_vec();
+        unload();
+        assert_eq!(&left[..srm.len()], srm);
+        assert!(left[srm.len()..].iter().all(|b| matches!(b, 0 | 0xFF)));
+        // And that file is what it was before: no save, or the one of 8 KiB.
+        assert!(load(rom, true));
+        two_chip_buffer().copy_from_slice(&left);
+        run_frame();
+        let save = two_chip_buffer()[0x2000..].to_vec();
+        unload();
+        assert_eq!(save, vec![srm.first().copied().unwrap_or(0); 0x2000]);
+    }
+}
+
+/// Every save comes back, the one that is what an erased chip holds included, which is also
+/// how the core marks a half that the frontend has not filled (review on #864).
+#[test]
+fn a_two_chip_save_of_any_bytes_comes_back() {
+    let _frontend = frontend();
+    for rom in [two_chip_rom(0), two_chip_rom(4)] {
+        for save in [0x00u8, 0x5A, 0xFE, 0xFF] {
+            assert!(load(rom, true));
+            run_frame();
+            two_chip_buffer()[0x2000..].fill(save);
+            run_frame();
+            for start in 0..3 {
+                let srm = two_chip_buffer().to_vec();
+                unload();
+                assert!(load(rom, true));
+                two_chip_buffer().copy_from_slice(&srm);
+                run_frame();
+                let now = &two_chip_buffer()[0x2000..];
+                assert_eq!(now, [save; 0x2000], "start {start}");
+            }
+            unload();
+        }
+    }
+}
+
 /// An SZROM's `.srm` from before v3.8.3 has the save in its first half and zeros behind it.
 /// One of today's looked the same while the game had saved nothing, with the first chip's
 /// scratch bytes, which the next start then took for the save (review on #863).

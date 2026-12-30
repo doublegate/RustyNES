@@ -82,8 +82,39 @@ mod stand_in {
     }
 }
 
+/// Whether `code` has the name `word` in it, whatever follows: `use rfd as native;` opens a
+/// dialog as well as `rfd::FileDialog` does. In quotes it is no name.
+#[cfg(test)]
+pub fn has_word(code: &str, word: &str) -> bool {
+    let of_a_name = |c: char| c.is_alphanumeric() || c == '_';
+    code.match_indices(word).any(|(at, _)| {
+        !code[..at].ends_with(|c| of_a_name(c) || c == '"')
+            && !code[at + word.len()..].starts_with(of_a_name)
+    })
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_dialog_under_another_name_is_seen() {
+        for code in [
+            "rfd::FileDialog::new()",
+            "use rfd as native;",
+            "use rfd::FileDialog as Chooser;",
+            "use {std::fs, rfd as native};",
+            "extern crate rfd as native;",
+            "use r#rfd as native;",
+            "    rfd",
+        ] {
+            assert!(super::has_word(code, "rfd"), "{code}");
+        }
+        for code in ["\"rfd\",", "let rfd_like = 1;", "surfd::x", "Rfd::new()"] {
+            assert!(!super::has_word(code, "rfd"), "{code}");
+        }
+        // Nor does the manifest give it another name.
+        assert!(!include_str!("../Cargo.toml").contains("package = \"rfd\""));
+    }
+
     /// Nothing else asks `rfd` itself: that would open a window in a test.
     #[test]
     fn every_dialog_comes_from_here() {
@@ -100,8 +131,7 @@ mod tests {
                 let text = std::fs::read_to_string(&at).unwrap();
                 for (n, line) in text.lines().enumerate() {
                     let code = line.split("//").next().unwrap();
-                    // The scan in `after_ui.rs` has the bare name in quotes.
-                    if code.replace("\"rfd::\"", "").contains("rfd::") {
+                    if super::has_word(code, "rfd") {
                         found.push(format!("{}:{}", at.display(), n + 1));
                     }
                 }

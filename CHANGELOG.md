@@ -192,7 +192,8 @@ Each release section opens with a theme in its heading, and the longest ones wit
 - UPS patches that change the last byte work, a zipped `.nsfe` opens, and a session can be started
   with an `.nsf` or `.nsfe` from the command line.
 - NES 2.0 images of 4 MiB and more, or of odd sizes, are found in the game database and the cheat
-  list. The header editor cannot write numbers the format has no room for.
+  list. The header editor cannot write numbers the format has no room for, and leaves a very large
+  ROM size as it is until you change it.
 - Android: a cheat that is refused no longer deletes the ones saved.
 - **Dendy:** the sound is made at the console's own clock; it was 0.9 % too short.
 - The extra-scanline overclock adds as many lines as asked for, the tape does not run faster with an

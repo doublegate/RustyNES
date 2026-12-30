@@ -92,6 +92,22 @@ impl BoardRules for Board {
     }
 }
 
+/// What points to a board stands for it, as when these functions took a [`Board`].
+macro_rules! board_behind {
+    ($($pointer:ty),*) => {$(
+        impl<T: BoardRules + ?Sized> BoardRules for $pointer {
+            fn board(&self) -> &Board {
+                (**self).board()
+            }
+
+            fn machine(&self) -> Option<&str> {
+                (**self).machine()
+            }
+        }
+    )*};
+}
+board_behind!(&T, Box<T>, std::rc::Rc<T>, std::sync::Arc<T>);
+
 impl BoardRules for MachineBoard {
     fn board(&self) -> &Board {
         &self.board
@@ -765,9 +781,19 @@ mod tests {
         };
         assert_eq!(board_url("https://h", &b), board_url("https://h", &b.board));
         assert!(!board_url("https://h", &b).contains("machine"));
+        // Behind a pointer, as every caller of v3.8.2 may have it.
+        let url = board_url("https://h", &b.board);
+        assert_eq!(board_url("https://h", &Box::new(board())), url);
+        assert_eq!(board_url("https://h", &std::sync::Arc::new(board())), url);
+        assert_eq!(board_url("https://h", &&board()), url);
         let print = "0f".repeat(16);
         b.machine = Some(print.clone());
-        assert!(board_url("https://h", &b).ends_with(&format!("&machine={print}")));
+        let url = board_url("https://h", &b);
+        assert!(url.ends_with(&format!("&machine={print}")));
+        assert_eq!(board_url("https://h", &&b), url);
+        assert_eq!(board_url("https://h", &Box::new(b.clone())), url);
+        assert_eq!(board_url("https://h", &std::rc::Rc::new(b.clone())), url);
+        assert_eq!(board_url("https://h", &std::sync::Arc::new(b.clone())), url);
         assert!(submit_url("https://h", &b, "Ada", 9).contains(&format!("&machine={print}&")));
         let body = |m| create_machine_request("https://h", &b.board.rom, 13, "x", 60, m).1;
         let without = create_request("https://h", &b.board.rom, 13, "x", 60).1;

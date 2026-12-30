@@ -108,10 +108,22 @@ impl TasRequest {
     /// Whether it runs or loads the console itself (v3.8.3). An edit of the input does so
     /// later, by the seek that follows the batch.
     pub const fn moves_the_console(&self) -> bool {
-        matches!(
-            self,
-            Self::Seek(_) | Self::CreateBranch | Self::LoadBranch(_) | Self::SaveBranch(_)
-        )
+        // Each by its name, so that a new one has to say.
+        match self {
+            Self::Seek(_) | Self::CreateBranch | Self::LoadBranch(_) | Self::SaveBranch(_) => true,
+            Self::SetInput { .. }
+            | Self::SetMarker { .. }
+            | Self::RemoveMarker(_)
+            | Self::InsertFrame(_)
+            | Self::DeleteFrame(_)
+            | Self::DeleteBranch(_)
+            | Self::SetBranchText { .. }
+            | Self::MergeBranch { .. }
+            | Self::SaveProject
+            | Self::LoadProject
+            | Self::StampMacro { .. }
+            | Self::SetForcedGreenzone(_) => false,
+        }
     }
 }
 

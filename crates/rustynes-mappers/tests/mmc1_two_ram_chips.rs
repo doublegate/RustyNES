@@ -23,13 +23,18 @@ fn board(ram: u8, chr: u8) -> Box<dyn Mapper> {
     parse(&image(ram, chr)).expect("an MMC1").1
 }
 
-/// Five writes of one bit each into CHR register 0.
-fn chr0(m: &mut dyn Mapper, value: u8) {
+/// Five writes of one bit each into the register at `at`.
+fn serial(m: &mut dyn Mapper, at: u16, value: u8) {
     for bit in 0..5 {
         m.notify_cpu_cycle();
         m.notify_cpu_cycle();
-        m.cpu_write(0xA000, value >> bit & 1);
+        m.cpu_write(at, value >> bit & 1);
     }
+}
+
+/// CHR register 0.
+fn chr0(m: &mut dyn Mapper, value: u8) {
+    serial(m, 0xA000, value);
 }
 
 /// The boards, each with the CHR register's value that selects RAM bank 1: a SOROM with
@@ -157,4 +162,38 @@ fn a_unif_image_of_a_sorom_has_both_chips() {
         assert_eq!(unif(name, false).sram().len(), 2 * CHIP, "{name}");
     }
     assert_eq!(unif("NES-SNROM", true).sram().len(), CHIP);
+}
+
+/// Bit 4 of an SZROM's CHR registers is the RAM's bank and no line of the CHR. With 24 or 48
+/// KiB of it, which an image can have, the bit chose another bank there too.
+#[test]
+fn an_szrom_s_ram_bit_is_none_of_the_chr() {
+    for chr in 2..=8u8 {
+        let mut rom = image(0x77, chr);
+        let len = rom.len();
+        for (n, bank) in rom[len - usize::from(chr) * 0x2000..]
+            .as_chunks_mut::<0x1000>()
+            .0
+            .iter_mut()
+            .enumerate()
+        {
+            bank.fill(u8::try_from(n).unwrap());
+        }
+        let mut m = parse(&rom).expect("an SZROM").1;
+        // One bank of 8 KiB by register 0, then two of 4 KiB, each by its own register.
+        for (control, register, at) in [
+            (0x0C, 0xA000, 0x0000),
+            (0x1C, 0xA000, 0x0000),
+            (0x1C, 0xC000, 0x1000),
+        ] {
+            serial(&mut *m, 0x8000, control);
+            for bank in 0..chr * 2 {
+                let unit = if control == 0x0C { bank & !1 } else { bank };
+                serial(&mut *m, register, bank);
+                assert_eq!(m.ppu_read(at), unit, "{chr} x 8 KiB, {at:#06x}");
+                serial(&mut *m, register, bank | 0x10);
+                assert_eq!(m.ppu_read(at), unit, "{chr} x 8 KiB, {at:#06x}, bit 4");
+            }
+        }
+    }
 }

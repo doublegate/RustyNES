@@ -499,7 +499,10 @@ class MainActivity : AppCompatActivity() {
             session.sha, cfg, push,
             // A copy that is not this device's is asked about when the game is opened the next
             // time: nobody is looking now.
-            onDone = { if (session.cloud.sent(it)) sendToCloud(session, cfg) },
+            onDone = {
+                if (it == Sent.YES) playGames.unlock(PgsIds.ACH_FIRST_CLOUD_SYNC)
+                if (session.cloud.sent(it)) sendToCloud(session, cfg)
+            },
         )
     }
 
@@ -3281,7 +3284,7 @@ private fun EmulatorScreen(
     if (showStates) {
         StatesSheet(
             context, emulator.romSha, emulator,
-            onStatus = { kind, text -> say(kind, text) },
+            onStatus = { kind, text, game -> say(kind, text, game) },
             // v3.7.0 (MOB-08): the live frame for the slot thumbnail (packing a
             // deferred GPU-path frame first).
             currentFrame = {

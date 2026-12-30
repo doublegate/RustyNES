@@ -849,6 +849,12 @@ pub(crate) fn without_breakpoints<R>(nes: &mut Nes, replay: impl FnOnce(&mut Nes
 pub struct HdSeen {
     /// Whether a frame was captured; if not, the rest means nothing.
     pub captured: bool,
+    /// The tile record of each pixel ([`Nes::hd_tile_source`]) and the number of its bytes
+    /// ([`Nes::hd_tile_content_ids`]). Read at the redraw, they were another frame's once the
+    /// debugger had stepped on (v3.8.3, `T-HDPACK-IDS-AFTER-STEP`).
+    pub tiles: Vec<rustynes_core::rustynes_ppu::HdTileSource>,
+    /// See [`Self::tiles`].
+    pub ids: Vec<u16>,
     /// The bytes of the tiles the pixel records name, 16 a tile
     /// ([`Nes::hd_tile_contents`]).
     pub chr: Vec<u8>,
@@ -2426,6 +2432,10 @@ impl EmuCore {
         if !capture {
             return;
         }
+        seen.tiles.clear();
+        seen.tiles.extend_from_slice(nes.hd_tile_source());
+        seen.ids.clear();
+        seen.ids.extend_from_slice(nes.hd_tile_content_ids());
         Self::peek_chr(&mut seen.chr, nes);
         Self::peek_watched(watched, &mut seen.watched, nes);
         seen.scroll = nes.hd_bg_scroll();

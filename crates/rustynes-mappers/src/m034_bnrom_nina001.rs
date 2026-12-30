@@ -296,14 +296,14 @@ impl Mapper for M34 {
                 got: data.len(),
             });
         }
+        // The board is the ROM's to say. A state of v3.8.2 has the wrong one for the UNIF
+        // names that were built as BNROM until then.
+        if data[4] > 1 {
+            return Err(MapperError::Invalid(format!("variant {}", data[4])));
+        }
         self.prg_bank = data[1];
         self.chr_bank_lo = data[2];
         self.chr_bank_hi = data[3];
-        self.variant = match data[4] {
-            0 => M34Variant::Bnrom,
-            1 => M34Variant::Nina001,
-            other => return Err(MapperError::Invalid(format!("variant {other}"))),
-        };
         let mut cur = 5usize;
         self.prg_ram
             .copy_from_slice(&data[cur..cur + self.prg_ram.len()]);
@@ -387,6 +387,22 @@ mod tests {
         assert_eq!(m.ppu_read(0x0000), 2, "NINA-001 CHR lo bank via $7FFE");
         m.cpu_write(0x7FFF, 3);
         assert_eq!(m.ppu_read(0x1000), 3, "NINA-001 CHR hi bank via $7FFF");
+    }
+
+    /// The ROM says which board it is, and no state does: one of v3.8.2 has BNROM for the
+    /// UNIF names it built as that (review on #864).
+    #[test]
+    fn a_state_does_not_change_the_board() {
+        let board =
+            |variant| M34::new(synth(8), synth_chr_4k(8), Mirroring::Vertical, variant).unwrap();
+        let mut nina = board(M34Variant::Nina001);
+        nina.load_state(&board(M34Variant::Bnrom).save_state())
+            .unwrap();
+        nina.cpu_write(0x7FFD, 1);
+        assert_eq!(nina.cpu_read(0x8000), 4, "still NINA-001's register");
+        let mut state = nina.save_state();
+        state[4] = 2;
+        assert!(nina.load_state(&state).is_err());
     }
 
     /// v2.9.2 cartridge-RAM sweep: the section carries the 8 KiB CHR-RAM of

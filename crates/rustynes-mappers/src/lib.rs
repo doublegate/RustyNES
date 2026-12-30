@@ -675,6 +675,7 @@ pub fn parse(bytes: &[u8]) -> Result<(Cartridge, Box<dyn Mapper>), RomError> {
         // header split them (v2.9.8).
         prg_ram_size: h.prg_ram_window(),
         prg_nvram_size: h.prg_nvram_size,
+        chr_nvram_size: h.chr_nvram_size,
         chr_ram_size: h.chr_ram_size,
         has_battery: h.has_battery,
         has_trainer: h.has_trainer,

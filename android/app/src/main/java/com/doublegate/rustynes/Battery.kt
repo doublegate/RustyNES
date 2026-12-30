@@ -238,7 +238,7 @@ class BatterySaver(
     fun flush(wrote: (Throwable?) -> Unit, read: () -> ByteArray) = synchronized(lock) {
         var current: ByteArray? = null
         val failure = runCatching { flushIfChanged { read().also { current = it } } }.exceptionOrNull()
-        val stored = current?.let { last?.contentEquals(it) } == true
+        val stored = current?.let { last?.contentEquals(it) } == true && !turns.isPast(file.absoluteFile.path, turn)
         if (failure != null || stored) wrote(failure)
     }
 
