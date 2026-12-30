@@ -2677,12 +2677,66 @@ pub struct VsConfig {
     pub dip_set: bool,
 }
 
+/// The settings that a default file does not have, being empty in it.
+const NOT_IN_A_DEFAULT_FILE: [&str; 19] = [
+    "active_palette",
+    "bios_path",
+    "colors",
+    "device_keys",
+    "epsm_rhythm_rom",
+    "family_keyboard",
+    "frame_micros",
+    "frames",
+    "hd_packs",
+    "latency_reports",
+    "microphone",
+    "output_device",
+    "palette_file",
+    "palette_preset",
+    "params",
+    "power_pad",
+    "presets",
+    "shader_presets",
+    "unanimous",
+];
+
+/// The name of every setting and of every table of them.
+fn setting_names() -> std::collections::BTreeSet<String> {
+    fn add(table: &toml::Table, names: &mut std::collections::BTreeSet<String>) {
+        for (name, value) in table {
+            names.insert(name.clone());
+            if let Some(table) = value.as_table() {
+                add(table, names);
+            }
+        }
+    }
+    let mut names = NOT_IN_A_DEFAULT_FILE.map(String::from).into();
+    if let Ok(whole) = toml::Table::try_from(Config::default()) {
+        add(&whole, &mut names);
+    }
+    names
+}
+
 /// Why `text` cannot be read as it is, for the log: the settings in `bad`, or else the place
 /// of the error. What the error itself says quotes the line, and the login is kept in this
-/// file too.
+/// file too. Nor is a name printed that is no setting's: a file can have anything there.
 fn why_unread(text: &str, e: &toml::de::Error, bad: &[String]) -> String {
     if !bad.is_empty() {
-        return format!("left out: {}", bad.join(", "));
+        let known = setting_names();
+        let mut said: Vec<String> = Vec::new();
+        for name in bad {
+            let mut steps: Vec<&str> = name.split('.').collect();
+            let settings = steps.iter().take_while(|&&s| known.contains(s)).count();
+            if settings < steps.len() {
+                steps.truncate(settings);
+                steps.push("(a name that is no setting)");
+            }
+            let name = steps.join(".");
+            if !said.contains(&name) {
+                said.push(name);
+            }
+        }
+        return format!("left out: {}", said.join(", "));
     }
     let before = e.span().and_then(|at| text.get(..at.start));
     before.map_or_else(
@@ -2692,6 +2746,15 @@ fn why_unread(text: &str, e: &toml::de::Error, bad: &[String]) -> String {
             let column = before.chars().rev().take_while(|&c| c != '\n').count() + 1;
             format!("error at line {line}, column {column}")
         },
+    )
+}
+
+/// What the log says of an entry in one of the player's own lists that does not load. Its
+/// name and the error, which quotes the value, stay out of it, as in [`why_unread`].
+fn entry_unread(table: &[&str]) -> String {
+    format!(
+        "an entry of [{}] could not be read and is left as it is",
+        table.join(".")
     )
 }
 
@@ -3111,12 +3174,8 @@ impl Config {
             return;
         };
         for (name, entry) in entries {
-            if let Err(e) = entry.clone().try_into::<T>() {
-                eprintln!(
-                    "rustynes: config: [{}] \"{name}\" could not be read and is left as it is: {}",
-                    table.join("."),
-                    e.message()
-                );
+            if entry.clone().try_into::<T>().is_err() {
+                eprintln!("rustynes: config: {}", entry_unread(table));
                 self.unread.push((table, name.clone(), entry.clone()));
             }
         }
@@ -5843,6 +5902,61 @@ start = "Start"
             assert!(!said.contains("s3cret"), "{said}");
             assert!(said.contains(says), "{text}: {said}");
         }
+        // Nor of an entry of the player's own that does not load.
+        let entry = toml::Value::String("s3cret".into()).try_into::<CustomPalette>();
+        assert!(entry.unwrap_err().message().contains("s3cret"), "it quotes");
+        let said = entry_unread(&["graphics", "palettes", "palettes"]);
+        assert!(said.contains("[graphics.palettes.palettes]"), "{said}");
+    }
+
+    /// A name is one of the file's too, and can be anything: a login pasted at the wrong
+    /// place, or a game's. Only settings are called by theirs (review on #861).
+    #[test]
+    fn the_log_names_no_key_that_is_no_setting() {
+        for (text, says) in [
+            (
+                "[retroachievements.token]\n\"s3cret\" = 1\n",
+                "retroachievements.token",
+            ),
+            (
+                "[graphics.hd_packs]\n\"s3cret.nes\" = 1\n",
+                "graphics.hd_packs",
+            ),
+            (
+                "[graphics.hd_packs]\n\"audio.s3cret\" = 1\n",
+                "graphics.hd_packs",
+            ),
+        ] {
+            let e = Config::from_text(text).expect_err(text);
+            let bad = Config::without_what_does_not_fit(text).map_or_else(Vec::new, |(_, b)| b);
+            let said = why_unread(text, &e, &bad);
+            assert!(!said.contains("s3cret"), "{said}");
+            assert!(said.contains(says), "{text}: {said}");
+        }
+    }
+
+    /// Every setting is known by its name, also one that a default file does not have.
+    #[test]
+    fn every_setting_is_known_by_its_name() {
+        let known = setting_names();
+        let text = include_str!("config.rs");
+        let production = text.split("\nmod tests {").next().unwrap();
+        let mut seen = 0;
+        let mut missing = Vec::new();
+        for line in production.lines() {
+            let name = line
+                .strip_prefix("    pub ")
+                .and_then(|l| l.split_once(": "));
+            let Some((name, _)) = name.filter(|(name, _)| !name.contains(['(', ' '])) else {
+                continue;
+            };
+            seen += 1;
+            if !known.contains(name) {
+                missing.push(name);
+            }
+        }
+        assert!(seen > 100, "{seen}");
+        assert_eq!(missing, [""; 0]);
     }
 
     /// The copy holds what the file held, the `RetroAchievements` token included: it is
