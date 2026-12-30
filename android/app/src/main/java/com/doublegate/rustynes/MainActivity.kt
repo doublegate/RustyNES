@@ -478,8 +478,9 @@ class MainActivity : AppCompatActivity() {
         val sha = emulator.romSha
         // RetroAchievements progress sidecar (v1.8.6). A no-op when no RA session /
         // game is loaded (empty blob).
-        if (ctrl != null && sha != null) {
-            keepProgress(ctrl, { thing, failure -> wroteSave(sha, thing, failure) }) { RaProgressStore.save(this, sha, it) }
+        val saves = emulator.session?.saves
+        if (ctrl != null && sha != null && saves != null) {
+            keepProgress(ctrl, saves::wrote) { RaProgressStore.save(this, sha, it) }
         }
         emulator.session?.takeIf { kept }?.let { session ->
             // v1.8.8 "Atlas" (Workstream D): mirror the auto-resume slot to the cloud as
@@ -621,8 +622,9 @@ class EmulatorHandle {
     fun releaseSaves(context: Context) {
         val ctrl = controller ?: return
         romSha?.let { sha ->
-            FdsSaves.close(context, ctrl, sha)
-            Saving.reports.ended(sha)
+            val saves = session?.saves ?: return
+            FdsSaves.close(context, ctrl, sha, saves)
+            saves.ended()
         }
     }
 
@@ -813,7 +815,9 @@ private class PreparedRom(
     val name: String?,
     val filter: Int?,
     val battery: BatterySaver?,
-    val batteryNotice: String?,
+    val saves: SaveSession,
+    /** What of the game's saves could not be used, each a failure of its own. */
+    val notices: List<String>,
     /** v3.7.0 (`T-RA-HARDCORE-RESUME`) — what happened to the on-background state. */
     val resume: AutoResume = AutoResume.NONE,
 )
@@ -827,7 +831,7 @@ internal class Kept(val state: ByteArray?, val complete: Boolean, val failed: Bo
  * back late, a last write or an answer from the cloud, has the session it belongs to with it
  * and cannot reach another game's files, nor those of the same game opened again.
  */
-internal class GameSession(context: Context, private val ctrl: NesController, val sha: String, private val battery: BatterySaver?) {
+internal class GameSession(context: Context, private val ctrl: NesController, val sha: String, private val battery: BatterySaver?, val saves: SaveSession) {
     private val turn = AutoSlot.turns.next()
     val cloud = CloudSync(ctrl, Files(context.applicationContext))
 
@@ -844,9 +848,9 @@ internal class GameSession(context: Context, private val ctrl: NesController, va
             battery,
             wrote = { thing, failure ->
                 if (failure != null) failed = true
-                wroteSave(sha, thing, failure)
+                saves.wrote(thing, failure)
             },
-            flushDisk = { FdsSaves.flushIfDirty(context, ctrl, sha) },
+            flushDisk = { FdsSaves.flushIfDirty(context, ctrl, sha, saves) },
         ) { if (AutoSlot.keep(context, sha, turn, it.state)) state = it.state }
         return Kept(
             state,
@@ -868,12 +872,6 @@ internal class GameSession(context: Context, private val ctrl: NesController, va
     }
 }
 
-
-/** A write of [thing] for the game [sha] ended. The log has every failure, the player each row of them. */
-private fun wroteSave(sha: String, thing: SavedThing, failure: Throwable?) {
-    if (failure != null) android.util.Log.w("RustyNES", "not written: $thing", failure)
-    Saving.reports.wrote(sha, thing, failure)
-}
 
 /**
  * v3.2.0 -- an FDS disk's saved image: `filesDir/fds-saves/<identity>.fds.sav`,
@@ -944,19 +942,19 @@ internal object FdsSaves {
      * right is dropped. A no-op once the incoming owner has written the same
      * key: the disk on file is then newer than this one.
      */
-    fun finalFlush(context: Context, ctrl: NesController, sha: String) {
+    fun finalFlush(context: Context, ctrl: NesController, sha: String, saves: SaveSession) {
         owners.write(sha, ctrl) {
-            tellRefusal(ctrl, sha, closing = true)
-            writeIfDirty(context, ctrl, sha)
+            tellRefusal(ctrl, saves, closing = true)
+            writeIfDirty(context, ctrl, sha, saves)
         }
         owners.finish(sha, ctrl)
     }
 
     /** Closing a ROM: one last write, then nothing writes [sha] until the next load. */
-    fun close(context: Context, ctrl: NesController, sha: String) =
+    fun close(context: Context, ctrl: NesController, sha: String, saves: SaveSession) =
         owners.close(sha, ctrl) {
-            tellRefusal(ctrl, sha, closing = true)
-            writeIfDirty(context, ctrl, sha)
+            tellRefusal(ctrl, saves, closing = true)
+            writeIfDirty(context, ctrl, sha, saves)
         }
 
     /**
@@ -965,10 +963,10 @@ internal object FdsSaves {
      * tells each one once. [closing] when the game goes with this call: a write
      * it leaves half done is then lost too.
      */
-    fun tellRefusal(ctrl: NesController, sha: String, closing: Boolean) {
+    fun tellRefusal(ctrl: NesController, saves: SaveSession, closing: Boolean) {
         ctrl.diskSaveRefusal(closing)?.let {
             android.util.Log.w("RustyNES", "the last FDS disk write was not saved: $it")
-            Saving.diskRefused(sha, it)
+            saves.diskRefused(it)
         }
     }
 
@@ -976,8 +974,8 @@ internal object FdsSaves {
      * Write the disk if the game changed it and [ctrl] may write [sha]. A
      * refused call changes nothing (the dirty flag stays set).
      */
-    fun flushIfDirty(context: Context, ctrl: NesController, sha: String) {
-        owners.write(sha, ctrl) { writeIfDirty(context, ctrl, sha) }
+    fun flushIfDirty(context: Context, ctrl: NesController, sha: String, saves: SaveSession) {
+        owners.write(sha, ctrl) { writeIfDirty(context, ctrl, sha, saves) }
     }
 
     /**
@@ -992,7 +990,7 @@ internal object FdsSaves {
      * after the clear sets the flag again and is caught by the next flush; a
      * failed file write is remembered in [retry] and flushed again.
      */
-    private fun writeIfDirty(context: Context, ctrl: NesController, sha: String) {
+    private fun writeIfDirty(context: Context, ctrl: NesController, sha: String, saves: SaveSession) {
         if (sha in keepOut || (!ctrl.diskIsDirty() && sha !in retry)) return
         ctrl.clearDiskDirty()
         val bytes = ctrl.diskImageBytes()
@@ -1009,7 +1007,7 @@ internal object FdsSaves {
                 throw e
             }
             retry.remove(sha)
-        }.onFailure { retry.add(sha) }.also { wroteSave(sha, SavedThing.DISK, it.exceptionOrNull()) }
+        }.onFailure { retry.add(sha) }.also { saves.wrote(SavedThing.DISK, it.exceptionOrNull()) }
     }
 }
 
@@ -1040,6 +1038,7 @@ private class SavedLogin(val username: String, val token: String)
  */
 private fun prepareRom(
     context: Context,
+    notices: Notices,
     bytes: ByteArray,
     uri: Uri?,
     name: String?,
@@ -1068,7 +1067,8 @@ private fun prepareRom(
     if (GameConfig.fourScreens(context, sha)) runCatching { ctrl.setFourScreens(true) }
     // Load the cartridge's `.sav` before its first frame, and before the auto-resume
     // state below, which restores cartridge RAM too.
-    val attached = attachBattery(context, ctrl, sha)
+    val saves = SaveSession(context, NoticeGame(sha, name ?: "ROM"), notices)
+    val attached = attachBattery(context, ctrl, sha, saves)
     // Auto-resume the on-background save-state for this ROM if one is present.
     // v3.7.0 (`T-RA-HARDCORE-RESUME`, maintainer 2026-11-08: keep the refusal):
     // RetroAchievements hardcore forbids loading a state. The RA session is created
@@ -1122,9 +1122,8 @@ private fun prepareRom(
             android.util.Log.w("RustyNES", "the saved login was not tried", it)
         }
     }
-    val notice = attached.notice ?: sharedNotice ?: diskNotice
     val filter = GameConfig.filter(context, sha)
-    return PreparedRom(ctrl, sha, bytes, name, filter, attached.saver, notice, resume)
+    return PreparedRom(ctrl, sha, bytes, name, filter, attached.saver, saves, listOfNotNull(attached.notice, sharedNotice, diskNotice), resume)
 }
 
 /**
@@ -1144,26 +1143,26 @@ private fun publishRom(
     val outgoingCtrl = emulator.controller
     val outgoing = emulator.session
     val outgoingSha = emulator.romSha
+    val outgoingSaves = outgoing?.saves
     // The FDS save keys change hands HERE, on the main thread, before the
     // running controller is swapped, and with no I/O (review on #604): a claim
     // made later on an I/O thread left a window in which a close or a pause
     // was refused, and two quick switches could finish out of order.
     FdsSaves.transfer(outgoingSha, outgoingCtrl, prepared.sha, prepared.ctrl)
     // Its last writes come now, and nothing tries them again.
-    if (outgoingCtrl != null && outgoingSha != null) Saving.reports.ending(outgoingSha)
+    outgoingSaves?.ending()
     // What the achievements of that game had counted, which until v3.8.3 only closing it
     // kept. Here and not below, for the game may be the same one: its new session reads the
     // file as soon as it has logged in, and writes it later.
-    if (outgoingCtrl != null && outgoingSha != null) {
-        keepProgress(outgoingCtrl, { thing, failure -> wroteSave(outgoingSha, thing, failure) }) { RaProgressStore.save(context, outgoingSha, it) }
+    if (outgoingCtrl != null && outgoingSha != null && outgoingSaves != null) {
+        keepProgress(outgoingCtrl, outgoingSaves::wrote) { RaProgressStore.save(context, outgoingSha, it) }
     }
     emulator.controller = prepared.ctrl
     emulator.romSha = prepared.sha
     emulator.title = prepared.name
-    Saving.begins(context, prepared.sha, prepared.name, emulator.notices)
     emulator.romBytes = prepared.bytes
     emulator.battery = prepared.battery
-    emulator.session = GameSession(context, prepared.ctrl, prepared.sha, prepared.battery)
+    emulator.session = GameSession(context, prepared.ctrl, prepared.sha, prepared.battery, prepared.saves)
     if (outgoingCtrl != null) {
         scope.launch(Dispatchers.IO) {
             // v3.8.3: with the state of the same moment. Neither replaces what a later
@@ -1172,9 +1171,9 @@ private fun publishRom(
             // The outgoing disk's last write, through its retiring right: a
             // no-op if the incoming controller has already written the same
             // key (the same disk, reopened), whose image is then the newer one.
-            if (outgoingSha != null) {
-                FdsSaves.finalFlush(context, outgoingCtrl, outgoingSha)
-                Saving.reports.ended(outgoingSha)
+            if (outgoingSha != null && outgoingSaves != null) {
+                FdsSaves.finalFlush(context, outgoingCtrl, outgoingSha, outgoingSaves)
+                outgoingSaves.ended()
             }
         }
     }
@@ -1184,7 +1183,7 @@ private fun publishRom(
     }
     // v3.7.0 — the player's EQ and correction setting reach the new controller.
     applyAudioVideoPrefs(prepared.ctrl, settings)
-    for (text in listOfNotNull(prepared.batteryNotice, prepared.resume.notice?.let(context::getString))) {
+    for (text in prepared.notices + listOfNotNull(prepared.resume.notice?.let(context::getString))) {
         emulator.notices.say(Notice(NoticeKind.FAILED, text, emulator.noticeGame))
     }
     return "Running" + (prepared.name?.let { " · $it" } ?: "")
@@ -1241,9 +1240,10 @@ private fun attachBattery(
     context: Context,
     ctrl: NesController,
     sha: String,
+    saves: SaveSession,
 ): AttachedBattery {
     if (!ctrl.hasBattery()) return AttachedBattery(null, null, onFile = false)
-    val saver = BatterySaver(BatteryStore.file(context, sha)) { ctrl.storeMainUnit()?.let { why -> Saving.failed(sha, why) } }
+    val saver = BatterySaver(BatteryStore.file(context, sha)) { ctrl.storeMainUnit()?.let(saves::failed) }
     // v3.4.0: the bridge names the sizes the cartridge takes (a board whose
     // save grew still loads its earlier file).
     var onFile = false
@@ -1854,7 +1854,7 @@ private fun EmulatorScreen(
                             val savedLogin =
                                 AutoResume.savedLogin(settings.raEnabled, settings.raToken, settings.raUsername)
                             val login = SavedLogin(settings.raUsername, settings.raToken).takeIf { savedLogin }
-                            prepareRom(context, bytes, uri, title, login, settings.raHardcore) { sha ->
+                            prepareRom(context, emulator.notices, bytes, uri, title, login, settings.raHardcore) { sha ->
                                 // The same game would begin from the older file, and its next
                                 // save would replace what the running one has.
                                 check(!failed || sha != emulator.romSha) {
@@ -2167,8 +2167,9 @@ private fun EmulatorScreen(
     fun raSaveProgress() {
         val ctrl = emulator.controller ?: return
         val sha = emulator.romSha ?: return
+        val saves = emulator.session?.saves ?: return
         if (!settings.raEnabled) return
-        keepProgress(ctrl, { thing, failure -> wroteSave(sha, thing, failure) }) { RaProgressStore.save(context, sha, it) }
+        keepProgress(ctrl, saves::wrote) { RaProgressStore.save(context, sha, it) }
     }
 
     // v3.6.0 (`T-ANDROID-API37`): LAN / direct-IP netplay needs
@@ -2799,8 +2800,7 @@ private fun EmulatorScreen(
         // Close the current ROM: persist RA progress, unload, and return to the idle
         // screen (Open button + recent-ROMs list). Mirrors the desktop close_rom.
         fun closeRom() {
-            val closing = emulator.romSha
-            closing?.let(Saving.reports::ending)
+            emulator.session?.saves?.ending()
             raSaveProgress()
             // v2.7.4 (AND-09): the final battery write before the controller goes. v3.8.3:
             // and its state, so that the game goes on from here and not from an earlier
@@ -3326,7 +3326,8 @@ private fun EmulatorScreen(
     // The player has chosen the cloud's [copy]. If another game is just being opened, the
     // choice cannot be carried out; should that game not open, the question is there again.
     fun takeChosen(session: GameSession, copy: ByteArray) {
-        val game = emulator.noticeGame
+        // Not the game that runs by now: the cloud's answer may be late.
+        val game = session.saves.game
         scope.launch {
             val answer = takeCloudCopy(emulator, session, copy)
             answer?.notice?.let { say(NoticeKind.FAILED, context.getString(it), game) }
@@ -3560,14 +3561,14 @@ private fun EmulatorScreen(
                     }
                     audio.resume()
                     val saver = emulator.battery
-                    val savedSha = emulator.romSha
+                    val saves = emulator.session?.saves
                     if (saver != null && ++batteryFrame >= 60) {
                         batteryFrame = 0
                         if (saver.tryBegin()) {
                             launch(Dispatchers.IO) {
                                 try {
                                     val saved = runCatching { saver.flushIfChanged { ctrl.batteryRam() } }
-                                    savedSha?.let { wroteSave(it, SavedThing.BATTERY, saved.exceptionOrNull()) }
+                                    saves?.wrote(SavedThing.BATTERY, saved.exceptionOrNull())
                                 } finally {
                                     saver.end()
                                 }
@@ -3589,9 +3590,9 @@ private fun EmulatorScreen(
                     val fdsSha = emulator.romSha
                     if (fdsSha != null && ++fdsFrame >= 60) {
                         fdsFrame = 0
-                        FdsSaves.tellRefusal(ctrl, fdsSha, closing = false)
-                        if (FdsSaves.needsFlush(ctrl, fdsSha)) {
-                            launch(Dispatchers.IO) { FdsSaves.flushIfDirty(context, ctrl, fdsSha) }
+                        if (saves != null) FdsSaves.tellRefusal(ctrl, saves, closing = false)
+                        if (saves != null && FdsSaves.needsFlush(ctrl, fdsSha)) {
+                            launch(Dispatchers.IO) { FdsSaves.flushIfDirty(context, ctrl, fdsSha, saves) }
                         }
                     }
                     // Advance the turbo/autofire pulse once per emulated frame, then push

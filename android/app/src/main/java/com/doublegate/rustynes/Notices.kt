@@ -17,13 +17,14 @@ enum class NoticeKind(val shownMs: Long) {
 /** The game a notice is about: its save key and what the player knows it by. */
 class NoticeGame(val sha: String, val title: String)
 
-/** One thing to tell the player. */
-class Notice(val kind: NoticeKind, val text: String, val game: NoticeGame? = null) {
+/** One thing to tell the player. [from]: who says it, where the same words of two are two things. */
+class Notice(val kind: NoticeKind, val text: String, val game: NoticeGame? = null, private val from: Any? = null) {
     /** The text over the game [running], if any: it names its own when that is another one. */
     fun over(running: String?): String =
         if (game == null || game.sha == running) text else "${game.title}: $text"
 
-    internal fun same(other: Notice) = kind == other.kind && text == other.text && game?.sha == other.game?.sha
+    internal fun same(other: Notice) =
+        kind == other.kind && text == other.text && game?.sha == other.game?.sha && from === other.from
 }
 
 /**
@@ -54,7 +55,8 @@ class Notices(private val now: () -> Long = SystemClock::elapsedRealtime) {
             if (shown == null || shown.kind == NoticeKind.DONE) current = notice else waiting.addLast(notice)
             return
         }
-        if (repeats(notice) || waiting.size >= LIMIT) return
+        // A confirmation takes no failure's place, and what is not taken has not been said.
+        if (waiting.count { it.kind == NoticeKind.FAILED } >= LIMIT || repeats(notice)) return
         if (shown?.kind == NoticeKind.FAILED) {
             val confirmation = waiting.indexOfFirst { it.kind == NoticeKind.DONE }
             waiting.add(if (confirmation < 0) waiting.size else confirmation, notice)

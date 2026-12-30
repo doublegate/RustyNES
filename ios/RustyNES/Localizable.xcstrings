@@ -47,9 +47,9 @@
         "es" : { "stringUnit" : { "state" : "translated", "value" : "el almacenamiento está lleno, libera espacio" } }
       }
     },
-    "RustyNES keeps trying while the game runs. If you close it before that works, new progress is lost." : {
+    "RustyNES will try again. If you close the game before that works, new progress is lost." : {
       "localizations" : {
-        "es" : { "stringUnit" : { "state" : "translated", "value" : "Se volverá a intentar mientras el juego siga; si lo cierras, se pierde lo nuevo." } }
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Se volverá a intentar; si cierras el juego, se pierde lo nuevo." } }
       }
     },
     "What could not be saved before is saved now." : {
@@ -60,6 +60,11 @@
     "The game's last write to its disk was not kept: %@" : {
       "localizations" : {
         "es" : { "stringUnit" : { "state" : "translated", "value" : "No se conservó lo último que el juego escribió en su disco: %@" } }
+      }
+    },
+    "The game is closed, and the new progress is lost." : {
+      "localizations" : {
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "El juego se ha cerrado y lo nuevo se ha perdido." } }
       }
     },
     "No crash logs." : {

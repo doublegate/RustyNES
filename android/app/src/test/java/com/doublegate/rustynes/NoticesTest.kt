@@ -94,6 +94,18 @@ class NoticesTest {
         assertEquals("one shown and as many as may wait", Notices.LIMIT + 1, shown().size)
     }
 
+    /** A confirmation takes no failure's place in a full queue, and what was not taken is not "said". */
+    @Test
+    fun a_confirmation_takes_no_failures_place() {
+        repeat(Notices.LIMIT) { say(NoticeKind.FAILED, "failure $it") }
+        say(NoticeKind.DONE, "done")
+        say(NoticeKind.FAILED, "the last that fits")
+        say(NoticeKind.FAILED, "one too many")
+        assertEquals(List(Notices.LIMIT) { "failure $it" } + "the last that fits" + "done", shown())
+        say(NoticeKind.FAILED, "one too many")
+        assertEquals(listOf("one too many"), shown())
+    }
+
     /** The status line is drawn on the idle screen of a large window only. */
     @Test
     fun the_status_line_says_only_what_runs() {

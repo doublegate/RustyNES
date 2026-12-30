@@ -94,7 +94,12 @@ internal fun keepProgress(
     wrote: (SavedThing, Throwable?) -> Unit,
     store: (ByteArray) -> Unit,
 ) {
-    val kept = runCatching { ctrl.raSerializeProgress().takeIf { it.isNotEmpty() }?.let(store) }
+    val kept = runCatching {
+        val progress = ctrl.raSerializeProgress()
+        // Nothing to write is not a write that worked: what failed before is still not kept.
+        if (progress.isEmpty()) return
+        store(progress)
+    }
     wrote(SavedThing.PROGRESS, kept.exceptionOrNull())
 }
 

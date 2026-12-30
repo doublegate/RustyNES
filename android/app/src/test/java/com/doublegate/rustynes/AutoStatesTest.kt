@@ -207,6 +207,8 @@ class AutoStatesTest {
         val kept = mutableListOf<ByteArray>()
         keepProgress(bridge("raSerializeProgress" to { ByteArray(0) }), ::fine) { kept += it }
         assertEquals(0, kept.size)
+        // Nothing to write is not a write that worked.
+        keepProgress(bridge("raSerializeProgress" to { ByteArray(0) }), { _, _ -> throw AssertionError("told") }) {}
         keepProgress(bridge("raSerializeProgress" to { byteArrayOf(5) }), ::fine) { kept += it }
         assertArrayEquals(byteArrayOf(5), kept.single())
         val failures = mutableListOf<Throwable>()

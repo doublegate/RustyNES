@@ -244,7 +244,7 @@
     <string name="save_not_written_state">Your place in the game could not be kept</string>
     <string name="save_not_written_progress">Your achievement progress could not be kept</string>
     <string name="save_storage_full">the storage is full, please free some space</string>
-    <string name="save_goes_on">%1$s: %2$s. RustyNES keeps trying while the game runs. If you close it before that works, new progress is lost.</string>
+    <string name="save_goes_on">%1$s: %2$s. RustyNES will try again. If you close the game before that works, new progress is lost.</string>
     <string name="save_lost">%1$s: %2$s. The game is closed, and the new progress is lost.</string>
     <string name="save_written_again">What could not be saved before is saved now</string>
     <string name="save_disk_refused">The game\'s last write to its disk was not kept: %1$s</string>

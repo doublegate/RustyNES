@@ -45,7 +45,8 @@ final class BatterySaver: @unchecked Sendable {
     private let storeShared: () -> String?
     /// Called on the main queue with that reason, once until a store succeeds again.
     private let onTrouble: (String) -> Void
-    /// Called on this saver's queue after each write of the `.sav`, with the error if it failed.
+    /// Called on this saver's queue after each write of the `.sav`, with the error if it failed,
+    /// and without one when the file has all there is.
     private let onWritten: (Error?) -> Void
 
     init(
@@ -128,7 +129,11 @@ final class BatterySaver: @unchecked Sendable {
             NSLog("%@", "RustyNES: \(why)")
             DispatchQueue.main.async { [onTrouble] in onTrouble(why) }
         }
-        guard !current.isEmpty, current != last else { return }
+        guard !current.isEmpty else { return }
+        guard current != last else {
+            onWritten(nil)
+            return
+        }
         do {
             try FileManager.default.createDirectory(
                 at: url.deletingLastPathComponent(),

@@ -72,7 +72,7 @@ final class AppModel: ObservableObject {
                 showWaitingError()
                 return
             }
-            if shownError == nil {
+            if shownError == nil, !alertIsGoing {
                 shownError = message
             } else if shownError != message, !waitingErrors.contains(message), waitingErrors.count < 8 {
                 waitingErrors.append(message)
@@ -80,24 +80,35 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// v3.8.3: tells of the saves that could not be written, and when they are.
-    private lazy var saveReports = SaveReports { [weak self] text, failed in
-        Task { @MainActor in
-            if failed { self?.errorMessage = text } else { self?.warningMessage = text }
+    /// v3.8.3: tells of the running session's saves that could not be written, and when they are.
+    private var saveReports: SaveReports?
+
+    private func makeSaveReports(title: String) -> SaveReports {
+        SaveReports(title: title) { [weak self] text, failed in
+            // The main queue keeps the order of the writes; tasks need not.
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    if failed { self?.errorMessage = text } else { self?.warningMessage = text }
+                }
+            }
         }
     }
 
     /// The next one, when the alert of the last is gone: SwiftUI shows no alert anew whose
-    /// condition was never false.
+    /// condition was never false. What comes in between waits behind the others.
     private func showWaitingError() {
-        guard !waitingErrors.isEmpty else { return }
+        guard !alertIsGoing else { return }
+        alertIsGoing = true
         Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: 500_000_000)
-            guard let self, self.shownError == nil, !self.waitingErrors.isEmpty else { return }
-            self.shownError = self.waitingErrors.removeFirst()
+            guard let self else { return }
+            self.alertIsGoing = false
+            if !self.waitingErrors.isEmpty { self.shownError = self.waitingErrors.removeFirst() }
         }
     }
 
+    /// The last alert was just put away, and is still on its way out.
+    private var alertIsGoing = false
     @Published private var shownError: String?
     private var waitingErrors: [String] = []
 
@@ -381,10 +392,7 @@ final class AppModel: ObservableObject {
         // changes (no-op when no game is running). v1.9.9.
         audioDepth.onChange = { [weak self] in self?.applyAudioDepth() }
 
-        ra.onProgressWritten = { [weak self] sha, error in
-            guard let self else { return }
-            self.saveReports.wrote(.progress, sha: sha, title: self.currentEntry?.name ?? "RustyNES", error: error)
-        }
+        ra.onProgressWritten = { [weak self] error in self?.saveReports?.wrote(.progress, error: error) }
 
         // Check the iCloud account status at launch so the save-state sync indicator
         // and reconciliation are ready by the time a game opens (a no-op when the
@@ -435,15 +443,19 @@ final class AppModel: ObservableObject {
             // v2.7.4 (MOB-05): the outgoing game's final battery write (done above,
             // with its disk), then the incoming game's `.sav`, loaded before its
             // first frame.
-            let batteryNotice = attachBattery(core: core, sha: entry.sha, title: entry.name)
+            let reports = makeSaveReports(title: entry.name)
+            let batteryNotice = attachBattery(core: core, sha: entry.sha, reports: reports)
             // Tear any prior session's connectivity state down before freeing its core
             // (RA persists per-game progress; netplay ends on a ROM swap).
             ra.detachFromGame()
+            // Its progress was the last write of the game that goes.
+            saveReports?.ended()
+            saveReports = reports
             netplay.detach()
             emulator?.shutdown()
             emulator = core
             startWarningPoll()
-            if let notice = batteryNotice ?? diskNotice { errorMessage = notice }
+            for notice in [batteryNotice, diskNotice].compactMap({ $0 }) { errorMessage = notice }
             currentEntry = entry
             // After `emulator` and `currentEntry` name the new game, so the
             // first tick keys and reads its disk (v3.6.0).
@@ -556,6 +568,8 @@ final class AppModel: ObservableObject {
         batteryTimer = nil
         // Persist RA progress + end any netplay session while the core is still alive.
         ra.detachFromGame()
+        saveReports?.ended()
+        saveReports = nil
         netplay.detach()
         cloudSaveStates.setCurrentGame(sha: nil)
         warningTimer?.invalidate()
@@ -1166,10 +1180,9 @@ final class AppModel: ObservableObject {
                 format: String(localized: "The game's last write to its disk was not kept: %@"), why
             )
         }
-        let title = currentEntry?.name ?? "RustyNES"
         fdsSaver.flush(
             core, sha: sha, to: AppModel.fdsSaveUrl(forSha: sha), wait: wait,
-            onWritten: { [saveReports] in saveReports.wrote(.disk, sha: sha, title: title, error: $0) }
+            onWritten: { [saveReports] in saveReports?.wrote(.disk, error: $0) }
         )
     }
 
@@ -1191,7 +1204,7 @@ final class AppModel: ObservableObject {
     /// Bind `core`'s battery RAM to its `.sav` and load it. Returns a message
     /// when an existing save could not be used (that session is then not saved,
     /// so the file is never overwritten).
-    private func attachBattery(core: EmulatorCore, sha: String, title: String) -> String? {
+    private func attachBattery(core: EmulatorCore, sha: String, reports: SaveReports) -> String? {
         battery = nil
         batteryTimer?.invalidate()
         batteryTimer = nil
@@ -1200,7 +1213,7 @@ final class AppModel: ObservableObject {
         let saver = BatterySaver(
             url: url,
             storeShared: core.storeMainUnit,
-            onWritten: { [saveReports] in saveReports.wrote(.battery, sha: sha, title: title, error: $0) },
+            onWritten: { reports.wrote(.battery, error: $0) },
             onTrouble: { [weak self] why in Task { @MainActor in self?.errorMessage = why } }
         )
         var notice: String?
@@ -1240,6 +1253,7 @@ final class AppModel: ObservableObject {
     /// away with this call: a disk write it leaves half done counts as lost. While
     /// it goes on (the app in the background), `flushBatteryInBackground`.
     private func flushBatteryNow() {
+        saveReports?.ending()
         flushFdsDiskIfDirty(closing: true)
         guard let saver = battery, let core = emulator else { return }
         saver.flushNow(core.batteryRam())
