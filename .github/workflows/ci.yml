@@ -375,6 +375,7 @@ jobs:
               - 'crates/rustynes-cpu/Cargo.toml'
               - 'crates/rustynes-frontend/Cargo.toml'
               - 'crates/rustynes-gamedb/Cargo.toml'
+              - 'crates/rustynes-gamedb/src/longer_save.rs'
               - 'crates/rustynes-gamedb/src/shared_save.rs'
               - 'crates/rustynes-gfx-shaders/Cargo.toml'
               - 'crates/rustynes-hdpack/Cargo.toml'
