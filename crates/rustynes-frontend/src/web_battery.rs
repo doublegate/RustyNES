@@ -39,7 +39,9 @@
 //! written for this session. The record survives for a later, working, load.
 //! That holds as well for a save this page still has from before (v3.8.3): a
 //! record that is there and cannot be used keeps its place, and the held save
-//! waits for the game to be loaded again. Which of the browser's two stores a
+//! waits for the game to be loaded again. And a held save from a session that was
+//! not shown the record does not take its place either (v3.8.4): it is kept beside
+//! it, and the game goes on from the record. Which of the browser's two stores a
 //! write goes to is `crate::web_store`'s part of the same rule.
 //!
 //! # Ordering of writes
@@ -133,6 +135,16 @@ pub fn longer_key(key: &str, n: usize) -> String {
     match n {
         0 => format!("{key}:before-v3.8.3"),
         n => format!("{key}:before-v3.8.3.{}", n + 1),
+    }
+}
+
+/// The key, in either store, of a save of the record at `key` that is kept beside it because
+/// neither follows from the other (`crate::web_store`, rule 4): the `n`th, from 0.
+#[must_use]
+pub fn apart_key(key: &str, n: usize) -> String {
+    match n {
+        0 => format!("{key}:apart"),
+        n => format!("{key}:apart.{}", n + 1),
     }
 }
 
@@ -355,11 +367,21 @@ impl Slot {
         newest
     }
 
+    /// The save that was held is kept in the browser beside the record, and is over here.
+    fn drop_held(&mut self) {
+        if let State::Pending { newest, .. } = &mut self.state {
+            *newest = None;
+        }
+    }
+
     /// The record could not be used, and the session goes on without it.
     fn refuse(&mut self, home: Home, why: &RestoreError) {
         // A store that did not answer may take the held save later. A
         // record that is there and cannot be used is not overwritten.
-        if !matches!(why, RestoreError::Store(StoreError::Unread(_))) {
+        if matches!(
+            why,
+            RestoreError::Store(StoreError::Unusable(_)) | RestoreError::WrongSize { .. }
+        ) {
             self.unusable.insert(home);
         }
         self.let_go();
@@ -521,6 +543,9 @@ pub struct Records {
     pub own: Result<Option<Vec<u8>>, StoreError>,
     /// The Datach's memory; read for its games only.
     pub unit: Result<Option<Vec<u8>>, StoreError>,
+    /// Whose held save ([`WebBattery::held`]) does not follow from the record that was read,
+    /// and has been kept beside it: the game goes on from the record (v3.8.4).
+    pub apart: Vec<Home>,
 }
 
 impl WebBattery {
@@ -568,13 +593,19 @@ impl WebBattery {
         matches!(self.own.state, State::Pending { .. })
     }
 
-    /// Whether the session being opened begins `home`'s save from one that is still in
-    /// memory, because the browser had not stored it when a game was last closed on this page.
+    /// The save of `home` that is still in memory for the session being opened, because the
+    /// browser had not stored it when a game was last closed on this page.
     #[must_use]
-    pub fn goes_on(&self, home: Home) -> bool {
-        [&self.own, &self.unit].iter().any(|slot| {
-            matches!(&slot.state, State::Pending { home: bound, newest: Some(_) } if *bound == home)
-        })
+    pub fn held(&self, home: Home) -> Option<&[u8]> {
+        [&self.own, &self.unit]
+            .into_iter()
+            .find_map(|slot| match &slot.state {
+                State::Pending {
+                    home: bound,
+                    newest: Some(newest),
+                } if *bound == home => Some(newest.as_slice()),
+                _ => None,
+            })
     }
 
     /// Whether saving is armed.
@@ -630,6 +661,12 @@ impl WebBattery {
             self.own.refuse(Home::Game(sha), why);
             self.let_go();
             return outcome;
+        }
+        for home in records.apart {
+            match home {
+                Home::Game(_) => self.own.drop_held(),
+                Home::MainUnit => self.unit.drop_held(),
+            }
         }
         let len = nes.shared_save_len();
         self.head = nes.save_data()[..len].to_vec();
@@ -781,6 +818,7 @@ pub(crate) mod tests {
         Records {
             own,
             unit: Ok(None),
+            apart: Vec::new(),
         }
     }
 
@@ -915,7 +953,7 @@ pub(crate) mod tests {
                 let mut next = Nes::from_rom(&datach_rom()).unwrap();
                 assert!(b.begin(&next).is_some());
                 assert!(
-                    !b.goes_on(Home::Game(*next.rom_sha256())),
+                    b.held(Home::Game(*next.rom_sha256())).is_none(),
                     "another game's save"
                 );
                 let sha = *next.rom_sha256();
@@ -1339,6 +1377,7 @@ pub(crate) mod tests {
             Records {
                 own: Ok(self.get(Home::Game(*nes.rom_sha256()))),
                 unit: Ok(self.get(Home::MainUnit)),
+                apart: Vec::new(),
             }
         }
         /// Every write of `writes` ends, stored if `ok`.
@@ -1497,7 +1536,7 @@ pub(crate) mod tests {
             let refused = b.detach(Some(&mut first));
             store.end(&mut b, refused, false);
             let sha = b.begin(&second).unwrap();
-            assert!(b.goes_on(Home::MainUnit) && !b.goes_on(Home::Game(sha)));
+            assert!(b.held(Home::MainUnit).is_some() && b.held(Home::Game(sha)).is_none());
             let unit = if damaged {
                 Ok(Some(vec![7; 100]))
             } else {
@@ -1505,7 +1544,15 @@ pub(crate) mod tests {
             };
             let own = Ok(None);
             assert_eq!(
-                b.restore(&mut second, sha, Records { own, unit }),
+                b.restore(
+                    &mut second,
+                    sha,
+                    Records {
+                        own,
+                        unit,
+                        apart: Vec::new()
+                    }
+                ),
                 Restored::Empty
             );
             assert!(b.is_armed_for(Home::Game(sha)) && !b.is_armed_for(Home::MainUnit));
@@ -1516,6 +1563,42 @@ pub(crate) mod tests {
             assert!(b.is_armed_for(Home::MainUnit));
             assert_eq!(second.save_data()[..256], [1; 256]);
             assert_eq!(b.due(&mut second, true).len(), 1);
+        }
+    }
+
+    /// v3.8.4: a save that was played without the record's being read is not what the game
+    /// goes on from once the record is there. It is dropped only where it was kept.
+    #[test]
+    fn a_held_save_that_was_kept_apart_leaves_the_record_alone() {
+        for kept in [true, false] {
+            let mut b = WebBattery::new();
+            let mut nes = Nes::from_rom(&rom(true)).unwrap();
+            let sha = b.begin(&nes).unwrap();
+            let home = Home::Game(sha);
+            assert!(b.held(home).is_none());
+            b.restore(&mut nes, sha, just(Ok(None)));
+            nes.save_data_mut().fill(2);
+            let refused = one(b.detach(Some(&mut nes))).unwrap();
+            b.written(refused.clone(), false);
+            b.begin(&nes).unwrap();
+            assert_eq!(b.held(home), Some(refused.bytes()));
+            let record = vec![1; 0x2000];
+            if kept {
+                let mut records = just(Ok(Some(record.clone())));
+                records.apart.push(home);
+                assert_eq!(b.restore(&mut nes, sha, records), Restored::Loaded);
+                assert_eq!(nes.save_data(), record);
+                assert!(b.is_stored(&nes) && b.due(&mut nes, true).is_empty());
+                assert_eq!(b.retry_all(), []);
+            } else {
+                // No copy could be made: nothing takes the record's place, and the held one
+                // is still tried where it belongs.
+                let why = StoreError::Held("full".into());
+                let got = b.restore(&mut nes, sha, just(Err(why)));
+                assert!(matches!(got, Restored::Refused(_)));
+                assert!(!b.is_armed() && b.due(&mut nes, true).is_empty());
+                assert_eq!(b.retry_all(), [refused]);
+            }
         }
     }
 
@@ -1562,6 +1645,7 @@ pub(crate) mod tests {
         let records = Records {
             own: Ok(Some(vec![3; 384])),
             unit: Err("denied".into()),
+            apart: Vec::new(),
         };
         assert_eq!(b.restore(&mut nes, sha, records), Restored::Loaded);
         assert!(b.take_trouble().unwrap().contains("denied"));

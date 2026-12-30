@@ -118,10 +118,21 @@ IDBFactory.prototype.open = function () {
   if (window.__refused) throw new DOMException("refused by the test", "UnknownError");
   return window.__open.apply(this, arguments);
 };"""
+# A localStorage of which the test can order each part to fail: `window.__local` names the calls
+# that do. This file's own reads go past it.
+LOCAL_FAULTS = """window.__local = [];
+window.__get = Storage.prototype.getItem;
+for (const name of ["getItem", "setItem", "removeItem"]) {
+  const real = Storage.prototype[name];
+  Storage.prototype[name] = function () {
+    if (window.__local.includes(name)) throw new DOMException("refused by the test", "UnknownError");
+    return real.apply(this, arguments);
+  };
+}"""
 # The battery save in localStorage: [whether it says that it is newer, its bytes].
 LOCAL = """() => Object.keys(localStorage).filter((k) => k.includes("battery")).map((k) => {
-  const value = localStorage.getItem(k), newer = value.startsWith("newer:");
-  const bytes = atob(newer ? value.slice(6) : value);
+  const value = window.__get.call(localStorage, k), newer = value.startsWith("newer:");
+  const bytes = atob(value.slice(value.lastIndexOf(":") + 1));
   return [newer, Array.from(bytes, (c) => c.charCodeAt(0))];
 })"""
 AUDIO = """const Made = window.AudioContext;
@@ -157,6 +168,7 @@ class Player:
         self.page = self.context.new_page()
         self.page.add_init_script(WEBGL2_ONLY)
         self.page.add_init_script(REFUSABLE)
+        self.page.add_init_script(LOCAL_FAULTS)
         self.page.add_init_script(AUDIO)
         self.page.on("console", lambda m: self.log.append(m.text))
         self.open()
@@ -175,6 +187,18 @@ class Player:
         self.until(lambda: any("ROM selected" in line for line in self.log), "the ROM to load")
         self.page.wait_for_timeout(1500)
         self.click(CLOSE_WELCOME)
+
+    def switch(self, rom: Path) -> None:
+        """Load a game on the page as it is, after another."""
+        self.log.clear()
+        self.load(rom)
+
+    def store(self, *, opens: bool, local_fails: tuple[str, ...] = ()) -> None:
+        """Whether the page can open IndexedDB from now on, and which calls of localStorage fail."""
+        self.page.evaluate(
+            "([refused, local]) => { window.__refused = refused; window.__local = local; }",
+            [not opens, list(local_fails)],
+        )
 
     def until(self, met, what: str, seconds: int = 60) -> None:
         for _ in range(seconds * 4):
@@ -500,6 +524,125 @@ class Saves(unittest.TestCase):
         p.load(self.rom)
         p.starts_with(kept[1])
         self.assertIsNone(p.local(), "the copy went when its successor was stored")
+
+    def beside(self, p: Player) -> list[list[int]]:
+        """What IndexedDB keeps beside the game's save."""
+        records = p.page.evaluate(RECORDS)
+        return [v for k, v in sorted(records.items()) if ":battery:apart" in k]
+
+    @photographed
+    def test_play_that_could_be_stored_nowhere_does_not_replace_the_save(self) -> None:
+        """v3.8.4. Neither store takes what is played, so the page holds it in memory. When the
+        game is opened again on the same page, the browser has the save the first one never saw."""
+        other = self.rom.with_name("other.nes")
+        other.write_bytes(harness.battery_rom(2))
+        p = self.player("solo")
+        p.load(self.rom)
+        saved = p.play_until(3)
+        before = p.save()
+        p.open()
+        p.store(opens=False, local_fails=("setItem",))
+        p.load(self.rom)
+        p.press_a(2)
+        p.until(lambda: any("not stored" in x for x in p.log), "a save that is refused")
+        p.switch(other)
+        p.store(opens=True, local_fails=("setItem",))
+        p.switch(self.rom)
+        p.until(lambda: len(self.beside(p)) == 1, "a copy beside the save", 20)
+        own = hashlib.sha256(harness.battery_rom()[16:]).hexdigest() + ":battery"
+        record = lambda: p.page.evaluate(RECORDS)[own]  # noqa: E731
+        self.assertEqual(self.beside(p)[0][:2], [0x5A, self.beside(p)[0][1]])
+        self.assertLess(self.beside(p)[0][1], saved, "what was played without the save")
+        p.until(lambda: record()[2] == saved, "the game to have found its save", 20)
+        self.assertEqual(record()[:2], before[:2])
+        p.press_until(lambda: record()[1] > saved, "saving to go on from there")
+
+    @photographed
+    def test_a_newer_copy_that_cannot_be_read_is_not_lost(self) -> None:
+        """v3.8.4. localStorage has a newer save than IndexedDB and does not say so."""
+        p = self.player("solo")
+        p.load(self.rom)
+        saved = p.play_until(2)
+        p.store(opens=False)
+        p.press_until(lambda: p.local() is not None, "a save in the other store")
+        p.page.wait_for_timeout(1500)
+        kept = p.local()[1]
+        self.assertGreater(kept[1], saved)
+        p.open()
+        p.store(opens=True, local_fails=("getItem",))
+        p.load(self.rom)
+        p.starts_with(saved)
+        p.goes_on_from(saved)
+        self.assertEqual(p.local()[1], kept, "it is still there")
+        # The browser says what it holds again: it is kept, and what is played goes on.
+        p.store(opens=True)
+        have = p.count()
+        p.press_until(lambda: p.count() > have, "the next save")
+        # What IndexedDB noted while it could not be read makes the copy the older one.
+        now = p.count()
+        p.open()
+        p.load(self.rom)
+        p.starts_with(now)
+        self.assertEqual(p.local()[1], kept, "and it stays")
+
+    @photographed
+    def test_a_copy_that_cannot_be_removed_does_not_come_back(self) -> None:
+        """v3.8.4. The save goes on in IndexedDB, and the browser keeps the older copy."""
+        p = self.player("solo")
+        p.load(self.rom)
+        saved = p.play_until(2)
+        p.store(opens=False)
+        p.press_until(lambda: p.local() is not None, "a save in the other store")
+        p.page.wait_for_timeout(1500)
+        kept = p.local()[1][1]
+        p.open()
+        p.store(opens=True, local_fails=("removeItem",))
+        p.load(self.rom)
+        p.press_until(lambda: (p.count() or 0) > max(kept, saved), "a later save")
+        now = p.count()
+        self.assertEqual(p.local()[1][1], kept)
+        p.open()
+        p.load(self.rom)
+        p.starts_with(now)
+
+    @photographed
+    def test_a_save_the_game_did_not_take_is_moved_and_not_written_over(self) -> None:
+        """v3.8.4. An old copy without the mark is in localStorage, and later IndexedDB does not
+        open: what is played then goes to localStorage, and the old copy to another name."""
+        p = self.player("solo")
+        p.load(self.rom)
+        p.play_until(2)
+        key = "rustynes-battery-" + hashlib.sha256(harness.battery_rom()[16:]).hexdigest()
+        p.page.evaluate("(k) => localStorage.setItem(k, btoa('old'))", key)
+        p.open()
+        p.load(self.rom)
+        p.store(opens=False)
+        value = lambda k: p.page.evaluate("(k) => localStorage.getItem(k)", k)  # noqa: E731
+        p.press_until(lambda: value(key).startswith("newer:"), "a save in the other store")
+        self.assertEqual(value(key + ":apart"), "b2xk")
+
+    @photographed
+    def test_a_state_goes_over_a_copy_that_cannot_be_removed(self) -> None:
+        """v3.8.4. The same for a save state: IndexedDB notes when it had something later."""
+        p = self.player("solo")
+        p.load(self.rom)
+        p.store(opens=False)
+        states = "() => Object.entries(localStorage).filter(([k]) => k.includes('-slot'))"
+        press = lambda: (p.click(CLOSE_WELCOME), p.page.keyboard.press("F1"))  # noqa: E731
+        press()
+        p.until(lambda: len(p.page.evaluate(states)) == 1, "a state in the other store", 20)
+        made = int(p.page.evaluate(states)[0][1].split(":")[1])
+        p.store(opens=True, local_fails=("removeItem",))
+        press()
+        notes = lambda: [  # noqa: E731
+            v for k, v in p.page.evaluate(RECORDS).items() if k.endswith(":slot0:local-over")
+        ]
+        p.until(lambda: len(notes()) == 1, "the note", 20)
+        self.assertGreater(int.from_bytes(bytes(notes()[0]), "little"), made)
+        # Once the browser removes it, it is gone.
+        p.store(opens=True)
+        press()
+        p.until(lambda: p.page.evaluate(states) == [], "the copy to go", 20)
 
     @photographed
     def test_stopped_sound_starts_again_at_a_click(self) -> None:

@@ -3691,6 +3691,17 @@ bar says **Saving is off: load the game again**.
   mark and never to `IndexedDB`, and at the next visit a record in `IndexedDB` comes
   first. A read that failed, and a page that may use neither store, is not "no save": the
   session then plays without saving and says so.
+  **What a session was not shown is kept before anything takes its place** (v3.8.4), under
+  the record's name and `:apart` (`:apart.2` to `:apart.9` after it). That is a save which
+  neither store would take, played in a session that was not shown the record, once the
+  game is opened again on the same page and the record can be read: the game goes on from
+  the record, and a message says so. It is also a copy in `localStorage` that could not be
+  read when the game was loaded and can be later, and one that the session did not take
+  when its place is needed. If no copy can be made, nothing is replaced. The mark
+  says when it was made, and if a copy that is over cannot be removed, `IndexedDB` notes
+  that (`:local-over`), so that the copy does not come first at the next visit. The page
+  has no command to go back to a save that was kept apart; the browser's own storage tools
+  show it.
   Save states follow the same rule, and a slot that could not be read says that instead of
   "empty". A state is loaded when its read ends only if that would still be allowed then:
   a movie, a session or another game may have begun meanwhile.

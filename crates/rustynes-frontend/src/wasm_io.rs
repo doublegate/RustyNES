@@ -29,6 +29,7 @@ use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::*;
 
 use crate::save_state::hex_sha256;
+use crate::web_store::{Local, StoreError, decode_local, encode_local};
 
 /// Build the `localStorage` key for a save-state slot, keyed by the ROM
 /// SHA-256 (hex) so distinct ROMs never collide — the browser analogue of
@@ -38,21 +39,35 @@ pub fn save_state_key(rom_sha256: &[u8; 32], slot: u8) -> String {
     format!("rustynes-save-{}-slot{slot}", hex_sha256(rom_sha256))
 }
 
-/// `window.localStorage` accessor. `None` if storage is unavailable (e.g.
-/// blocked by the browser's privacy settings).
-#[must_use]
-pub fn local_storage() -> Option<web_sys::Storage> {
-    web_sys::window()?.local_storage().ok()?
+/// `window.localStorage`: `Ok(None)` where the browser has none.
+///
+/// # Errors
+///
+/// The page may not use it (the browser's privacy settings). What it holds is then not known,
+/// and until v3.8.4 that looked like a page that has none.
+fn local_storage() -> Result<Option<web_sys::Storage>, StoreError> {
+    let Some(window) = web_sys::window() else {
+        return Ok(None);
+    };
+    window.local_storage().map_err(|_| StoreError::Shut)
 }
 
-/// Write `bytes` to `localStorage` as base64, with the mark of
-/// [`crate::web_store::Local::newer`].
+/// Now, in milliseconds since 1970: the mark of a copy, [`Local::newer`].
+#[must_use]
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // positive, and below 2^53
+pub fn now_ms() -> u64 {
+    js_sys::Date::now() as u64
+}
+
+/// Write `bytes` to `localStorage` as base64, with the mark of [`Local::newer`] if `newer`.
 ///
 /// # Errors
 ///
 /// The browser's reason, or that there is no such store.
 pub fn local_write(key: &str, bytes: &[u8], newer: bool) -> Result<(), String> {
-    let storage = local_storage().ok_or("no localStorage")?;
+    let storage = local_storage()
+        .map_err(|why| why.to_string())?
+        .ok_or("no localStorage")?;
     let encoded = base64_encode(bytes);
     // `base64_encode` returns "" when `btoa` is unavailable. Storing that would
     // report success and be a record of nothing (CodeRabbit on #577).
@@ -60,14 +75,14 @@ pub fn local_write(key: &str, bytes: &[u8], newer: bool) -> Result<(), String> {
         return Err("base64 encoding failed".into());
     }
     storage
-        .set_item(key, &crate::web_store::encode_local(&encoded, newer))
+        .set_item(key, &encode_local(&encoded, newer.then(now_ms)))
         .map_err(|_| "localStorage refused it".into())
 }
 
 /// Whether the page has `localStorage`.
 #[must_use]
 pub fn has_local_storage() -> bool {
-    local_storage().is_some()
+    matches!(local_storage(), Ok(Some(_)))
 }
 
 /// Read what [`local_write`] (or an older build) stored under `key`. A page
@@ -76,30 +91,67 @@ pub fn has_local_storage() -> bool {
 /// # Errors
 ///
 /// There is a value, and it could not be read or is not base64.
-pub fn local_read(
-    key: &str,
-) -> Result<Option<crate::web_store::Local>, crate::web_store::StoreError> {
-    let Some(storage) = local_storage() else {
+pub fn local_read(key: &str) -> Result<Option<Local>, StoreError> {
+    let Some(value) = local_text(key)? else {
         return Ok(None);
     };
-    let Some(value) = storage
-        .get_item(key)
-        .map_err(|_| "localStorage read failed")?
-    else {
-        return Ok(None);
-    };
-    let (encoded, newer) = crate::web_store::decode_local(&value);
+    let (encoded, newer) = decode_local(&value);
     base64_decode(encoded)
-        .map(|bytes| Some(crate::web_store::Local { bytes, newer }))
-        .ok_or_else(|| {
-            crate::web_store::StoreError::Unusable("the localStorage value is not base64".into())
-        })
+        .map(|bytes| Some(Local { bytes, newer }))
+        .ok_or_else(|| StoreError::Unusable("the localStorage value is not base64".into()))
 }
 
-/// Remove `key` from `localStorage`: `IndexedDB` has something later.
-pub fn local_remove(key: &str) {
-    if let Some(Err(e)) = local_storage().map(|s| s.remove_item(key)) {
-        log(&format!("localStorage: {key} could not be removed: {e:?}"));
+/// The text under `key`, whatever it is.
+fn local_text(key: &str) -> Result<Option<String>, StoreError> {
+    let Some(storage) = local_storage()? else {
+        return Ok(None);
+    };
+    Ok(storage
+        .get_item(key)
+        .map_err(|_| "localStorage read failed")?)
+}
+
+/// Move what is under `key` to the first free one of `names`, unless one of them has it:
+/// another save is to stand under `key`. A value that is damaged is moved as it is.
+///
+/// # Errors
+///
+/// It could not be read or not be put there, or no name is free. `key` must then not be
+/// written.
+pub fn local_set_aside(key: &str, names: &[String]) -> Result<(), String> {
+    use rustynes_core::save_copy::{Copy, place_for};
+    let Some(value) = local_text(key).map_err(|why| why.to_string())? else {
+        return Ok(());
+    };
+    let held = names.iter().map(|name| match local_text(name) {
+        Ok(None) => Copy::Free,
+        Ok(Some(text)) => Copy::Of(text.into_bytes()),
+        Err(_) => Copy::Unknown,
+    });
+    let Some(n) = place_for(value.as_bytes(), held)? else {
+        return Ok(());
+    };
+    let storage = local_storage().map_err(|why| why.to_string())?;
+    storage
+        .ok_or("no localStorage")?
+        .set_item(&names[n], &value)
+        .map_err(|_| "localStorage refused it".into())
+}
+
+/// Remove `key` from `localStorage`: `IndexedDB` has something later. Whether it is gone:
+/// one that stays would be taken for the newer at the next visit.
+#[must_use]
+pub fn local_remove(key: &str) -> bool {
+    match local_storage() {
+        Ok(None) => true,
+        Ok(Some(storage)) => match storage.remove_item(key) {
+            Ok(()) => true,
+            Err(e) => {
+                log(&format!("localStorage: {key} could not be removed: {e:?}"));
+                false
+            }
+        },
+        Err(_) => false,
     }
 }
 

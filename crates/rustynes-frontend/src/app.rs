@@ -12148,19 +12148,26 @@ impl App {
         });
         wasm_bindgen_futures::spawn_local(async move {
             let read = async |home: Home, longer: Option<usize>| {
-                let goes_on = emu.lock().web_battery.goes_on(home);
-                match crate::wasm_idb::get_battery(home, goes_on, longer).await {
-                    Ok((bytes, session)) => (Ok(bytes), Some(session)),
-                    Err(why) => (Err(why), None),
+                let held = emu.lock().web_battery.held(home).map(<[u8]>::to_vec);
+                match crate::wasm_idb::get_battery(home, held.as_deref(), longer).await {
+                    Ok(found) => (Ok(found.bytes), Some(found.session), found.apart),
+                    Err(why) => (Err(why), None, false),
                 }
             };
-            let (own, own_session) = read(Home::Game(sha), longer).await;
-            let (unit, unit_session) = if shares {
+            let (own, own_session, own_apart) = read(Home::Game(sha), longer).await;
+            let (unit, unit_session, unit_apart) = if shares {
                 read(Home::MainUnit, None).await
             } else {
-                (Ok(None), None)
+                (Ok(None), None, false)
             };
-            let (accepted, notice) = emu.lock().restore_web_battery(sha, Records { own, unit });
+            let homes = [(Home::Game(sha), own_apart), (Home::MainUnit, unit_apart)];
+            let apart: Vec<_> = homes
+                .into_iter()
+                .filter_map(|(h, a)| a.then_some(h))
+                .collect();
+            let kept_beside = !apart.is_empty();
+            let records = Records { own, unit, apart };
+            let (accepted, notice) = emu.lock().restore_web_battery(sha, records);
             let sessions = [
                 (Home::Game(sha), own_session),
                 (Home::MainUnit, unit_session),
@@ -12176,6 +12183,12 @@ impl App {
             if let Some(notice) = notice {
                 crate::wasm_io::log(&notice);
                 crate::wasm_idb::push_battery_notice(notice);
+            } else if accepted && kept_beside {
+                crate::wasm_idb::push_battery_notice(
+                    "The browser's save store opens again: the game goes on from the save in it. \
+                     What was played meanwhile is kept beside that save"
+                        .into(),
+                );
             } else if let Some(text) = said
                 && emu.lock().web_battery.is_armed_for(Home::Game(sha))
             {

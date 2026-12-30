@@ -20,10 +20,18 @@
 //!    read ([`Local::newer`]). A copy that does not say so never takes the place of
 //!    an `IndexedDB` record.
 //! 3. **A session that never read `IndexedDB` never writes to it** ([`Session`]).
+//! 4. **What a session was not shown is kept before anything takes its place**
+//!    (v3.8.4): a save that an earlier session of the page could not store, beside a
+//!    record that session had not read ([`Session::is_apart_from`]); and a copy in
+//!    `localStorage` that this session could not read, or did not take ([`Beside`]).
 //!
 //! The mark of rule 2 stands in the value itself ([`encode_local`]) and not under
 //! a key of its own: one `setItem` either happens or does not, so a full store
-//! cannot leave a mark beside bytes it is not about.
+//! cannot leave a mark beside bytes it is not about. It says when the copy was made
+//! (v3.8.4), because the copy is to go once `IndexedDB` has something later, and the
+//! browser can refuse that. `IndexedDB` then notes the time ([`Local::unless_over`]):
+//! until v3.8.4 the refusal went unnoticed, and the old copy came first at the next
+//! visit.
 
 /// Why a stored record was not handed over.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -32,6 +40,12 @@ pub enum StoreError {
     Unread(String),
     /// There is a record, and it is not one this program can use.
     Unusable(String),
+    /// The page may not use `localStorage` (v3.8.4). It may hold something, and will say so
+    /// to nobody: a browser set up like that can still save in `IndexedDB`.
+    Shut,
+    /// An earlier session of this page has a save that it could not store, and no copy of
+    /// that can be kept beside the record (v3.8.4).
+    Held(String),
 }
 
 impl core::fmt::Display for StoreError {
@@ -39,6 +53,11 @@ impl core::fmt::Display for StoreError {
         match self {
             Self::Unread(why) => write!(f, "the browser store could not be read ({why})"),
             Self::Unusable(why) => write!(f, "the stored record cannot be used ({why})"),
+            Self::Shut => write!(f, "this page may not use the browser's localStorage"),
+            Self::Held(why) => write!(
+                f,
+                "what was played before is not stored yet, and no copy of it could be kept ({why})"
+            ),
         }
     }
 }
@@ -88,9 +107,20 @@ impl Indexed {
 pub struct Local {
     /// The stored bytes.
     pub bytes: Vec<u8>,
-    /// Whether it was written by a session that had read `IndexedDB`'s record
-    /// first, so that it follows from that one.
-    pub newer: bool,
+    /// Set if it was written by a session that had read `IndexedDB`'s record
+    /// first, so that it follows from that one: when, in milliseconds since 1970 (0 in a
+    /// value of v3.8.3, which did not say).
+    pub newer: Option<u64>,
+}
+
+impl Local {
+    /// This copy, where `IndexedDB` notes that it had something later at `over` while the
+    /// copies there were could not be removed. One made after that still counts as newer.
+    #[must_use]
+    pub fn unless_over(mut self, over: Option<u64>) -> Self {
+        self.newer = self.newer.filter(|&at| over.is_none_or(|over| at > over));
+        self
+    }
 }
 
 /// The mark of [`Local::newer`]. `:` is in no base64 text, so neither an older
@@ -99,16 +129,21 @@ const NEWER: &str = "newer:";
 
 /// The text `localStorage` keeps, for base64 text `encoded`.
 #[must_use]
-pub fn encode_local(encoded: &str, newer: bool) -> String {
-    format!("{}{encoded}", if newer { NEWER } else { "" })
+pub fn encode_local(encoded: &str, newer: Option<u64>) -> String {
+    newer.map_or_else(|| encoded.into(), |at| format!("{NEWER}{at}:{encoded}"))
 }
 
 /// Undo [`encode_local`]: the base64 text, and [`Local::newer`].
 #[must_use]
-pub fn decode_local(value: &str) -> (&str, bool) {
-    value
-        .strip_prefix(NEWER)
-        .map_or((value, false), |encoded| (encoded, true))
+pub fn decode_local(value: &str) -> (&str, Option<u64>) {
+    let Some(rest) = value.strip_prefix(NEWER) else {
+        return (value, None);
+    };
+    match rest.split_once(':') {
+        // A time that is none leaves text that is no base64: the value is damaged.
+        Some((at, encoded)) => at.parse().map_or((value, None), |at| (encoded, Some(at))),
+        None => (rest, Some(0)),
+    }
 }
 
 /// Whether a session knows what `IndexedDB` holds.
@@ -123,6 +158,18 @@ enum Answer {
     Absent,
 }
 
+/// What `localStorage` holds that a session does not go on from (v3.8.4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Beside {
+    /// Nothing.
+    #[default]
+    Nothing,
+    /// Another save, which stays where it is.
+    Another,
+    /// It did not say. A save newer than the record may be there.
+    Unread,
+}
+
 /// What one game's session knows about the two stores, from its read on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Session {
@@ -133,20 +180,36 @@ pub struct Session {
     local_is_older: bool,
     /// The copy in `localStorage` that this session began from was marked newer.
     local_was_newer: bool,
+    /// What it holds beside that.
+    beside: Beside,
+}
+
+/// What a write to `IndexedDB` does about `localStorage`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Copies {
+    /// Nothing.
+    Leave,
+    /// Once stored, remove the copy: this write follows from it.
+    Retire,
+    /// Look first, since it did not say what it holds. What is found is kept beside the
+    /// record before the write, and then removed.
+    Find,
 }
 
 /// Where a session's next write goes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Place {
-    /// `IndexedDB`; once stored, remove the `localStorage` copy if `retire_local`.
+    /// `IndexedDB`.
     Indexed {
-        /// This write follows from the copy in `localStorage`.
-        retire_local: bool,
+        /// And the copy in `localStorage`.
+        copies: Copies,
     },
     /// `localStorage`, marked with [`Local::newer`].
     Local {
         /// The mark.
         newer: bool,
+        /// Something else is there, or may be: it is moved to another name first.
+        keep_first: bool,
     },
 }
 
@@ -173,37 +236,75 @@ impl Session {
         }
     }
 
+    /// Whether the save that an `earlier` session of the page could not store has nothing to
+    /// do with the record that this read found (v3.8.4).
+    ///
+    /// That session began while `IndexedDB` did not open, so it was not shown the record,
+    /// and what was played in it does not follow from it. Both are the player's: the record
+    /// is the one the game goes on from, as at a next visit, and the other is kept beside
+    /// it. Until v3.8.4 the game went on from the other one, and its next write took the
+    /// record's place.
+    ///
+    /// `found` is whether `IndexedDB` had a record.
+    #[must_use]
+    pub const fn is_apart_from(&self, earlier: Self, found: bool) -> bool {
+        found
+            && matches!(self.indexed, Answer::Read)
+            && !matches!(earlier.indexed, Answer::Read)
+            && !earlier.local_was_newer
+    }
+
     /// Where to write, when `IndexedDB` can be opened now or not.
     #[must_use]
     pub const fn place(&self, can_open: bool) -> Place {
-        if !matches!(self.indexed, Answer::Read) {
-            // What `IndexedDB` holds is not known, even if it opens by now.
-            Place::Local {
-                newer: self.local_was_newer,
-            }
-        } else if can_open {
-            Place::Indexed {
-                retire_local: self.local_is_older,
-            }
-        } else {
-            Place::Local { newer: true }
+        let read = matches!(self.indexed, Answer::Read);
+        if read && can_open {
+            return Place::Indexed {
+                copies: match self.beside {
+                    Beside::Unread => Copies::Find,
+                    _ if self.local_is_older => Copies::Retire,
+                    _ => Copies::Leave,
+                },
+            };
+        }
+        // Where it was not read, what `IndexedDB` holds is not known, even if it opens by now.
+        Place::Local {
+            newer: read || self.local_was_newer,
+            keep_first: !matches!(self.beside, Beside::Nothing),
         }
     }
 
-    /// `place` has been written.
-    pub const fn stored(&mut self, place: Place) {
-        self.local_is_older = matches!(place, Place::Local { .. });
+    /// `place` has been written. `settled`: no copy in `localStorage` can come before this
+    /// write at the next visit, because it was removed or `IndexedDB` has noted that it is
+    /// over.
+    pub const fn stored(&mut self, place: Place, settled: bool) {
+        match place {
+            Place::Local { .. } => {
+                self.local_is_older = true;
+                self.beside = Beside::Nothing;
+            }
+            Place::Indexed { copies } if settled => {
+                self.local_is_older = false;
+                if matches!(copies, Copies::Find) {
+                    // What is over may still be there, and is still somebody's save.
+                    self.beside = Beside::Another;
+                }
+            }
+            Place::Indexed { .. } => {}
+        }
     }
 }
 
 /// The record to use, and what the session then knows.
 ///
 /// `local` is `localStorage`'s copy, or why there is one that cannot be used. It
-/// counts only where it is the one that would be handed over.
+/// counts only where it is the one that would be handed over; that one was there and was not
+/// shown is remembered in the session ([`Beside`]).
 ///
 /// # Errors
 ///
-/// The copy in `localStorage` would be the one, and cannot be used.
+/// The copy in `localStorage` would be the one, and cannot be used. A page that may not use
+/// `localStorage` at all ([`StoreError::Shut`]) is no such case: it could never save.
 ///
 /// `IndexedDB` that would not open is no error here: a browser that never opens it
 /// must still be able to save. [`Session::missed`] says that a record may have
@@ -217,23 +318,32 @@ pub fn pick(
         Indexed::NotOpened => (Answer::Missed, None),
         Indexed::Absent => (Answer::Absent, None),
     };
-    let session = |local: Option<&Local>| Session {
+    let session = |local: Option<&Local>, beside| Session {
         indexed: answer,
         local_is_older: local.is_some(),
-        local_was_newer: local.is_some_and(|l| l.newer),
+        local_was_newer: local.is_some_and(|l| l.newer.is_some()),
+        beside,
     };
     match (indexed, local) {
-        (Some(_) | None, Ok(Some(local))) if local.newer => {
-            let s = session(Some(&local));
+        (Some(_) | None, Ok(Some(local))) if local.newer.is_some() => {
+            let s = session(Some(&local), Beside::Nothing);
             Ok((Some(local.bytes), s))
         }
-        (Some(record), _) => Ok((Some(record), session(None))),
+        (Some(record), local) => {
+            let beside = match local {
+                Ok(None) => Beside::Nothing,
+                Ok(Some(_)) | Err(StoreError::Unusable(_)) => Beside::Another,
+                Err(_) => Beside::Unread,
+            };
+            Ok((Some(record), session(None, beside)))
+        }
         (None, Ok(Some(local))) => {
-            let s = session(Some(&local));
+            let s = session(Some(&local), Beside::Nothing);
             Ok((Some(local.bytes), s))
         }
+        (None, Err(StoreError::Shut)) => Ok((None, session(None, Beside::Unread))),
         (None, Err(why)) => Err(why),
-        (None, Ok(None)) => Ok((None, session(None))),
+        (None, Ok(None)) => Ok((None, session(None, Beside::Nothing))),
     }
 }
 
@@ -276,7 +386,7 @@ mod tests {
     fn local(byte: u8, newer: bool) -> Result<Option<Local>, StoreError> {
         Ok(Some(Local {
             bytes: vec![byte],
-            newer,
+            newer: newer.then_some(5),
         }))
     }
 
@@ -301,12 +411,18 @@ mod tests {
         assert_eq!(read.clone().with_a_store(false), Ok(read));
     }
 
-    const INDEXED: Place = Place::Indexed {
-        retire_local: false,
-    };
-    const RETIRE: Place = Place::Indexed { retire_local: true };
-    const NEWER: Place = Place::Local { newer: true };
-    const PLAIN: Place = Place::Local { newer: false };
+    const fn indexed(copies: Copies) -> Place {
+        Place::Indexed { copies }
+    }
+    const fn kept(newer: bool, keep_first: bool) -> Place {
+        Place::Local { newer, keep_first }
+    }
+    const INDEXED: Place = indexed(Copies::Leave);
+    const RETIRE: Place = indexed(Copies::Retire);
+    const NEWER: Place = kept(true, false);
+    const PLAIN: Place = kept(false, false);
+    /// Another save is in `localStorage`: it is moved away before one is put there.
+    const NEWER_BESIDE: Place = kept(true, true);
 
     /// The ordinary browser, and the copy an old build left in `localStorage`: it
     /// fills an empty slot and never replaces a record.
@@ -315,13 +431,80 @@ mod tests {
         let one = || Indexed::Read(Some(vec![1]));
         let none = || Indexed::Read(None);
         assert_eq!(outcome(one(), Ok(None)), (Some(1), INDEXED, NEWER));
-        assert_eq!(outcome(one(), local(2, false)), (Some(1), INDEXED, NEWER));
+        let beside = (Some(1), INDEXED, NEWER_BESIDE);
+        assert_eq!(outcome(one(), local(2, false)), beside);
         assert_eq!(outcome(none(), local(2, false)), (Some(2), RETIRE, NEWER));
         assert_eq!(outcome(none(), Ok(None)), (None, INDEXED, NEWER));
         // A copy that cannot be read does not matter beside a good record.
         let bad = || Err(StoreError::Unusable("x".into()));
-        assert_eq!(outcome(one(), bad()), (Some(1), INDEXED, NEWER));
+        assert_eq!(outcome(one(), bad()), beside);
         assert!(pick(none(), bad()).is_err());
+    }
+
+    /// v3.8.4: `localStorage` did not say what it holds, which is not "nothing". What it
+    /// holds may be the newer save, so it is looked for again and never written over.
+    #[test]
+    fn a_store_that_did_not_answer_is_asked_again_before_a_write() {
+        let one = || Indexed::Read(Some(vec![1]));
+        let find = indexed(Copies::Find);
+        for why in [StoreError::Unread("x".into()), StoreError::Shut] {
+            let got = outcome(one(), Err(why.clone()));
+            assert_eq!(got, (Some(1), find, NEWER_BESIDE), "{why}");
+        }
+        // It would be the only one. A page that may never use the store can still save.
+        assert!(pick(Indexed::Read(None), Err("x".into())).is_err());
+        let got = outcome(Indexed::Read(None), Err(StoreError::Shut));
+        assert_eq!(got, (None, find, NEWER_BESIDE));
+        // Until the browser has said that nothing old can come first, it is asked each time.
+        let (_, mut s) = pick(one(), Err(StoreError::Shut)).unwrap();
+        s.stored(find, false);
+        assert_eq!(s.place(true), find);
+        s.stored(find, true);
+        assert_eq!((s.place(true), s.place(false)), (INDEXED, NEWER_BESIDE));
+        // Now it holds this session's own.
+        s.stored(NEWER_BESIDE, true);
+        assert_eq!((s.place(true), s.place(false)), (RETIRE, NEWER));
+    }
+
+    /// v3.8.4: the copy that a later save replaced could not be removed.
+    #[test]
+    fn a_copy_that_could_not_be_removed_does_not_come_back() {
+        let (_, mut s) = pick(Indexed::Read(Some(vec![1])), local(2, true)).unwrap();
+        s.stored(RETIRE, false);
+        assert_eq!(s.place(true), RETIRE, "it is tried again");
+        s.stored(RETIRE, true);
+        assert_eq!(s.place(true), INDEXED);
+        // The next visit finds it. IndexedDB says that it was over at 5, at 4, or never.
+        for (over, first) in [(Some(5), 1), (Some(4), 2), (None, 2)] {
+            let left = local(2, true).map(|l| l.map(|l| l.unless_over(over)));
+            let got = outcome(Indexed::Read(Some(vec![1])), left);
+            assert_eq!(got.0, Some(first), "{over:?}");
+        }
+        // A value of v3.8.3 does not say when it was made, so any note is about it too.
+        let old = Local {
+            bytes: vec![2],
+            newer: decode_local("newer:QUJD").1,
+        };
+        assert_eq!(old.clone().unless_over(None).newer, Some(0));
+        assert_eq!(old.unless_over(Some(1)).newer, None);
+    }
+
+    /// v3.8.4: what was played while `IndexedDB` did not open, and could not be stored
+    /// either, does not take the place of the record that is found when it opens again.
+    #[test]
+    fn what_does_not_follow_from_the_record_is_kept_beside_it() {
+        let picked = |i, l| pick(i, l).unwrap().1;
+        let read = picked(Indexed::Read(Some(vec![1])), Ok(None));
+        for blind in [Indexed::NotOpened, Indexed::Absent] {
+            let blind = |l| picked(blind.clone(), l);
+            assert!(read.is_apart_from(blind(Ok(None)), true));
+            assert!(read.is_apart_from(blind(local(2, false)), true));
+            assert!(!read.is_apart_from(blind(Ok(None)), false), "no record");
+            // It began from a copy that itself followed from the record.
+            assert!(!read.is_apart_from(blind(local(2, true)), true));
+            assert!(!blind(Ok(None)).is_apart_from(blind(Ok(None)), true));
+        }
+        assert!(!read.is_apart_from(read, true));
     }
 
     /// `IndexedDB` went away after it had been read, and came back.
@@ -330,9 +513,9 @@ mod tests {
         let (_, mut s) = pick(Indexed::Read(Some(vec![1])), Ok(None)).unwrap();
         let place = s.place(false);
         assert_eq!(place, NEWER);
-        s.stored(place);
+        s.stored(place, true);
         assert_eq!(s.place(true), RETIRE, "the same session, opened again");
-        s.stored(RETIRE);
+        s.stored(RETIRE, true);
         assert_eq!(s.place(true), INDEXED);
         // Or the page was closed before that.
         let next = outcome(Indexed::Read(Some(vec![1])), local(2, true));
@@ -378,15 +561,17 @@ mod tests {
 
     #[test]
     fn the_mark_is_part_of_the_value() {
-        for newer in [false, true] {
+        for newer in [None, Some(0), Some(1_800_000_000_000)] {
             let value = encode_local("QUJD", newer);
             assert_eq!(decode_local(&value), ("QUJD", newer));
         }
         assert_eq!(
-            encode_local("QUJD", false),
+            encode_local("QUJD", None),
             "QUJD",
             "as every build wrote it"
         );
+        assert_eq!(decode_local("newer:QUJD"), ("QUJD", Some(0)), "v3.8.3");
+        assert_eq!(decode_local("newer:x:QUJD").1, None, "damaged");
     }
 
     #[test]
