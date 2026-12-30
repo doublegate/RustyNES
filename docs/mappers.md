@@ -2516,6 +2516,11 @@ One of a PAL tune is refused: it is a state of the NTSC console.
     image whose window fits. Pinned by `tests/undersized_prg.rs`. Validate a
     board's reads against the ROM length, not against the bank count: a count
     clamped with `.max(1)` is still a count of banks that do not exist.
+    Since v3.8.4 the smallest sizes no longer reach a board: `parse` repeats a
+    PRG-ROM below 16 KiB and a CHR-ROM below 8 KiB until it fills that window
+    (25 mapper numbers panicked on one or the other). `chr_phys` then counts in
+    the repeated chip. `tests/odd_rom_sizes.rs` drives every mapper number with
+    38 sizes, down to one byte.
 12. **`load_state` must refuse any value the board's own registers cannot
     produce** (v2.9.0, re-audit NC-02 / NC-06 / NC-07). A field a fetch or
     clock uses unmasked, restored raw, passes the load and fails on the next

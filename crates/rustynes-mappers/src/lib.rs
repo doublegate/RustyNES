@@ -493,6 +493,26 @@ fn vrc2_prg_ram_bytes(h: &header::Header) -> usize {
     }
 }
 
+/// The least a board's PRG-ROM and CHR-ROM windows show: 16 KiB at the CPU, 8 KiB at the PPU.
+const PRG_WINDOW: usize = 16 * 1024;
+const CHR_WINDOW: usize = 8 * 1024;
+
+/// A ROM chip as a board's bus shows it: one smaller than `window` answers over the whole
+/// window, again and again, since the address lines above its own go nowhere (v3.8.4).
+///
+/// NES 2.0 writes a size as `2^e * (2m + 1)`, so a file may declare 8 KiB of PRG-ROM, or a
+/// byte. Boards work their bank count out as `(len / BANK).max(1)` and read
+/// `bank * BANK + offset`, which left such a chip: a panic in the first frame on 25 mapper
+/// numbers. Deciding it here, before any board is built, is what makes it one rule instead of
+/// one per board; `tests/odd_rom_sizes.rs` holds it over every mapper number. A larger chip,
+/// and no chip (CHR-RAM), are left as they are, so no image that ran is changed.
+fn fit_rom_to_bus(rom: Box<[u8]>, window: usize) -> Box<[u8]> {
+    if rom.is_empty() || rom.len() >= window {
+        return rom;
+    }
+    rom.iter().copied().cycle().take(window).collect()
+}
+
 /// Parse an iNES 1.0 / NES 2.0 ROM file.
 ///
 /// Validates the magic, detects the format, applies the appropriate sizing
@@ -652,6 +672,7 @@ pub fn parse(bytes: &[u8]) -> Result<(Cartridge, Box<dyn Mapper>), RomError> {
         (h.mapper_id, h.submapper)
     };
 
+    // The cartridge keeps the chips as the file has them; the board gets them as its buses do.
     let cart = Cartridge {
         prg_rom: prg_rom.clone(),
         chr_rom: chr_rom.clone(),
@@ -682,6 +703,8 @@ pub fn parse(bytes: &[u8]) -> Result<(Cartridge, Box<dyn Mapper>), RomError> {
         is_nes2: h.is_nes2,
         nametable_wiring_bits: bytes[6] & 0x09,
     };
+    let prg_rom = fit_rom_to_bus(prg_rom, PRG_WINDOW);
+    let chr_rom = fit_rom_to_bus(chr_rom, CHR_WINDOW);
 
     let mapper: Box<dyn Mapper> = match h.mapper_id {
         0 => {
