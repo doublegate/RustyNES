@@ -1,0 +1,166 @@
+#!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 DoubleGate
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Does the public Rust API of the library crates still have everything a release had?
+
+A patch or minor release may add to it and not take away (VERSION-PLAN.md, "Version
+number components"). This runs `cargo semver-checks` (0.52.0) for each library crate against a tag:
+
+    python3 -B scripts/ci/api_compat.py [--base v3.8.2] [crate ...]
+
+Without `--base` it is the newest tag HEAD contains. It builds each crate's documentation twice,
+so it takes minutes. Exit status: 0 nothing is gone, 1 something is, 2 a crate was not
+compared, which includes a tool that did not run or ran no checks. Its predecessor, a
+script by hand, ended in the middle of the crates and was read as a success (v3.8.3).
+
+A break somebody decided on goes into ACCEPTED with its reason, for the release it is in.
+"""
+
+from __future__ import annotations
+
+import argparse
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+
+# Programs, bridges to other languages and test helpers. Every other crate with a library is
+# checked, so a new one is too.
+NOT_LIBRARIES = {
+    "rustynes-android": "the app's bridge",
+    "rustynes-cosim": "the C interface for an HDL test bench",
+    "rustynes-dap": "a program",
+    "rustynes-frontend": "a program",
+    "rustynes-gfx-shaders": "the program's shaders",
+    "rustynes-ios": "the app's bridge",
+    "rustynes-libretro": "a plug-in with the libretro C interface",
+    "rustynes-mcp": "a program",
+    "rustynes-mobile": "the apps' bridge",
+    "rustynes-probe": "a program's protocol",
+    "rustynes-test-harness": "test helpers",
+}
+
+# (base tag, crate, what the tool names): why it is accepted.
+_PROBE = "a measuring probe without a consumer, removed on purpose (ADR 0002)"
+_FEATURE = "feature mmc3-a12-phase-probe in the package's Cargo.toml"
+ACCEPTED = {
+    ("v3.8.2", "rustynes-mappers", _FEATURE): _PROBE,
+    ("v3.8.2", "rustynes-core", _FEATURE): _PROBE,
+}
+
+_CHECKED = re.compile(r"^\s*Checked \[.*?\] (\d+) checks: (\d+) pass(?:, (\d+) fail)?", re.M)
+
+
+class NotCompared(Exception):
+    """The tool did not say what it found."""
+
+
+def libraries(root: Path = ROOT) -> list[str]:
+    """The crates whose API is promised."""
+    crates = {lib.parents[1].name for lib in root.glob("crates/*/src/lib.rs")}
+    if gone := NOT_LIBRARIES.keys() - crates:
+        raise NotCompared(f"NOT_LIBRARIES names crates that are not there: {sorted(gone)}")
+    if found := sorted(crates - NOT_LIBRARIES.keys()):
+        return found
+    raise NotCompared("no library crate found")
+
+
+def read_report(status: int, report: str) -> tuple[int, list[str]]:
+    """How many checks ran, and what is gone."""
+    checked = _CHECKED.search(report)
+    if checked is None:
+        raise NotCompared(f"the tool ended with {status} and compared nothing")
+    checks, failed = int(checked[1]), int(checked[3] or 0)
+    if checks == 0:
+        raise NotCompared("the tool ran no checks")
+    gone = [
+        re.sub(r",? (?:previously )?in (?:file )?/.*", "", line.strip())
+        for block in report.split("\nFailed in:\n")[1:]
+        for line in block.split("\n\n")[0].splitlines()
+        if line.strip()
+    ]
+    if (status != 0) != bool(failed) or bool(failed) != bool(gone):
+        raise NotCompared(
+            f"the tool ended with {status}, {failed} failed checks and {len(gone)} items"
+        )
+    return checks, gone
+
+
+def judge(base: str, crate: str, gone: list[str]) -> list[str]:
+    """What is gone and was not accepted, and what was accepted and is still there."""
+    accepted = {item for tag, name, item in ACCEPTED if (tag, name) == (base, crate)}
+    return [f"gone: {item}" for item in gone if item not in accepted] + [
+        f"in ACCEPTED, and not gone: {item}" for item in sorted(accepted - set(gone))
+    ]
+
+
+def compare(crate: str, base: str) -> tuple[int, str]:
+    """Run the tool: its exit status and all it wrote."""
+    tool = ["cargo", "semver-checks", "-p", crate, "--baseline-rev", base]
+    try:
+        run = subprocess.run(
+            [*tool, "--release-type", "minor", "--color", "never"],
+            cwd=ROOT,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            check=False,
+        )
+    except OSError as e:
+        raise NotCompared(f"cargo did not start: {e}") from e
+    return run.returncode, run.stdout
+
+
+def newest_tag() -> str:
+    tag = subprocess.run(
+        ["git", "describe", "--tags", "--abbrev=0", "--match", "v[0-9]*"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    ).stdout.strip()
+    if not tag:
+        raise NotCompared("no release tag here; name one with --base")
+    return tag
+
+
+def main(argv: list[str], run=compare) -> int:
+    args = argparse.ArgumentParser(description="What the library crates' public API has lost.")
+    args.add_argument("--base", help="the release's tag (default: the newest one HEAD contains)")
+    args.add_argument("crates", nargs="*", help="only these")
+    opts = args.parse_args(argv)
+    try:
+        base = opts.base or newest_tag()
+        known = libraries()
+        if wrong := sorted(set(opts.crates) - set(known)):
+            raise NotCompared(f"not a library crate: {', '.join(wrong)}")
+    except NotCompared as e:
+        print(f"api_compat: {e}", file=sys.stderr)
+        return 2
+    crates = opts.crates or known
+    broken = missed = 0
+    for crate in crates:
+        report = ""
+        try:
+            status, report = run(crate, base)
+            checks, gone = read_report(status, report)
+        except NotCompared as e:
+            missed += 1
+            print(f"{crate}: NOT COMPARED: {e}")
+            print("\n".join(f"    {line}" for line in report.splitlines()[-15:]))
+            continue
+        complaints = judge(base, crate, gone)
+        broken += bool(complaints)
+        print(
+            f"{crate}: {checks} checks against {base}, {len(gone)} gone, {len(complaints)} to mend"
+        )
+        for line in complaints:
+            print(f"    {line}")
+    print(f"{len(crates)} crates: {len(crates) - missed} compared, {broken} with a break")
+    return 2 if missed else 1 if broken else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

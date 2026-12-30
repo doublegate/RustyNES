@@ -276,6 +276,8 @@ Each release section opens with a theme in its heading, and the longest ones wit
   browser again.
 - `scripts/ci/pr-review-round.sh` no longer waits for a review that is there when the comment
   with its older rounds is long, and `pr-thread-answer.sh` takes no number with a leading zero.
+- Before a release, `scripts/ci/api_compat.py` compares the public Rust API of the library crates
+  with the release before, and fails when something is gone or could not be compared.
 
 ## [3.8.2] - 2026-12-27 - "Fairlead" (ghost races that keep their speed and draw a ghost only when something says who the player is, save states and cheats without an achievements login, saves that come back after a movie, breakpoints and HD packs that work, emulation epoch 15, and a MiSTer core in which a reset or a load no longer spoils a save)
 

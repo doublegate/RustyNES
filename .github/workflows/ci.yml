@@ -563,6 +563,10 @@ jobs:
         run: bash scripts/package/macos-app-selftest.sh
       - name: coverage runner tests
         run: python3 -B scripts/ci/test_coverage.py
+      # v3.8.3: what reads cargo-semver-checks takes no silence for a yes. The check
+      # itself builds for minutes and is in run_gates.sh (T-CI-API-COMPAT).
+      - name: public API check tests
+        run: python3 -B scripts/ci/test_api_compat.py
       # v3.8.2 (`T-RA-PROXY-PATH`): the example RetroAchievements proxy reaches one
       # address of its upstream and no other. Local servers only.
       - name: example RetroAchievements proxy
