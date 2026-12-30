@@ -3886,19 +3886,21 @@ impl SystemBus {
         #[cfg(feature = "debug-hooks")]
         self.ppu.set_fetched_addresses(tiles);
         #[cfg(feature = "hd-pack")]
-        self.ppu.set_fetched_tiles(tiles.map(|tile| {
-            let (_, addr) = tile?;
-            let index = self.mapper.chr_phys(addr);
-            let bytes = core::array::from_fn(|i| {
-                self.mapper
-                    .ppu_peek((addr & 0x1FF0) | u16::try_from(i).unwrap_or(0))
-            });
-            Some((
-                addr,
-                index.map_or(rustynes_ppu::HD_CHR_RAM, |o| o / 16),
-                bytes,
-            ))
-        }));
+        if self.ppu.hd_tile_telemetry() {
+            self.ppu.set_fetched_tiles(tiles.map(|tile| {
+                let (_, addr) = tile?;
+                let index = self.mapper.chr_phys(addr);
+                let bytes = core::array::from_fn(|i| {
+                    self.mapper
+                        .ppu_peek((addr & 0x1FF0) | u16::try_from(i).unwrap_or(0))
+                });
+                Some((
+                    addr,
+                    index.map_or(rustynes_ppu::HD_CHR_RAM, |o| o / 16),
+                    bytes,
+                ))
+            }));
+        }
     }
 
     /// Apply a previously snapshotted blob *to the bus and chips*. The CPU

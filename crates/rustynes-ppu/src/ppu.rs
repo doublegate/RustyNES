@@ -6775,7 +6775,8 @@ impl Ppu {
             |extra| {
                 // None if the line was fetched before the telemetry was armed.
                 let known = self.hd_extra.get(extra).copied();
-                let (addr, chr_tile_index, content) = known.unwrap_or((0, HD_CHR_RAM, 0));
+                let (addr, chr_tile_index, content) =
+                    known.unwrap_or((0, HD_CHR_RAM, crate::hd_contents::NONE));
                 HdSlot {
                     attr: self.spr_extra_attr[extra],
                     x: self.spr_extra_x[extra],
