@@ -64,6 +64,7 @@ mod nes;
 #[cfg(feature = "guest-profiler")]
 pub mod profiler;
 mod rewind;
+pub mod save_copy;
 pub mod save_state;
 pub mod scheduler;
 pub mod shared_save;
@@ -115,7 +116,8 @@ pub use debug::{
 };
 pub use genie::{GenieCode, GenieError};
 pub use hardware_options::{
-    BoardDescription, EMULATION_EPOCH, HardwareOptions, OptionsDecodeError, config_digest,
+    BoardDescription, EMULATION_EPOCH, HardwareOptions, HeaderFormat, OptionsDecodeError,
+    config_digest,
 };
 pub use host_warning::HostWarning;
 pub use input_device::{

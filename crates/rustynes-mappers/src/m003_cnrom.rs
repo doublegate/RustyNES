@@ -9,6 +9,7 @@
 
 use crate::cartridge::Mirroring;
 use crate::mapper::{Mapper, MapperCaps, MapperError};
+use crate::mmc3_boards::mirror_bank;
 use alloc::{boxed::Box, vec::Vec};
 use alloc::{format, vec};
 
@@ -28,6 +29,8 @@ pub struct CnRom {
     chr_bank: u8,
     chr_bank_offset: usize,
     mirroring: Mirroring,
+    /// Whether the ROM and the CPU drive the bus together on a write. Not state.
+    bus_conflicts: bool,
 }
 
 impl CnRom {
@@ -61,7 +64,17 @@ impl CnRom {
             chr_bank: 0,
             chr_bank_offset: 0,
             mirroring,
+            bus_conflicts: true,
         })
+    }
+
+    /// NES 2.0 submappers 1 and 2 (`NES_2_0_submappers.xhtml`): bus conflicts "do not
+    /// occur", or do, "producing the bitwise AND of the written value and the value in
+    /// ROM" (v3.8.3).
+    #[must_use]
+    pub const fn with_bus_conflicts(mut self, on: bool) -> Self {
+        self.bus_conflicts = on;
+        self
     }
 
     const fn nametable_offset(&self, addr: u16) -> usize {
@@ -74,7 +87,7 @@ impl CnRom {
     #[inline]
     fn update_bank_offsets(&mut self) {
         let bank_count = (self.chr_rom.len() / CHR_BANK_8K).max(1);
-        self.chr_bank_offset = ((self.chr_bank as usize) % bank_count) * CHR_BANK_8K;
+        self.chr_bank_offset = (mirror_bank(self.chr_bank.into(), bank_count)) * CHR_BANK_8K;
     }
 
     fn read_prg(&self, addr: u16) -> u8 {
@@ -115,11 +128,15 @@ impl Mapper for CnRom {
             // Bus conflict: AND the written value with the byte present at
             // the same PRG address.
             let prg_byte = self.read_prg(addr);
-            let effective = value & prg_byte;
+            let effective = if self.bus_conflicts {
+                value & prg_byte
+            } else {
+                value
+            };
             // CHR-bank size depends on cart; for stock CNROM it's 8 KiB
             // banks selected by the low 2 bits (some clones use more).
             let bank_count = (self.chr_rom.len() / CHR_BANK_8K).max(1);
-            let mask = u8::try_from((bank_count - 1) | 0x03).unwrap_or(u8::MAX);
+            let mask = u8::try_from((bank_count.next_power_of_two() - 1) | 0x03).unwrap_or(u8::MAX);
             self.chr_bank = effective & mask;
             self.update_bank_offsets();
         }

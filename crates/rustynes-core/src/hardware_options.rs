@@ -111,7 +111,8 @@ const MAX_GENIE_CODES: usize = u8::MAX as usize;
 /// | 13 | v3.7.6 | the NES output filter loses its 440 Hz high-pass, which the nesdev wiki withdrew, so every audio sample of the default filter moves; the Disk System's drive and sound follow the documents, so programs that write to a disk or use its registers move in frames and cycles too |
 /// | 14 | v3.8.0 | mapper 245 is wired as its nesdev page says; later rows of v3.8.0 that move an output ship under this epoch as well: the Vs. System and PlayChoice-10 RGB PPUs return the read buffer for a `$2007` palette read (AO-11), the MMC5's split is off in ExRAM modes 2 and 3, and an NES 2.0 mapper 16 submapper 5 image that declares no save memory has no EEPROM (AO-15); no local snapshot moved for these three; and the first frame after power-on is an even one, which moves the PPU by a dot on alternate NTSC frames; and Reset restarts the PPU's picture on the front-loading NES model; and the Vs. System follows its pages: the RGB PPUs (PlayChoice-10 included) drop no dot on odd frames, a 40 KiB mapper 99 image switches `$8000-$9FFF` and its empty CHR socket reads open bus, every UniSystem image has the cabinet's 2 KiB at `$6000-$7FFF`, and a DualSystem's two CPUs have theirs one at a time; and the VRC7's sound is heard (`$E000` bits 6 and 7 the right way round), 19.3 dB louder; and the Sunsoft 5B is 3.3 dB quieter and the FDS sound 3.8 dB louder |
 /// | 15 | v3.8.2 | a sprite's pixel in the last column (x = 255) no longer goes missing when the next line has fewer sprites; the Sunsoft 5B's tone, noise and envelope periods, noise sequence, mixer bits and write disable follow its page; a VRC4's RAM is open bus while its W bit is clear; a movie or netplay session starts from an erased serial EEPROM (`$FF`) and not a zeroed one, and an EEPROM is kept whatever the header's battery bit says (mappers 16, 157, 159); one mapper 206 game gets its four screens |
-pub const EMULATION_EPOCH: u32 = 15;
+/// | 16 | v3.8.3 | a DMC DMA repeats the read it halted, and no register read one cycle later as well; a `$2007` read right after another returns the same byte; Reset drops the interrupts and DMA under way; Dendy sound runs at the console's own clock; an NES 2.0 header that states no work RAM is believed (MMC1, VRC4), as are the bus-conflict submappers of mappers 2, 3, 7 and 11; banks past the end of odd-sized images, trainers, UNIF boards, and the MMC1's two RAM chips, MMC5, Namco 163, X1-005, VRC6 and mapper 117 follow their pages; the Disk System's envelopes run four times as fast while `$4083` bit 7 is set, and a short disk write keeps what lies behind it; NSF2's interrupt and NSFe's play speed; the light gun, an overclocked tape and extra scanlines |
+pub const EMULATION_EPOCH: u32 = 16;
 
 /// Every host-settable option that changes what the emulated console does.
 ///
@@ -721,7 +722,29 @@ pub struct BoardDescription {
     /// The raw header nametable bits mappers 30 and 218 wire from
     /// ([`rustynes_mappers::Cartridge::nametable_wiring_bits`]); v2.9.9.
     pub nametable_wiring_bits: u8,
+    /// v3.8.3. `None` in a movie from before it, which then says nothing about them.
+    pub format: Option<HeaderFormat>,
 }
+
+/// Which header a board was built from, as far as that alone changes the board (v3.8.3).
+///
+/// A board can follow a rule only an NES 2.0 header puts in force (no RAM where it states
+/// none, a submapper 0 that says the usual behaviour is meant), and two headers that differ
+/// in nothing else shared a description.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+#[non_exhaustive]
+pub struct HeaderFormat {
+    /// NES 2.0, not iNES 1.0.
+    pub is_nes2: bool,
+    /// The extended console type of the EPSM, whose chip is then attached.
+    pub epsm: bool,
+    /// How much of the PRG-RAM keeps its contents.
+    pub prg_nvram_size: u32,
+}
+
+/// The bit of the wiring byte that says [`HeaderFormat`] follows. The byte's own bits are 0
+/// and 3, and a build from before v3.8.3 refuses any other.
+const HEADER_FORMAT_FOLLOWS: u8 = 0x80;
 
 impl BoardDescription {
     /// The board `nes` was built from.
@@ -742,6 +765,11 @@ impl BoardDescription {
             prg_rom_len: c.prg_rom.len() as u32,
             chr_rom_len: c.chr_rom.len() as u32,
             nametable_wiring_bits: c.nametable_wiring_bits,
+            format: Some(HeaderFormat {
+                is_nes2: c.is_nes2,
+                epsm: c.epsm,
+                prg_nvram_size: c.prg_nvram_size,
+            }),
         }
     }
 
@@ -749,6 +777,11 @@ impl BoardDescription {
     /// (the host's), or `None` when the boards agree.
     #[must_use]
     pub fn first_difference(&self, other: &Self) -> Option<&'static str> {
+        // What one of them does not say cannot differ.
+        let said = self.format.zip(other.format);
+        let format = |differ: fn(&HeaderFormat, &HeaderFormat) -> bool| {
+            said.is_some_and(|(a, b)| differ(&a, &b))
+        };
         [
             (self.mapper_id != other.mapper_id, "mapper"),
             (self.submapper != other.submapper, "submapper"),
@@ -768,6 +801,12 @@ impl BoardDescription {
                 self.nametable_wiring_bits != other.nametable_wiring_bits,
                 "header nametable wiring",
             ),
+            (format(|a, b| a.epsm != b.epsm), "EPSM"),
+            (
+                format(|a, b| a.prg_nvram_size != b.prg_nvram_size),
+                "PRG-NVRAM size",
+            ),
+            (format(|a, b| a.is_nes2 != b.is_nes2), "header format"),
         ]
         .into_iter()
         .find_map(|(differs, name)| differs.then_some(name))
@@ -776,7 +815,8 @@ impl BoardDescription {
     /// Append the canonical encoding to `w` (`u16` mapper, submapper,
     /// mirroring, console type, `DualSystem`, `u32` PRG-RAM, `u32` CHR-RAM,
     /// battery, trainer, and from v2.9.9 `u32` PRG-ROM, `u32` CHR-ROM and the
-    /// wiring byte).
+    /// wiring byte; from v3.8.3 that byte has bit 7 set and is followed by the
+    /// header format: NES 2.0, EPSM, `u32` PRG-NVRAM).
     pub fn write_to(&self, w: &mut BinWriter) {
         w.u16(self.mapper_id);
         w.u8(self.submapper);
@@ -794,7 +834,14 @@ impl BoardDescription {
         w.u8(u8::from(self.has_trainer));
         w.u32(self.prg_rom_len);
         w.u32(self.chr_rom_len);
-        w.u8(self.nametable_wiring_bits);
+        let Some(format) = self.format else {
+            w.u8(self.nametable_wiring_bits);
+            return;
+        };
+        w.u8(self.nametable_wiring_bits | HEADER_FORMAT_FOLLOWS);
+        w.u8(u8::from(format.is_nes2));
+        w.u8(u8::from(format.epsm));
+        w.u32(format.prg_nvram_size);
     }
 
     /// Decode what [`Self::write_to`] wrote. Strict, as
@@ -821,10 +868,20 @@ impl BoardDescription {
         let has_trainer = flag(r, "trainer flag is not 0 or 1")?;
         let prg_rom_len = r.u32().map_err(|_| "truncated")?;
         let chr_rom_len = r.u32().map_err(|_| "truncated")?;
-        let nametable_wiring_bits = byte(r)?;
+        let wiring = byte(r)?;
+        let nametable_wiring_bits = wiring & !HEADER_FORMAT_FOLLOWS;
         if nametable_wiring_bits & !0x09 != 0 {
             return Err("header nametable wiring byte has bits other than 0 and 3");
         }
+        let format = if wiring & HEADER_FORMAT_FOLLOWS == 0 {
+            None
+        } else {
+            Some(HeaderFormat {
+                is_nes2: flag(r, "NES 2.0 flag is not 0 or 1")?,
+                epsm: flag(r, "EPSM flag is not 0 or 1")?,
+                prg_nvram_size: r.u32().map_err(|_| "truncated")?,
+            })
+        };
         Ok(Self {
             mapper_id,
             submapper,
@@ -838,6 +895,7 @@ impl BoardDescription {
             prg_rom_len,
             chr_rom_len,
             nametable_wiring_bits,
+            format,
         })
     }
 }
@@ -1287,14 +1345,61 @@ mod tests {
         );
     }
 
+    /// v3.8.3: one body under four headers that differ in what the description did not say:
+    /// iNES 1.0, NES 2.0 with the RAM that implies, with it as save RAM, and with the EPSM.
+    #[test]
+    fn the_header_format_is_part_of_the_description() {
+        let machine = |nes2: bool, byte7: u8, byte10: u8, byte13: u8| {
+            let mut rom = alloc::vec![0xEA; 16 + 0x8000 + 0x2000];
+            rom[..16].fill(0);
+            rom[..7].copy_from_slice(b"NES\x1A\x02\x01\x40");
+            if nes2 {
+                rom[7] = 0x08 | byte7;
+                (rom[10], rom[13]) = (byte10, byte13);
+            }
+            let nes = Nes::from_rom(&rom).unwrap();
+            (BoardDescription::capture(&nes), config_digest(&nes))
+        };
+        let (usual, digest) = machine(true, 0, 0x07, 0);
+        for ((board, other), name) in [
+            (machine(false, 0, 0, 0), "header format"),
+            (machine(true, 0, 0x70, 0), "PRG-NVRAM size"),
+        ] {
+            assert_eq!(usual.first_difference(&board), Some(name));
+            assert_ne!(digest, other);
+        }
+        // Two extended console types: the EPSM's, 4, and one that adds nothing.
+        let ((epsm, with), (none, without)) = (machine(true, 3, 7, 4), machine(true, 3, 7, 5));
+        assert_eq!(epsm.first_difference(&none), Some("EPSM"));
+        assert_ne!(with, without);
+    }
+
+    /// v3.8.3: a movie of before has the description without the header's format, and then
+    /// nothing is said about it.
+    #[test]
+    fn a_description_from_before_the_header_format_reads() {
+        let board = BoardDescription::capture(&Nes::from_rom(&synth_nrom()).unwrap());
+        let mut w = BinWriter::new();
+        let old = BoardDescription {
+            format: None,
+            ..board
+        };
+        old.write_to(&mut w);
+        let bytes = w.into_vec();
+        let read = BoardDescription::read_from(&mut BinReader::new(&bytes));
+        assert_eq!(read, Ok(old));
+        assert_eq!(old.first_difference(&board), None);
+        assert_eq!(board.first_difference(&old), None);
+    }
+
     #[test]
     fn a_wiring_byte_with_other_bits_is_refused() {
         let board = BoardDescription::capture(&Nes::from_rom(&synth_nrom()).unwrap());
         let mut w = BinWriter::with_capacity(32);
         board.write_to(&mut w);
         let mut bytes = w.into_vec();
-        let last = bytes.len() - 1;
-        bytes[last] = 0x02;
+        let wiring = bytes.len() - 7;
+        bytes[wiring] |= 0x02;
         assert!(BoardDescription::read_from(&mut BinReader::new(&bytes)).is_err());
     }
 }

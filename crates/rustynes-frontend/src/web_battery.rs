@@ -126,6 +126,16 @@ impl Home {
     }
 }
 
+/// The key, in either store, of a copy of the record at `key` that an earlier version made
+/// longer than this one does ([`Nes::longer_save_len`]): the `n`th, from 0.
+#[must_use]
+pub fn longer_key(key: &str, n: usize) -> String {
+    match n {
+        0 => format!("{key}:before-v3.8.3"),
+        n => format!("{key}:before-v3.8.3.{}", n + 1),
+    }
+}
+
 /// A battery write taken by [`WebBattery::due`]: the record it is for and a
 /// copy of the save RAM, so it can be stored without holding the emulator.
 #[derive(Debug, Clone, PartialEq, Eq)]

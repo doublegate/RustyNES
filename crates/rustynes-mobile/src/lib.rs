@@ -891,12 +891,11 @@ fn build_console(
         }
         ImageKind::Cartridge => {
             match Emu::from_rom_with_sample_rate(&rom, sample_rate).map_err(load_err)? {
-                Emu::Single(nes) => {
-                    let mut nes = *nes;
+                Emu::Single(mut nes) => {
                     if let Some(crc) = crc {
                         rustynes_gamedb::correct_console(&mut nes, crc);
                     }
-                    (nes, None)
+                    (*nes, None)
                 }
                 Emu::Dual(system) => {
                     let (nes, system) = seat_cabinet(system, &rom, sample_rate)?;
@@ -1147,6 +1146,9 @@ struct Inner {
     /// v3.8.3 — the session with the Datach's memory, once
     /// [`NesController::open_main_unit`] has begun it.
     main_unit: Option<MainUnit>,
+    /// Why a save of an earlier version, longer than this one writes, could not be copied
+    /// (v3.8.3). It is not loaded then.
+    longer_not_kept: Option<String>,
     /// v3.8.2 — the same for an FDS game, whose save is its disk: what
     /// [`NesController::disk_image_bytes`], `disk_is_dirty` and
     /// `clear_disk_dirty` answer from while a session has the console. Until
@@ -1593,6 +1595,7 @@ impl NesController {
                 playback_player_options: None,
                 battery_held: None,
                 main_unit: None,
+                longer_not_kept: None,
                 disk_held: None,
                 audio_kept: Vec::new(),
                 hd_pack: None,
@@ -1950,6 +1953,20 @@ impl NesController {
         out
     }
 
+    /// v3.8.3 — before the host reads the `.sav` at `path`: for an MMC1 board with two RAM
+    /// chips, a file with both, as up to v3.8.2, is copied to `<path>.before-v3.8.3` or the
+    /// next free name (`Nes::longer_save_len`), since the next write is shorter. If that
+    /// fails, [`Self::load_battery_ram`] refuses the save, so that the host does not write
+    /// over it. Every other game has nothing to do here.
+    pub fn keep_longer_save(&self, path: String) {
+        let longer = self.lock().nes.longer_save_len();
+        let kept = longer.map_or(Ok(()), |longer| {
+            let path = std::path::Path::new(&path);
+            rustynes_gamedb::longer_save::keep(path, longer, shared_save::write)
+        });
+        self.lock().longer_not_kept = kept.err().map(|e| e.to_string());
+    }
+
     /// v3.8.3 (`T-DATACH-SHARED-MAIN-UNIT`) — give a Datach game the adapter's memory, which
     /// all its games share, from the file beside the game's `.sav` at `path`. The rules are
     /// in `docs/mappers.md`. Every other game has nothing to do here.
@@ -1987,11 +2004,12 @@ impl NesController {
     /// [`Self::load_battery_ram`] takes, for the host to ask BEFORE it reads
     /// the file (so a file of a refused size is never read into memory). The
     /// cartridge's save size, or an earlier layout the board still reads:
-    /// today only mapper 157 with the cartridge's own X24C01 (*Battle Rush*),
+    /// mapper 157 with the cartridge's own X24C01 (*Battle Rush*),
     /// whose v3.3.0 save was the main unit's 256-byte 24C02 alone and whose
-    /// current one is 384 bytes, both chips (`T-DATACH-EXT-EEPROM-BATTERY`).
-    /// `false` without a battery. Every accepted size is at most the length
-    /// of [`Self::battery_ram`].
+    /// current one is 384 bytes, both chips (`T-DATACH-EXT-EEPROM-BATTERY`),
+    /// and an MMC1 board with two RAM chips, 16 KiB up to v3.8.2 and 8 KiB
+    /// now. `false` without a battery. A host reads the file whole, so no
+    /// accepted size is large.
     pub fn accepts_battery_ram_len(&self, len: u64) -> bool {
         let g = self.lock();
         g.nes.has_battery() && usize::try_from(len).is_ok_and(|n| g.nes.accepts_save_len(n))
@@ -2004,8 +2022,7 @@ impl NesController {
     /// # Errors
     /// [`MobileError::Battery`] if the cartridge has no battery, or `bytes` is
     /// not a size the cartridge takes: its save size, or (v3.4.0) an earlier
-    /// layout the board still reads, which today is only mapper 157's v3.3.0
-    /// main-unit-only save (`Nes::accepts_save_len`). Nothing is copied on a
+    /// layout the board still reads (`Nes::accepts_save_len`). Nothing is copied on a
     /// refusal: a partial
     /// copy would mix two saves, and a file of the wrong size is more likely
     /// another game's or another emulator's than a truncated one of ours.
@@ -2015,6 +2032,15 @@ impl NesController {
             drop(g);
             return Err(MobileError::Battery {
                 reason: "this cartridge has no battery".into(),
+            });
+        }
+        if g.nes.longer_save_len() == Some(bytes.len())
+            && let Some(why) = g.longer_not_kept.clone()
+        {
+            // It stays refused until a copy is there: a host may ask twice.
+            drop(g);
+            return Err(MobileError::Battery {
+                reason: format!("a save of an earlier version could not be copied: {why}"),
             });
         }
         // v3.4.0: the board loads the bytes and names the sizes it takes
@@ -4888,6 +4914,44 @@ mod tests {
         assert_eq!(next.battery_ram()[0], 0, "power-on RAM is not the save");
         next.load_battery_ram(saved.clone()).expect("load the save");
         assert_eq!(next.battery_ram(), saved);
+    }
+
+    /// v3.8.3: a `.sav` with both RAM chips of an MMC1 SOROM is taken, gives the second
+    /// one, and is copied beside itself first.
+    #[test]
+    fn a_save_of_two_ram_chips_is_taken_and_kept() {
+        let mut rom = battery_nrom(true);
+        (rom[6], rom[7], rom[10]) = (0x12, 0x08, 0x77);
+        let ctrl = NesController::new(rom, DEFAULT_SAMPLE_RATE).expect("load");
+        assert_eq!(ctrl.battery_ram().len(), 0x2000);
+        assert!(ctrl.accepts_battery_ram_len(0x4000));
+        let both = [[0x11u8; 0x2000], [0x22; 0x2000]].concat();
+        let path = std::env::temp_dir().join(format!("rustynes-chips-{}.sav", std::process::id()));
+        std::fs::write(&path, &both).unwrap();
+        ctrl.keep_longer_save(path.display().to_string());
+        let kept = rustynes_gamedb::longer_save::copy_path(&path, 0);
+        let copy = std::fs::read(&kept);
+        let _ = std::fs::remove_file(&kept);
+        // No copy: the app hears why, and does not save over the file.
+        let names = (0..rustynes_core::save_copy::COPIES)
+            .map(|n| rustynes_gamedb::longer_save::copy_path(&path, n));
+        for name in names.clone() {
+            std::fs::write(name, [0]).unwrap();
+        }
+        ctrl.keep_longer_save(path.display().to_string());
+        // Asking again changes nothing (review on #863).
+        let refused = [0; 2].map(|_| ctrl.load_battery_ram(both.clone()).is_err());
+        let empty = ctrl.battery_ram();
+        for name in names {
+            let _ = std::fs::remove_file(name);
+        }
+        ctrl.keep_longer_save(path.display().to_string());
+        let _ = (std::fs::remove_file(&path), std::fs::remove_file(&kept));
+        assert_eq!(copy.unwrap(), both);
+        assert_eq!(refused, [true; 2]);
+        assert_eq!(empty, [0; 0x2000], "not loaded");
+        ctrl.load_battery_ram(both).expect("the earlier layout");
+        assert_eq!(ctrl.battery_ram(), [0x22; 0x2000]);
     }
 
     /// v2.9.0 (Copilot on #561): a power-on movie starts from cleared save

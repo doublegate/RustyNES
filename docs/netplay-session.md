@@ -12,8 +12,8 @@ refused at the handshake. v3.8.0 keeps protocol 10 and adds the frontend's
 check that the cartridge save is written before a session begins (section 6);
 its emulation epoch is 14 (`EMULATION_EPOCH` in
 `crates/rustynes-core/src/hardware_options.rs`). v3.8.2 keeps the protocol and
-raises the epoch to 15, so it and v3.8.0 or v3.8.1 refuse each other. Both
-screens name both epochs when the host runs v3.8.2 (section 2, "A host that
+raises the epoch to 15, and v3.8.3 to 16, so each refuses the versions before it.
+Both screens name both epochs when the host runs v3.8.2 or later (section 2, "A host that
 refuses a joiner answers it"); an older two-player host stays silent, and the
 joiner reports a handshake timeout. Transport, NAT traversal,
 WebRTC, the lobby and the hosted service's limits are in

@@ -1821,6 +1821,9 @@ mod tests {
         let _ = pump_all(&mut host, &mut stays, Duration::from_millis(100));
         assert_eq!(host.joiners_ready(), 2, "both adopted");
         drop(gone);
+        // Taken again, or the system may give the port to one of the joiners below, whose
+        // address would then be the one that is not to be in the roster.
+        let _port = UdpSocket::bind(gone_addr);
         let _ = pump_all(&mut host, &mut stays, Duration::from_millis(600));
         assert_eq!(host.joiners_ready(), 1, "the silent one was dropped");
         let mut all: Vec<MeshJoiner> = stays

@@ -1047,8 +1047,10 @@ fn every_bus_misc_state_field_is_encoded_and_decoded() {
         .expect("decode_bus's BusMiscState literal");
     let dec = &src[dec_start..];
     let dec = &dec[..dec.find("});").expect("end of the literal")];
+    // Always 0 since v3.8.3, in the struct for its public API alone.
     let not_encoded: Vec<_> = fields
         .iter()
+        .filter(|f| *f != "deferred_dma_replay_addr")
         .filter(|f| !touches_field_via(enc, "s.", f))
         .collect();
     assert!(

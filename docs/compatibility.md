@@ -364,10 +364,9 @@ This section supersedes the early "Out-of-scope" list above where they disagree
   `ExpansionDevice::None` keeps every read byte-identical.) The Famicom
   microphone shipped in v2.2.0 (`Nes::set_microphone`, `$4016` D2;
   `docs/accuracy-ledger.md`). (DMC-DMA controller-bit corruption is **modelled** as of
-  v1.4.0 — see `Bus::dmc_dma_read`, gated by `sprdma_and_dmc_dma` and
-  `read_joy3/count_errors`. It is not exact: `dmc_dma_during_read4/dma_4016_read`
-  fails, a bit being lost in one DMA position too many,
-  `T-DMC-DMA-READ-ALIGNMENT`; until v3.8.3 this page said it passed.)
+  v1.4.0 — see `Bus::dmc_dma_read`, gated by `dmc_dma_during_read4/dma_4016_read` (since v3.8.3; its
+  earlier test could not fail, and it did), `sprdma_and_dmc_dma` and
+  `read_joy3/count_errors`.)
 - **Vs. System / PlayChoice-10 (2C03/04/05 RGB PPUs) — game-verified.**
   RGB palette tables + 2C05 register quirks + NES 2.0 byte-13 parsing + Vs.
   DIP/coin inputs; **mappers 99 + 151 game-verify in-game RGB** (Vs.

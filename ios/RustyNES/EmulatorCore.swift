@@ -535,6 +535,10 @@ final class EmulatorCore {
     /// `path`. Why that file cannot be used, if it cannot.
     func openMainUnit(_ path: String) -> String? { controller.openMainUnit(path: path) }
 
+    /// v3.8.3 — copy the `.sav` at `path` if an earlier version made it longer than this
+    /// one does. If that fails, `loadBatteryRam` refuses it.
+    func keepLongerSave(_ path: String) { controller.keepLongerSave(path: path) }
+
     /// v3.8.3: store the Datach's memory if the game changed it, on any thread.
     var storeMainUnit: () -> String? { { [controller] in controller.storeMainUnit() } }
 

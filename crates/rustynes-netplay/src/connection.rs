@@ -1557,14 +1557,14 @@ mod tests {
         }
     }
 
-    /// v3.8.2 raised the epoch from 14 to 15 (ADR 0045): a v3.8.1 peer speaks the
+    /// v3.8.3 raised the epoch from 15 to 16 (ADR 0045): a v3.8.2 peer speaks the
     /// same protocol, and this side refuses it with a reason that names both.
     #[test]
-    fn an_epoch_14_peer_is_refused_with_a_reason() {
+    fn an_epoch_15_peer_is_refused_with_a_reason() {
         let (ta, mut tb) = transport_pair();
         let ours = SessionIdentity::new([0x11u8; 32], [0xC0; 32]);
         let mut theirs = ours;
-        theirs.epoch = 14;
+        theirs.epoch = 15;
         let mut a = NetplayConnection::with_transport(ta, ours);
         for _ in 0..200 {
             tb.send(&NetMessage::Sync {
@@ -1584,9 +1584,9 @@ mod tests {
                 a.disconnect_reason()
             );
         };
-        assert_eq!((ours, theirs), (rustynes_core::EMULATION_EPOCH, Some(14)));
+        assert_eq!((ours, theirs), (rustynes_core::EMULATION_EPOCH, Some(15)));
         let why = crate::message::emulator_mismatch_text(ours, theirs);
-        let both = format!("epoch 14; this one is {}", rustynes_core::EMULATION_EPOCH);
+        let both = format!("epoch 15; this one is {}", rustynes_core::EMULATION_EPOCH);
         assert!(why.contains(&both), "{why}");
         assert!(!a.is_synced());
     }

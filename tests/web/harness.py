@@ -291,16 +291,17 @@ class Site:
         self.server.server_close()
 
 
-def battery_rom(pad: int = 1) -> bytes:
+def battery_rom(pad: int = 1, start: bytes = b"") -> bytes:
     """A home-made cartridge with save memory: $6000 = $5A marks a save, $6001 counts presses of A,
     and $6002 is the count it found when it was switched on.
 
     NROM with the battery bit, 16 KiB of program and 8 KiB of blank pictures. `pad` makes another
-    game of it (another hash, so another save).
+    game of it (another hash, so another save), and `start` is run first.
     """
     # fmt: off
     reset = bytes([
         0x78, 0xD8, 0xA2, 0xFF, 0x9A,              # SEI / CLD / LDX #$FF / TXS
+        *start,
         0xA9, 0x00, 0x85, 0x10,                    # last button state = 0
         0xAD, 0x00, 0x60, 0xC9, 0x5A, 0xF0, 0x0A,  # a save already there: keep it
         0xA9, 0x5A, 0x8D, 0x00, 0x60,              # else mark one,
@@ -324,6 +325,17 @@ def battery_rom(pad: int = 1) -> bytes:
     prg[0x3FF0] = 0x40  # RTI, for NMI and IRQ
     prg[0x3FFA:] = bytes([0xF0, 0xFF, 0x00, 0xC0, 0xF0, 0xFF])
     return b"NES\x1a" + bytes([1, 1, 2, 0]) + bytes(8) + bytes(prg) + bytes(0x2000)
+
+
+def two_chip_rom() -> bytes:
+    """[`battery_rom`] on an MMC1 board with two 8 KiB RAM chips (SOROM), of which the second has
+    the battery: it is switched in before anything else. Versions up to v3.8.2 saved both."""
+    bits = [0, 0, 0, 1, 0]  # $08, low bit first, one write to $A000 for each
+    rom = bytearray(
+        battery_rom(start=bytes(b for bit in bits for b in (0xA9, bit, 0x8D, 0x00, 0xA0)))
+    )
+    rom[6], rom[7], rom[10] = 0x12, 0x08, 0x77  # mapper 1 with a battery, NES 2.0, 8 + 8 KiB
+    return bytes(rom)
 
 
 def datach_rom(counts_from: int | None = None) -> bytes:

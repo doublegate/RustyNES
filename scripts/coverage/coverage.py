@@ -162,7 +162,7 @@ UNIF_BOARD_MAP: dict[str, int] = {
     "TLROM": 4,
     "TSROM": 4,
     "TKROM": 4,
-    "TKSROM": 4,
+    "TKSROM": 118,
     "TLSROM": 118,
     "TQROM": 119,
     "TBROM": 4,

@@ -276,6 +276,12 @@ impl VsDualSystem {
     pub fn run_frame(&mut self) {
         let start_frame = self.main.frame();
         let start_cycle = self.main.cycle();
+        // As many cycles more as the overclock fits into a frame, as in `Nes::run_frame`
+        // (v3.8.3; a frame of an overclocked cabinet was cut off).
+        // The faster of the two decides: the sub console has to reach both the main one's
+        // cycle and its frame.
+        let faster = self.main.cpu_overclock().max(self.sub.cpu_overclock());
+        let budget = MAX_CYCLES_PER_FRAME * u64::from(faster);
         // A sub console far behind catches up over several calls (v3.8.3): one that had
         // jammed for a minute and was reset would otherwise run that minute in this one,
         // and a damaged state could ask for any time at all. In step, it runs a fifth of
@@ -285,7 +291,7 @@ impl VsDualSystem {
             if self.main.is_jammed() {
                 break;
             }
-            if self.main.cycle().wrapping_sub(start_cycle) > MAX_CYCLES_PER_FRAME {
+            if self.main.cycle().wrapping_sub(start_cycle) > budget {
                 break;
             }
             self.main.step_instruction();
@@ -296,7 +302,7 @@ impl VsDualSystem {
             // a few cycles — a naive `wrapping_sub(..) > 5` then wraps to a
             // huge unsigned value and runs the sub away forever.
             while !self.sub.is_jammed()
-                && self.sub.cycle().wrapping_sub(sub_start) <= MAX_CYCLES_PER_FRAME
+                && self.sub.cycle().wrapping_sub(sub_start) <= budget
                 && (self.main.cycle() > self.sub.cycle().saturating_add(5)
                     || self.main.frame() > self.sub.frame())
             {
@@ -309,7 +315,9 @@ impl VsDualSystem {
         let _ = self.main.bus_mut().take_frame_complete();
         let _ = self.sub.bus_mut().take_frame_complete();
         // v3.1.0 — push the completed frame into the cabinet's rewind ring.
-        if self.rewind.is_some() && self.rewind_capture_enabled {
+        // Not one that a jam or the budget cut short: a step back lands on whole frames.
+        if self.rewind.is_some() && self.rewind_capture_enabled && self.main.frame() != start_frame
+        {
             self.rewind_capture();
         }
     }

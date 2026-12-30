@@ -1212,10 +1212,13 @@ private fun attachBattery(
     sha: String,
 ): AttachedBattery {
     if (!ctrl.hasBattery()) return AttachedBattery(null, null, onFile = false)
-    val saver = BatterySaver(BatteryStore.file(context, sha)) { ctrl.storeMainUnit()?.let { sharedNotSaved(context, it) } }
+    val file = BatteryStore.file(context, sha)
+    val saver = BatterySaver(file) { ctrl.storeMainUnit()?.let { sharedNotSaved(context, it) } }
     // v3.4.0: the bridge names the sizes the cartridge takes (a board whose
     // save grew still loads its earlier file).
     var onFile = false
+    // v3.8.3: a save that an earlier version made longer is copied first.
+    ctrl.keepLongerSave(file.path)
     val notice = when (
         val saved = saver.read(ctrl.batteryRam().size) { ctrl.acceptsBatteryRamLen(it.toULong()) }
     ) {

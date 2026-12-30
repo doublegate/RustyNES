@@ -29,7 +29,7 @@ use thiserror::Error;
 
 use crate::Region;
 use crate::apu::{Apu, cpu_hz};
-use crate::blip::BlipBuf;
+use crate::blip::{BlipBuf, CPU_HZ_DENDY, CPU_HZ_NTSC};
 use crate::dmc::Dmc;
 use crate::envelope::Envelope;
 use crate::frame_counter::{FrameCounter, Mode as FcMode};
@@ -598,6 +598,9 @@ fn read_fc(r: &mut R<'_>, region: Region) -> Result<FrameCounter, ApuSnapshotErr
     fc.cycle = cycle;
     fc.reset_in = reset_in;
     fc.pending_mode = pending_mode;
+    // What Reset writes again is the mode of the last write (v3.8.3; a loaded state
+    // came out of the next Reset in the four-step sequence).
+    fc.last_4017 = u8::from(pending_mode == crate::frame_counter::Mode::FiveStep) << 7;
     fc.pending_inhibit = pending_inhibit;
     fc.apu_aligned = apu_aligned;
     fc.irq_flag_clear_cycle = irq_flag_clear_cycle;
@@ -709,9 +712,13 @@ fn write_blip(w: &mut W, b: &BlipBuf) {
 /// `live` is the buffer being replaced: its kernel, a constant table, is
 /// copied into the rebuilt one rather than recomputed (v3.4.0; see
 /// [`BlipBuf::with_kernel`]). Nothing else is taken from it.
-fn read_blip(r: &mut R<'_>, live: &BlipBuf) -> Result<BlipBuf, ApuSnapshotError> {
+fn read_blip(r: &mut R<'_>, live: &BlipBuf, region: Region) -> Result<BlipBuf, ApuSnapshotError> {
     let sample_rate = r.u32()?;
-    let cpu_rate = r.f64()?;
+    let mut cpu_rate = r.f64()?;
+    // A Dendy's states of before v3.8.3 have the NTSC rate; the game goes on at its own.
+    if region == Region::Dendy && cpu_rate.to_bits() == CPU_HZ_NTSC.to_bits() {
+        cpu_rate = CPU_HZ_DENDY;
+    }
     let phase = r.f64()?;
     let filter = read_filter(r)?;
     let held_value = bounded_f32(r.f32()?, RESAMPLER_HELD_MAX, "blip.held_value")?;
@@ -851,7 +858,7 @@ impl Apu {
         self.noise = read_noise(&mut r)?;
         self.dmc = read_dmc(&mut r, self.region)?;
         self.frame_counter = read_fc(&mut r, self.region)?;
-        let mut blip = read_blip(&mut r, &self.blip)?;
+        let mut blip = read_blip(&mut r, &self.blip, self.region)?;
         // The expansion board's input is not in this section: it stays attached,
         // silent, until the board's own section fills it in.
         blip.take_board_from(&mut self.blip);
@@ -912,7 +919,6 @@ impl Apu {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::blip::CPU_HZ_NTSC;
     use crate::frame_counter::Mode;
 
     /// Locate a field's bytes in the blob by DIFFERENCE: snapshot two APUs that

@@ -65,9 +65,9 @@ final class BatterySaver: @unchecked Sendable {
     /// v3.4.0: `accepts` decides which sizes are the cartridge's. Without it
     /// the size must be exactly `expected`; the app passes the bridge's
     /// `acceptsBatteryRamLen`, which also takes an earlier layout the board
-    /// still reads (today only the Datach's v3.3.0 main-unit-only save, 256
-    /// bytes beside the current 384; `T-DATACH-EXT-EEPROM-BATTERY`). Every
-    /// size the bridge accepts is at most `expected`.
+    /// still reads: the Datach's v3.3.0 main-unit-only save, 256 bytes beside
+    /// the current 384 (`T-DATACH-EXT-EEPROM-BATTERY`), and both RAM chips of
+    /// an MMC1 board, 16 KiB up to v3.8.2 where one is saved now.
     func read(expected: Int, accepts: ((Int) -> Bool)? = nil) -> SavedBattery {
         let takes = accepts ?? { $0 == expected }
         return queue.sync {

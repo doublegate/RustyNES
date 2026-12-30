@@ -20,7 +20,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use rustynes_core::{EMULATION_EPOCH, Movie};
-use rustynes_netplay::challenge::{self as service, Board, Entry};
+use rustynes_netplay::challenge::{self as service, Board, Entry, MachineBoard};
 
 use super::challenge::{Challenge, ChallengeStart, verify_run_while};
 use super::map::{check_goal, check_limit};
@@ -30,7 +30,7 @@ use super::{GhostRun, RaceEnd, RaceResult};
 const TIMEOUT: Duration = Duration::from_secs(15);
 
 fn from_service(
-    board: Board,
+    MachineBoard { board, machine }: MachineBoard,
     seed: u64,
     closes_at: u64,
     rom_sha256: &[u8; 32],
@@ -56,12 +56,12 @@ fn from_service(
         limit_frames: board.limit,
         closes_at: Some(closes_at),
         machine: None,
-        print: board.machine,
+        print: machine,
     })
 }
 
 /// The board a challenge's results belong to.
-fn board_of(c: &Challenge) -> Result<Board, String> {
+fn board_of(c: &Challenge) -> Result<MachineBoard, String> {
     // Everybody else checks a run on the stock machine.
     if c.machine.is_some() {
         return Err("this challenge has a machine of its own, so it has no board".to_string());
@@ -76,12 +76,14 @@ fn board_of(c: &Challenge) -> Result<Board, String> {
                 .to_string(),
         );
     }
-    Ok(Board {
-        id: id.clone(),
-        rom: c.rom_sha256,
-        epoch: c.epoch,
-        goal: goal.clone(),
-        limit: c.limit_frames,
+    Ok(MachineBoard {
+        board: Board {
+            id: id.clone(),
+            rom: c.rom_sha256,
+            epoch: c.epoch,
+            goal: goal.clone(),
+            limit: c.limit_frames,
+        },
         machine: c.print.clone(),
     })
 }
@@ -120,6 +122,9 @@ pub fn daily(
         epoch: EMULATION_EPOCH,
         goal: goal.to_string(),
         limit,
+    };
+    let board = MachineBoard {
+        board,
         machine: Some(print),
     };
     from_service(board, d.seed, d.closes_at, rom)
@@ -142,7 +147,7 @@ pub fn create(
     check_goal(goal)?;
     check_limit(limit)?;
     let print = Some(print);
-    let r = service::create_race(base, rom, EMULATION_EPOCH, goal, limit, print, TIMEOUT)
+    let r = service::create_machine_race(base, rom, EMULATION_EPOCH, goal, limit, print, TIMEOUT)
         .map_err(|e| e.to_string())?;
     from_service(r.board, r.seed, r.closes_at, rom)
 }
@@ -153,7 +158,7 @@ pub fn create(
 ///
 /// The reason, in words.
 pub fn join(base: &str, rom: &[u8; 32], id: &str) -> Result<Challenge, String> {
-    let r = service::fetch_race(base, id.trim(), TIMEOUT).map_err(|e| e.to_string())?;
+    let r = service::fetch_machine_race(base, id.trim(), TIMEOUT).map_err(|e| e.to_string())?;
     from_service(r.board, r.seed, r.closes_at, rom)
 }
 
@@ -167,7 +172,7 @@ pub type Row = (Entry, Option<Result<GhostRun, String>>);
 /// under another.
 #[derive(Clone, Debug)]
 pub struct Results {
-    of: Board,
+    of: MachineBoard,
     /// Which start the runs were checked from. The service's key leaves it out, for it
     /// has one seed for an id; a challenge file that was changed has another.
     seed: u64,

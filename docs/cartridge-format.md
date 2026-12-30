@@ -275,7 +275,7 @@ RAM iNES 1.0 implies. A UNIF image whose size no NES 2.0 header can state is ref
 ## Edge cases
 
 1. **Lying iNES headers.** Many old dumps incorrectly set the four-screen bit, the trainer bit, or claim a mapper variant. Strategy: trust the file, and correct it before the parse from the per-game database (`rustynes_gamedb`, which rewrites header bytes 6-7 or promotes to NES 2.0, "Region" above), or after it with the per-game mirroring override (`docs/mappers.md`). The `parse_with_override(bytes, options)` this item first proposed was never added.
-2. **Trainer.** The 512-byte trainer block (if present) loads at `$7000-$71FF`. Few games use it; keep parser support but don't make UI features for it.
+2. **Trainer.** The 512-byte trainer block (if present) loads at `$7000-$71FF`, into the board's work RAM where it has that window whole (v3.8.3; it was skipped but for the FFE cards, whose loader takes it). Few games use it; keep parser support but don't make UI features for it.
 3. **PRG/CHR size mismatches.** If the file is shorter than the header claims, error. If longer, accept the trailing bytes as misc-ROM (NES 2.0) or warn (iNES 1.0).
 4. **CHR-RAM detection.** iNES 1.0 has CHR-ROM size = 0 mean CHR-RAM. NES 2.0 separates them via byte 11.
 5. **PRG-RAM detection.** iNES 1.0 has no reliable PRG-RAM size field. Strategy: if mapper is known to use PRG-RAM (MMC1, MMC3, MMC5), assume 8 KB. NES 2.0 byte 10 is authoritative.

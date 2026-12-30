@@ -225,6 +225,18 @@ impl Coolboy {
         banks[slot & 0x07]
     }
 
+    /// The CHR-RAM the header states, where there is any. All of it can be reached
+    /// through the bank registers; more of a bank number than it has wraps (v3.8.3; the
+    /// registers were not looked at, and only the first 8 KiB could be).
+    pub(crate) fn with_chr_ram(mut self, said: Option<usize>) -> Self {
+        if self.chr_is_ram
+            && let Some(bytes) = said
+        {
+            self.chr_count_1k = (bytes.min(self.chr.len()) / CHR_BANK_1K).max(8);
+        }
+        self
+    }
+
     fn resolve_chr(&self, slot: usize) -> usize {
         let page = self.chr_bank_mmc3(slot);
         let e0 = self.ex_regs[0] as usize;
@@ -331,9 +343,6 @@ impl Mapper for Coolboy {
         let addr = addr & 0x3FFF;
         match addr {
             0x0000..=0x1FFF => {
-                if self.chr_is_ram {
-                    return self.chr[addr as usize & (self.chr.len() - 1)];
-                }
                 let slot = (addr as usize) / CHR_BANK_1K;
                 let b = self.resolve_chr(slot);
                 self.chr[b * CHR_BANK_1K + (addr as usize & 0x3FF)]
@@ -347,7 +356,8 @@ impl Mapper for Coolboy {
         let addr = addr & 0x3FFF;
         match addr {
             0x0000..=0x1FFF if self.chr_is_ram => {
-                self.chr[addr as usize & (self.chr.len() - 1)] = value;
+                let bank = self.resolve_chr(usize::from(addr) / CHR_BANK_1K);
+                self.chr[bank * CHR_BANK_1K + (usize::from(addr) & 0x3FF)] = value;
             }
             0x2000..=0x3EFF => {
                 let off = nametable_offset(addr, self.mirroring);

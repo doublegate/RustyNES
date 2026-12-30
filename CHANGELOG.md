@@ -83,6 +83,28 @@ Each release section opens with a theme in its heading, and the longest ones wit
   it on devices yet.
 - **Online races** say which cartridge board they are for, and a copy of the game with another
   header is told before the start (once the online service is updated).
+- NSF2: the timer interrupt, an INIT routine that keeps running, and tunes without a PLAY routine.
+- VRC6: every banking style of `$B003`, with nametables from CHR-ROM. The licensed games use one
+  style and look as before; a homebrew demo that sets another shows a seam, as the
+  wiki's page describes it.
+- SZROM cartridges (MMC1) have their second bank of RAM.
+
+### Changed
+
+- **The emulation epoch is 16.** Picture, sound or timing moved in the places listed here, so movies,
+  shared races and netplay partners of v3.8.2 and earlier are refused with the reason. Save states of
+  v3.8.2 load; an NSF2 tune in one plays on without the new features until the next song. A recorded
+  run can still be raced as a ghost.
+- Reset drops the interrupts and the DMA already under way, as a console does.
+- A power cycle resets the Disk System and the NSF player too. The disk stays in.
+- An NES 2.0 header that states no work RAM is believed (MMC1, VRC4), and so are the submappers of
+  mappers 2, 3, 7 and 11 that tell of bus conflicts.
+- Movies and netplay tell apart headers that build different machines from the same ROM.
+- MMC1 boards with two RAM chips (SOROM, SZROM) save only the chip with the battery. Older saves load
+  and are kept beside the new one as `.before-v3.8.3`; if such a copy cannot be made, the old save is
+  not written over.
+- Disk System: the envelopes run four times as fast while the wave is halted (`$4083` bit 7). This
+  follows loopy's measurement of 2019 on the hardware; we have no recording that confirms it.
 
 ### Fixed
 
@@ -160,6 +182,19 @@ Each release section opens with a theme in its heading, and the longest ones wit
 - NES 2.0 images of 4 MiB and more, or of odd sizes, are found in the game database and the cheat
   list. The header editor cannot write numbers the format has no room for.
 - Android: a cheat that is refused no longer deletes the ones saved.
+- **Dendy:** the sound is made at the console's own clock; it was 0.9 % too short.
+- The extra-scanline overclock adds as many lines as asked for, the tape does not run faster with an
+  overclocked CPU, and a palette file does not change what a light gun sees.
+- **Boards:** banks out of reach in images whose size is between two powers of two (MMC3, UxROM,
+  CNROM, 185), CHR-RAM past 8 KiB (176, 268), images with a trainer (some showed nothing), four UNIF
+  boards and their mirroring, and QD disk images. Disabled MMC3 RAM is open bus. The MMC5's CHR
+  registers, the Namco 163's write protection, `$5800` and interrupt, the X1-005 and mapper 117
+  follow their pages.
+- **Disk writes** that are cut off, or shorter than before, keep the finished blocks and what lies
+  behind them, as the drive does.
+- **NSF:** several expansion chips keep to their own addresses, and a program below `$8000` can be
+  written to. **NSFe:** a file's own play speed and banks that are all zero work, and a file that
+  cannot be played says why.
 
 ### Security
 
@@ -186,11 +221,14 @@ Each release section opens with a theme in its heading, and the longest ones wit
   with its author's own console, and three are failures that every release from v1.0.0 to v3.8.2
   listed as passes (`dma_2007_read`, `dma_4016_read` and `double_2007_read`). A fourth
   program, `read_joy3/thorough_test`, says "Failed" too; we compared its picture and never read it.
-  **What it means for you:** no game changed, better or worse; only what we say about the emulator
-  did. The four concern a rare moment: a game reads the controller or the picture memory in the
-  same instant in which the console fetches a piece of sampled sound. A real console can then
-  read a wrong value too, but RustyNES does so in one position too many, or reads another one. The fault is ticket
-  `T-DMC-DMA-READ-ALIGNMENT`; the full account is in `docs/STATUS.md`.
+  The four are fixed, see the next entry. The full account is in `docs/STATUS.md`.
+- **Reading the controller while a sampled sound plays goes wrong about half as often.** A real
+  console can misread the controller, or a byte of picture memory, in the instant in which it
+  fetches a piece of sampled sound. RustyNES did so in two neighbouring instants where the console
+  does in one. A game that reads the controller while samples play can behave a little differently
+  from v3.8.2, and nearer to the console (`T-DMC-DMA-READ-ALIGNMENT`).
+- **Two reads of picture memory (`$2007`) in immediate succession** return the same byte twice and
+  skip one, as on the console. Few programs do this.
 
 ### Internal
 
@@ -238,6 +276,8 @@ Each release section opens with a theme in its heading, and the longest ones wit
   browser again.
 - `scripts/ci/pr-review-round.sh` no longer waits for a review that is there when the comment
   with its older rounds is long, and `pr-thread-answer.sh` takes no number with a leading zero.
+- Before a release, `scripts/ci/api_compat.py` compares the public Rust API of the library crates
+  with the release before, and fails when something is gone or could not be compared.
 
 ## [3.8.2] - 2026-12-27 - "Fairlead" (ghost races that keep their speed and draw a ghost only when something says who the player is, save states and cheats without an achievements login, saves that come back after a movie, breakpoints and HD packs that work, emulation epoch 15, and a MiSTer core in which a reset or a load no longer spoils a save)
 
