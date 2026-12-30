@@ -788,7 +788,12 @@ mod tests {
         assert_eq!(board_url("https://h", &&board()), url);
         let print = "0f".repeat(16);
         b.machine = Some(print.clone());
-        assert!(board_url("https://h", &b).ends_with(&format!("&machine={print}")));
+        let url = board_url("https://h", &b);
+        assert!(url.ends_with(&format!("&machine={print}")));
+        assert_eq!(board_url("https://h", &&b), url);
+        assert_eq!(board_url("https://h", &Box::new(b.clone())), url);
+        assert_eq!(board_url("https://h", &std::rc::Rc::new(b.clone())), url);
+        assert_eq!(board_url("https://h", &std::sync::Arc::new(b.clone())), url);
         assert!(submit_url("https://h", &b, "Ada", 9).contains(&format!("&machine={print}&")));
         let body = |m| create_machine_request("https://h", &b.board.rom, 13, "x", 60, m).1;
         let without = create_request("https://h", &b.board.rom, 13, "x", 60).1;

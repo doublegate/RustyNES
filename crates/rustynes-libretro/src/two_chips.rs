@@ -7,7 +7,7 @@
 //! an older core reads it.
 //!
 //! The 16 KiB are a buffer of the core's own ([`Shown`]) and not the board's memory, for the
-//! sake of the first half, which is always empty. An SZROM's file from before v3.8.3 has its
+//! sake of the first half, which has nothing of the first chip. An SZROM's file from before v3.8.3 has its
 //! save there, and nothing behind it. The first chip's scratch bytes in that place made
 //! today's file look the same while the game had saved nothing, and the next start took
 //! them for the save (review on #863).
@@ -22,8 +22,9 @@ use rustynes_core::Nes;
 ///
 /// A frontend that leaves before the first frame writes it into the `.srm`, and does not say so
 /// before; so it has to be something a save may hold (it was a text; review on #863). It is
-/// taken for "nothing came" at the next start, like a file of 8 KiB. The one file misread is a
-/// v3.8.2 one whose save is erased from end to end: its first chip's bytes are then the save.
+/// taken for "nothing came" at the next start, like a file of 8 KiB, and then the first half
+/// is the save. So a save that is all this has it in both halves ([`Shown::show`]). The one
+/// file misread is a v3.8.2 one with such a save: its first chip's bytes are then the save.
 const MARK: u8 = 0xFF;
 
 /// What the frontend is shown of such a board.
@@ -84,8 +85,9 @@ impl Shown {
     /// After the console ran or took a state.
     pub fn show(&mut self, nes: &Nes) {
         let (first, second) = self.bytes.split_at_mut(self.left.len());
-        first.fill(0);
         second.copy_from_slice(nes.save_data());
+        let erased = second.iter().all(|&b| b == MARK);
+        first.fill(if erased { MARK } else { 0 });
         self.left.copy_from_slice(second);
     }
 }

@@ -706,7 +706,8 @@ pub struct BoardDescription {
     pub vs_dual_system: bool,
     /// PRG-RAM bytes (volatile + battery).
     pub prg_ram_size: u32,
-    /// CHR-RAM bytes (volatile + what the header says keeps its contents).
+    /// CHR-RAM bytes, the volatile part alone: [`HeaderFormat::chr_nvram_size`] has the other.
+    /// It stays so, because ghosts from before v3.8.3 are compared by it and best times filed.
     pub chr_ram_size: u32,
     /// Battery-backed save RAM present.
     pub has_battery: bool,
@@ -740,11 +741,17 @@ pub struct HeaderFormat {
     pub epsm: bool,
     /// How much of the PRG-RAM keeps its contents.
     pub prg_nvram_size: u32,
+    /// The CHR-RAM that does, beside the volatile. Mappers 176 and 268 wrap at the sum.
+    pub chr_nvram_size: u32,
 }
 
 /// The bit of the wiring byte that says [`HeaderFormat`] follows. The byte's own bits are 0
 /// and 3, and a build from before v3.8.3 refuses any other.
 const HEADER_FORMAT_FOLLOWS: u8 = 0x80;
+
+/// The bit beside it that says the format ends with a CHR-NVRAM size. Few boards have any,
+/// and the description of every other one is as long as without it.
+const CHR_NVRAM_FOLLOWS: u8 = 0x40;
 
 impl BoardDescription {
     /// The board `nes` was built from.
@@ -759,8 +766,7 @@ impl BoardDescription {
             console_type: c.console_type,
             vs_dual_system: c.vs_dual_system,
             prg_ram_size: c.prg_ram_size,
-            // Both parts of it, as of the PRG-RAM: mappers 176 and 268 wrap at the sum (v3.8.3).
-            chr_ram_size: c.chr_ram_size.saturating_add(c.chr_nvram_size),
+            chr_ram_size: c.chr_ram_size,
             has_battery: c.has_battery,
             has_trainer: c.has_trainer,
             prg_rom_len: c.prg_rom.len() as u32,
@@ -770,6 +776,7 @@ impl BoardDescription {
                 is_nes2: c.is_nes2,
                 epsm: c.epsm,
                 prg_nvram_size: c.prg_nvram_size,
+                chr_nvram_size: c.chr_nvram_size,
             }),
         }
     }
@@ -807,6 +814,10 @@ impl BoardDescription {
                 format(|a, b| a.prg_nvram_size != b.prg_nvram_size),
                 "PRG-NVRAM size",
             ),
+            (
+                format(|a, b| a.chr_nvram_size != b.chr_nvram_size),
+                "CHR-NVRAM size",
+            ),
             (format(|a, b| a.is_nes2 != b.is_nes2), "header format"),
         ]
         .into_iter()
@@ -817,7 +828,8 @@ impl BoardDescription {
     /// mirroring, console type, `DualSystem`, `u32` PRG-RAM, `u32` CHR-RAM,
     /// battery, trainer, and from v2.9.9 `u32` PRG-ROM, `u32` CHR-ROM and the
     /// wiring byte; from v3.8.3 that byte has bit 7 set and is followed by the
-    /// header format: NES 2.0, EPSM, `u32` PRG-NVRAM).
+    /// header format: NES 2.0, EPSM, `u32` PRG-NVRAM, and
+    /// with bit 6 `u32` CHR-NVRAM, which is not 0).
     pub fn write_to(&self, w: &mut BinWriter) {
         w.u16(self.mapper_id);
         w.u8(self.submapper);
@@ -839,10 +851,18 @@ impl BoardDescription {
             w.u8(self.nametable_wiring_bits);
             return;
         };
-        w.u8(self.nametable_wiring_bits | HEADER_FORMAT_FOLLOWS);
+        let nvram = if format.chr_nvram_size == 0 {
+            0
+        } else {
+            CHR_NVRAM_FOLLOWS
+        };
+        w.u8(self.nametable_wiring_bits | HEADER_FORMAT_FOLLOWS | nvram);
         w.u8(u8::from(format.is_nes2));
         w.u8(u8::from(format.epsm));
         w.u32(format.prg_nvram_size);
+        if format.chr_nvram_size != 0 {
+            w.u32(format.chr_nvram_size);
+        }
     }
 
     /// Decode what [`Self::write_to`] wrote. Strict, as
@@ -870,8 +890,9 @@ impl BoardDescription {
         let prg_rom_len = r.u32().map_err(|_| "truncated")?;
         let chr_rom_len = r.u32().map_err(|_| "truncated")?;
         let wiring = byte(r)?;
-        let nametable_wiring_bits = wiring & !HEADER_FORMAT_FOLLOWS;
-        if nametable_wiring_bits & !0x09 != 0 {
+        let follows = wiring & (HEADER_FORMAT_FOLLOWS | CHR_NVRAM_FOLLOWS);
+        let nametable_wiring_bits = wiring & !follows;
+        if nametable_wiring_bits & !0x09 != 0 || follows == CHR_NVRAM_FOLLOWS {
             return Err("header nametable wiring byte has bits other than 0 and 3");
         }
         let format = if wiring & HEADER_FORMAT_FOLLOWS == 0 {
@@ -881,6 +902,14 @@ impl BoardDescription {
                 is_nes2: flag(r, "NES 2.0 flag is not 0 or 1")?,
                 epsm: flag(r, "EPSM flag is not 0 or 1")?,
                 prg_nvram_size: r.u32().map_err(|_| "truncated")?,
+                chr_nvram_size: if follows & CHR_NVRAM_FOLLOWS == 0 {
+                    0
+                } else {
+                    match r.u32().map_err(|_| "truncated")? {
+                        0 => return Err("a CHR-NVRAM size of 0 is not written"),
+                        size => size,
+                    }
+                },
             })
         };
         Ok(Self {
@@ -1380,8 +1409,27 @@ mod tests {
             (BoardDescription::capture(&nes), config_digest(&nes))
         };
         let ((volatile, a), (more, b)) = (chr_ram(0x07), chr_ram(0x77));
-        assert_eq!(volatile.first_difference(&more), Some("CHR-RAM size"));
+        assert_eq!(volatile.first_difference(&more), Some("CHR-NVRAM size"));
         assert_ne!(a, b);
+        // A recording from before v3.8.3 gives the volatile part alone: a ghost of it races.
+        assert_eq!(more.chr_ram_size, 0x2000);
+        let old = BoardDescription {
+            format: None,
+            ..volatile
+        };
+        assert_eq!(old.first_difference(&more), None);
+        // It is written where there is some, and other boards' descriptions stay as they are.
+        let written = |board: BoardDescription| {
+            let mut w = BinWriter::new();
+            board.write_to(&mut w);
+            let bytes = w.into_vec();
+            let read = BoardDescription::read_from(&mut BinReader::new(&bytes));
+            assert_eq!(read, Ok(board));
+            let cut = BoardDescription::read_from(&mut BinReader::new(&bytes[..bytes.len() - 1]));
+            assert_eq!(cut, Err("truncated"));
+            bytes.len()
+        };
+        assert_eq!(written(more), written(volatile) + 4);
         // Two extended console types: the EPSM's, 4, and one that adds nothing.
         let ((epsm, with), (none, without)) = (machine(true, 3, 7, 4), machine(true, 3, 7, 5));
         assert_eq!(epsm.first_difference(&none), Some("EPSM"));

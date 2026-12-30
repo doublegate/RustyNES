@@ -1171,8 +1171,7 @@ So bank 1 is the save, and bank 0 is volatile: it powers on as other volatile RA
 in no save file (`Mmc1::with_one_battery_chip`).
 
 - **Which bit selects the bank.** On a SOROM, which has 8 KiB of CHR, bit 3 of the CHR
-  register in use; on an SZROM, with 16 to 64 KiB, bit 4, which is then no line of the CHR (it
-  shows only with 24 or 48 KiB). Until v3.8.3 the second bank of an
+  register in use; on an SZROM, with 16 to 64 KiB, bit 4, which is then no line of the CHR. Until v3.8.3 the second bank of an
   SZROM could not be reached at all. (kevtris gives a SOROM bit 4 in 4 KiB CHR mode. The
   wiki's pinout has the RAM's line on the same MMC1 output in both modes, which is bit 3, and
   that is what is built.)
@@ -1200,8 +1199,9 @@ in no save file (`Mmc1::with_one_battery_chip`).
   looked like one of v3.8.2, whose first half is the save. A shorter `.srm`, 8 KiB from another
   program, goes into bank 1: the core marks the second half before the load and sees whether
   the file reached it (`two_chips.rs`). The mark is an erased chip, `$FF`, since a frontend that
-  leaves before the first frame writes it into the `.srm`. So a v3.8.2 file whose second half is
-  `$FF` from end to end is read as one that did not reach it.
+  leaves before the first frame writes it into the `.srm`. A save that is `$FF` from end to end is
+  shown in both halves, since the first is read when the second looks untouched. Such a save in a
+  v3.8.2 file is not: there the first chip's bytes are taken for the save.
 - **Save states** of before load. An SZROM's has the state version 3 now; one of version 2
   gives both banks what bank 0 had, which is what its program saw in both.
 

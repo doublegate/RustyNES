@@ -672,6 +672,12 @@ mod tests {
         assert_eq!(nes.sram()[..0x2000], [0; 0x2000], "chip 1 has no battery");
         let kept = longer_save::copy_path(&path, 0);
         assert_eq!(std::fs::read(&kept).unwrap(), v382);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let mode = std::fs::metadata(&kept).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600, "for the owner only, as every save");
+        }
         assert!(!save.flush(&mut nes, true).unwrap(), "nothing changed yet");
         nes.save_data_mut()[7] = 0x33;
         assert!(save.flush(&mut nes, true).unwrap());
