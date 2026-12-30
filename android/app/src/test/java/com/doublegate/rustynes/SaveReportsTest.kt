@@ -111,6 +111,32 @@ class SaveReportsTest {
         assertEquals(emptyList<SaveReport>(), taken())
     }
 
+    /** The Datach's file is one of the saves: tried again, and part of what is written or lost. */
+    @Test
+    fun the_datachs_memory_counts_as_a_save() {
+        reports.sharedWrote(null)
+        reports.wrote(BATTERY, full)
+        repeat(2) { reports.sharedWrote("the unit") }
+        assertEquals(listOf(failed(BATTERY), SaveReport.Said("the unit", goesOn = true)), taken())
+        reports.wrote(BATTERY, null)
+        assertEquals("the unit is still not written", emptyList<SaveReport>(), taken())
+        reports.sharedWrote(null)
+        assertEquals(listOf(SaveReport.WrittenAgain), taken())
+        reports.sharedWrote("the unit")
+        taken()
+        reports.ending()
+        reports.sharedWrote("the unit")
+        reports.ended()
+        assertEquals(listOf(SaveReport.Lost(emptyMap(), listOf("the unit"))), taken())
+        // One that fails at first while the session ends, and is made good.
+        val other = SaveReports(told::add)
+        other.ending()
+        other.sharedWrote("the unit")
+        other.sharedWrote(null)
+        other.ended()
+        assertEquals(emptyList<SaveReport>(), taken())
+    }
+
     @Test
     fun a_loss_is_one_text() {
         assertEquals("Save. Disk: full", lossOf(listOf("Save" to "full", "Disk" to "full"), emptyList()))
@@ -157,6 +183,10 @@ class SaveReportsTest {
         assertEquals("one failure does not take back another", listOf("battery, goes on", "state, goes on"), shown())
         saves.tell(lost(BATTERY, STATE), "both lost")
         assertEquals(listOf("both lost"), shown())
+        saves.tell(SaveReport.Said("the unit", goesOn = true), "the unit, goes on")
+        saves.tell(SaveReport.Said("the disk"), "the disk")
+        saves.tell(SaveReport.WrittenAgain, "written")
+        assertEquals("what is not tried again stays", listOf("the disk", "written"), shown())
         // Also one that waits behind another failure.
         notices.say(Notice(NoticeKind.FAILED, "another", null))
         saves.tell(failed(PROGRESS), "progress, goes on")
@@ -207,7 +237,7 @@ class SaveReportsTest {
         assertTrue(release.indexOf("FdsSaves.close(") in 0..<release.indexOf("saves.ended()"))
         val reports = File("src/main/java/com/doublegate/rustynes/SaveReports.kt").readText()
         assertTrue("in the language of the app", "createConfigurationContext(context.resources.configuration)" in reports)
-        assertTrue("the Datach's memory", "ctrl.storeMainUnit()?.let(saves::failed)" in app)
+        assertTrue("the Datach's memory", "saves.sharedWrote(ctrl.storeMainUnit())" in app)
         assertTrue("one for each opening", "val saves = SaveSession(" in app.substringAfter("private fun prepareRom("))
         assertTrue("none in the place of another", "listOfNotNull(attached.notice, sharedNotice, diskNotice)" in app)
         assertTrue("for (text in prepared.notices + " in publish)

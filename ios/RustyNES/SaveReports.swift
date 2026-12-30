@@ -41,6 +41,8 @@ final class SaveReports: @unchecked Sendable {
     private let lock = NSLock()
     /// In the order of their first failure.
     private var failing: [(thing: Thing, error: Error)] = []
+    /// Why the Datach's memory, which has a file of its own, is not written, while it is not.
+    private var shared: String?
     /// The player was told of a failure, and not yet that it is over.
     private var isOpen = false
     /// The last writes are under way: what fails now is not tried again. Nothing is told until
@@ -80,6 +82,23 @@ final class SaveReports: @unchecked Sendable {
         }
     }
 
+    /// The Datach's memory was to be written: why not, in its own words, or `nil`. As `wrote`.
+    func sharedWrote(_ failure: String?) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard !hasEnded else { return }
+        let before = shared
+        shared = failure
+        guard !isEnding else { return }
+        if let failure {
+            guard before == nil else { return }
+            isOpen = true
+            tell("\(title): \(failure)", true)
+        } else if before != nil {
+            tellIfWritten()
+        }
+    }
+
     /// A failure in its own words, which no later write makes good.
     func said(_ words: String) {
         lock.lock()
@@ -101,11 +120,12 @@ final class SaveReports: @unchecked Sendable {
         defer { lock.unlock() }
         guard !hasEnded else { return }
         hasEnded = true
-        if failing.isEmpty, held.isEmpty {
+        var parts = held
+        if let shared { parts.insert(shared, at: 0) }
+        if failing.isEmpty, parts.isEmpty {
             tellIfWritten()
             return
         }
-        var parts = held
         if !failing.isEmpty {
             var reasons: [String] = []
             for failure in failing {
@@ -120,7 +140,7 @@ final class SaveReports: @unchecked Sendable {
     }
 
     private func tellIfWritten() {
-        guard isOpen, failing.isEmpty else { return }
+        guard isOpen, failing.isEmpty, shared == nil else { return }
         isOpen = false
         tell("\(title): " + String(localized: "What could not be saved before is saved now."), false)
     }

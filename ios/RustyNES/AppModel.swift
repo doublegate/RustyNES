@@ -1227,7 +1227,7 @@ final class AppModel: ObservableObject {
             url: url,
             storeShared: core.storeMainUnit,
             onWritten: { reports.wrote(.battery, error: $0) },
-            onTrouble: { reports.said($0) }
+            onShared: { reports.sharedWrote($0) }
         )
         var notice: String?
         var usable = true

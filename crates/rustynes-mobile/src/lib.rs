@@ -1321,14 +1321,11 @@ impl NesController {
         let done = unit.store(&main, write);
         // Of the session it was, which another cartridge can have ended meanwhile.
         let mut g = self.lock();
-        let first = g
-            .main_unit
-            .as_mut()
-            .is_some_and(|now| now.stored(&unit, &main, done.is_ok()));
+        if let Some(now) = g.main_unit.as_mut() {
+            now.stored(&unit, &main, done.is_ok());
+        }
         drop(g);
-        done.err()
-            .filter(|_| first)
-            .map(|e| shared_save::trouble(&e))
+        done.err().map(|e| shared_save::trouble(&e))
     }
 
     /// v2.9.0 — what [`Inner::battery_held`] should hold for the current
@@ -1994,8 +1991,9 @@ impl NesController {
     }
 
     /// v3.8.3 — store the Datach's memory if this game changed it. The host calls it
-    /// whenever it writes the `.sav`. Returns why it could not be stored, for the player,
-    /// and once: the calls that follow try again and say nothing until one succeeds. While a movie session holds the save, it is what was there before.
+    /// whenever it writes the `.sav`. Returns why it could not be stored, for the player, and
+    /// at every call until it is; `None` when the file has it. While a movie session holds
+    /// the save, it is what was there before.
     pub fn store_main_unit(&self) -> Option<String> {
         self.store_main_unit_by(shared_save::write)
     }
@@ -8198,19 +8196,20 @@ mod tests {
         assert_eq!(stale, None, "an older memory was written last");
     }
 
-    /// A record that is damaged during the game: the player hears of it once, until a store
-    /// has worked again.
+    /// A record that is damaged during the game: every try that fails says so, until a store
+    /// has worked again. How often the player hears of it is the host's to decide.
     #[test]
-    fn a_failing_store_is_said_once() {
+    fn a_failing_store_says_so_each_time() {
         let dir = Dir::new("datach-said");
         let a = Playing::new(&dir, 1).open();
         let path = dir.0.join("datach-main-unit.sav");
         for _ in 0..2 {
             std::fs::write(&path, [7; 100]).unwrap();
             a.fill(0..256, 0x11);
-            let why = a.ctrl.store_main_unit();
-            assert!(why.is_some_and(|why| why.contains("not saved")));
-            assert_eq!(a.ctrl.store_main_unit(), None, "said");
+            for _ in 0..2 {
+                let why = a.ctrl.store_main_unit();
+                assert!(why.is_some_and(|why| why.contains("not saved")));
+            }
             assert_eq!(std::fs::read(&path).unwrap(), [7; 100]);
             std::fs::remove_file(&path).unwrap();
             assert_eq!(a.ctrl.store_main_unit(), None);

@@ -25,8 +25,8 @@ internal sealed interface SaveReport {
     /** The game is closed and nothing tries again: what was not written, and what else was [said]. */
     data class Lost(val failed: Map<SavedThing, Throwable>, val said: List<String>) : SaveReport
 
-    /** A failure that comes with its own words. */
-    data class Said(val text: String) : SaveReport
+    /** A failure that comes with its own words. [goesOn]: it is tried again. */
+    data class Said(val text: String, val goesOn: Boolean = false) : SaveReport
 
     /** All that could not be written before is written now. */
     data object WrittenAgain : SaveReport
@@ -46,6 +46,9 @@ internal sealed interface SaveReport {
  */
 internal class SaveReports(private val tell: (SaveReport) -> Unit) {
     private val failing = LinkedHashMap<SavedThing, Throwable>()
+
+    /** Why the Datach's memory, which has a file of its own, is not written, while it is not. */
+    private var shared: String? = null
 
     /** The player was told of a failure, and not yet that it is over. */
     private var open = false
@@ -70,6 +73,20 @@ internal class SaveReports(private val tell: (SaveReport) -> Unit) {
         }
     }
 
+    /** The Datach's memory was to be written: [failure] in its own words, or null. As [wrote]. */
+    @Synchronized
+    fun sharedWrote(failure: String?) {
+        if (ended) return
+        val before = shared
+        shared = failure
+        if (failure == null) {
+            if (before != null && !ending) tellIfWritten()
+        } else if (before == null && !ending) {
+            open = true
+            tell(SaveReport.Said(failure, goesOn = true))
+        }
+    }
+
     /** A failure in its own [words], which no later write makes good. */
     @Synchronized
     fun said(words: String) {
@@ -88,11 +105,12 @@ internal class SaveReports(private val tell: (SaveReport) -> Unit) {
     fun ended() {
         if (ended) return
         ended = true
-        if (failing.isEmpty() && held.isEmpty()) tellIfWritten() else tell(SaveReport.Lost(failing.toMap(), held.toList()))
+        val said = listOfNotNull(shared) + held
+        if (failing.isEmpty() && said.isEmpty()) tellIfWritten() else tell(SaveReport.Lost(failing.toMap(), said))
     }
 
     private fun tellIfWritten() {
-        if (!open || failing.isNotEmpty()) return
+        if (!open || failing.isNotEmpty() || shared != null) return
         open = false
         tell(SaveReport.WrittenAgain)
     }
@@ -114,9 +132,10 @@ internal class SaveNotices(private val notices: Notices, private val game: Notic
     fun tell(report: SaveReport, text: String) {
         val kind = if (report is SaveReport.WrittenAgain) NoticeKind.DONE else NoticeKind.FAILED
         val notice = Notice(kind, text, game, from = this)
-        if (report !is SaveReport.Said) {
+        val goesOn = report is SaveReport.NotWritten || report is SaveReport.Said && report.goesOn
+        if (goesOn || report !is SaveReport.Said) {
             // Another save that fails leaves the first one's failure as it is.
-            val stale = open.filter { report !is SaveReport.NotWritten || it.kind == NoticeKind.DONE }
+            val stale = open.filter { !goesOn || it.kind == NoticeKind.DONE }
             stale.forEach(notices::withdraw)
             open -= stale.toSet()
             if (report !is SaveReport.Lost) open += notice
@@ -146,11 +165,10 @@ internal class SaveSession(context: Context, val game: NoticeGame, notices: Noti
     /** A write of the game itself that the disk drive did not finish. It is not tried again. */
     fun diskRefused(why: String) = reports.said(texts.getString(R.string.save_disk_refused, why))
 
-    /** [text] tells what failed. The Datach's memory comes with its own words from the bridge, which
-     *  also says a row of failures once. */
-    fun failed(text: String) {
-        android.util.Log.w("RustyNES", text)
-        reports.said(text)
+    /** The Datach's memory was to be written: why not, in the bridge's words, or null. */
+    fun sharedWrote(failure: String?) {
+        if (failure != null) android.util.Log.w("RustyNES", failure)
+        reports.sharedWrote(failure)
     }
 
     private fun words(report: SaveReport): String = when (report) {

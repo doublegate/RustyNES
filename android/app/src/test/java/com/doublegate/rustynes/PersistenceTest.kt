@@ -53,6 +53,28 @@ class PersistenceTest {
 
     private fun saver() = BatterySaver(tmp.root.resolve("battery/rom.sav"))
 
+    /** What is reported of the battery save is in the order of the writes, and true of the file. */
+    @Test
+    fun the_last_report_is_of_the_last_write() {
+        val file = java.io.File(tmp.root, "order.sav")
+        val old = BatterySaver(file).also { it.baseline(byteArrayOf(0)) }
+        val reports = java.util.Collections.synchronizedList(mutableListOf<String>())
+        lateinit var other: Thread
+        old.flush({
+            other = kotlin.concurrent.thread { old.flush({ reports += "second" }) { byteArrayOf(2) } }
+            other.join(200)
+            reports += "first"
+        }) { byteArrayOf(1) }
+        other.join()
+        assertEquals(listOf("first", "second"), reports)
+        old.flush({ reports += "unchanged $it" }) { byteArrayOf(2) }
+        assertEquals("unchanged null", reports.last())
+        // A later session of the game has the file: the older one's save is not in it.
+        assertTrue(BatterySaver(file).flushIfChanged { byteArrayOf(3) })
+        old.flush({ throw AssertionError("not written, and not failed") }) { byteArrayOf(4) }
+        assertArrayEquals(byteArrayOf(3), file.readBytes())
+    }
+
     /** The Datach's memory has a file of its own, so it is stored whether the `.sav` changed or not. */
     @Test
     fun the_shared_memory_is_stored_at_every_flush() {

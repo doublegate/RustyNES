@@ -43,8 +43,8 @@ final class BatterySaver: @unchecked Sendable {
 
     /// Store the Datach's memory, which has a file of its own (v3.8.3); why not, if not.
     private let storeShared: () -> String?
-    /// Called on this saver's queue with that reason, once until a store succeeds again.
-    private let onTrouble: (String) -> Void
+    /// Called on this saver's queue with that reason, or `nil`, after each try.
+    private let onShared: (String?) -> Void
     /// Called on this saver's queue after each write of the `.sav`, with the error if it failed,
     /// and without one when the file has all there is.
     private let onWritten: (Error?) -> Void
@@ -53,11 +53,11 @@ final class BatterySaver: @unchecked Sendable {
         url: URL,
         storeShared: @escaping () -> String?,
         onWritten: @escaping (Error?) -> Void,
-        onTrouble: @escaping (String) -> Void
+        onShared: @escaping (String?) -> Void
     ) {
         self.url = url
         self.storeShared = storeShared
-        self.onTrouble = onTrouble
+        self.onShared = onShared
         self.onWritten = onWritten
     }
 
@@ -120,15 +120,14 @@ final class BatterySaver: @unchecked Sendable {
         queue.sync { writeIfChanged(current) }
     }
 
-    /// Runs on `queue`. A failed write leaves the baseline alone, so the next
-    /// flush retries; `DurableWrite` keeps the previous file intact (v3.6.0:
+    /// Runs on `queue`. After a failed write the next flush writes whatever the RAM
+    /// has; `DurableWrite` keeps the previous file intact (v3.6.0:
     /// it also syncs the file and its directory, which `.atomic` never did).
     private func writeIfChanged(_ current: Data) {
         guard !disabled else { return }
-        if let why = storeShared() {
-            NSLog("%@", "RustyNES: \(why)")
-            onTrouble(why)
-        }
+        let trouble = storeShared()
+        if let trouble { NSLog("%@", "RustyNES: \(trouble)") }
+        onShared(trouble)
         guard !current.isEmpty else { return }
         guard current != last else {
             onWritten(nil)
@@ -144,6 +143,8 @@ final class BatterySaver: @unchecked Sendable {
             onWritten(nil)
         } catch {
             NSLog("%@", "RustyNES: battery save failed: \(error)")
+            // It can fail after the new file is in place, so nobody knows what is there.
+            last = nil
             onWritten(error)
         }
     }

@@ -848,7 +848,9 @@ internal class GameSession(context: Context, private val ctrl: NesController, va
             battery,
             wrote = { thing, failure ->
                 if (failure != null) failed = true
-                saves.wrote(thing, failure)
+                // A state that a later session has the slot for was not kept.
+                val superseded = thing == SavedThing.STATE && failure == null && state == null
+                if (!superseded) saves.wrote(thing, failure)
             },
             flushDisk = { FdsSaves.flushIfDirty(context, ctrl, sha, saves) },
         ) { if (AutoSlot.keep(context, sha, turn, it.state)) state = it.state }
@@ -1244,7 +1246,7 @@ private fun attachBattery(
 ): AttachedBattery {
     if (!ctrl.hasBattery()) return AttachedBattery(null, null, onFile = false)
     val file = BatteryStore.file(context, sha)
-    val saver = BatterySaver(file) { ctrl.storeMainUnit()?.let(saves::failed) }
+    val saver = BatterySaver(file) { saves.sharedWrote(ctrl.storeMainUnit()) }
     // v3.4.0: the bridge names the sizes the cartridge takes (a board whose
     // save grew still loads its earlier file).
     var onFile = false
@@ -1993,6 +1995,7 @@ private fun EmulatorScreen(
         androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/octet-stream"),
     ) { uri ->
         if (uri != null) {
+            val game = emulator.noticeGame
             runCatching {
                 val size = movieExport.write(
                     recording = emulator.controller?.movieIsRecording() == true,
@@ -2002,11 +2005,11 @@ private fun EmulatorScreen(
                         ?: throw java.io.IOException("can't open the file")).use { it.write(bytes) }
                 }
                 if (size == null) {
-                    say(NoticeKind.FAILED, "No movie to save")
+                    say(NoticeKind.FAILED, "No movie to save", game)
                 } else {
-                    say(NoticeKind.DONE, "Saved movie ($size bytes)")
+                    say(NoticeKind.DONE, "Saved movie ($size bytes)", game)
                 }
-            }.onFailure { say(NoticeKind.FAILED, "Movie not saved (${it.message}). It is kept: choose Stop & Save again") }
+            }.onFailure { say(NoticeKind.FAILED, "Movie not saved (${it.message}). It is kept: choose Stop & Save again", game) }
         }
     }
 
@@ -2016,6 +2019,8 @@ private fun EmulatorScreen(
         androidx.activity.result.contract.ActivityResultContracts.OpenDocument(),
     ) { uri ->
         if (uri != null) {
+            // The game it was chosen for, which can be another one when the file is read.
+            val ctrl = emulator.controller
             val game = emulator.noticeGame
             // Read + parse + decode the pack off the main thread (it can be large);
             // the bitmap/state updates land back on the main dispatcher.
@@ -2024,9 +2029,10 @@ private fun EmulatorScreen(
                     val dims = withContext(Dispatchers.IO) {
                         val bytes = (context.contentResolver.openInputStream(uri)
                             ?: throw java.io.IOException("can't open HD-pack stream")).use { it.readBytes() }
-                        emulator.controller?.loadHdpackFromZipBytes(bytes)
-                        emulator.controller?.hdpackDimensions() ?: listOf(0u, 0u)
+                        ctrl?.loadHdpackFromZipBytes(bytes)
+                        ctrl?.hdpackDimensions() ?: listOf(0u, 0u)
                     }
+                    if (emulator.controller !== ctrl) return@launch
                     val w = dims[0].toInt()
                     val h = dims[1].toInt()
                     if (w > 0 && h > 0) {
@@ -2050,6 +2056,8 @@ private fun EmulatorScreen(
         androidx.activity.result.contract.ActivityResultContracts.OpenDocument(),
     ) { uri ->
         if (uri != null) {
+            // The game it was chosen for, which can be another one when the file is read.
+            val ctrl = emulator.controller
             val game = emulator.noticeGame
             scope.launch {
                 runCatching {
@@ -2058,7 +2066,8 @@ private fun EmulatorScreen(
                             ?: throw java.io.IOException("can't open script stream")).use { it.readBytes() }
                             .decodeToString()
                     }
-                    withContext(Dispatchers.IO) { emulator.controller?.loadScript(src) }
+                    withContext(Dispatchers.IO) { ctrl?.loadScript(src) }
+                    if (emulator.controller !== ctrl) return@launch
                     scriptLoaded = true
                     scriptLog = ""
                     say(NoticeKind.DONE, "Script loaded: ${displayName(context, uri)}", game)
@@ -3571,8 +3580,7 @@ private fun EmulatorScreen(
                         if (saver.tryBegin()) {
                             launch(Dispatchers.IO) {
                                 try {
-                                    val saved = runCatching { saver.flushIfChanged { ctrl.batteryRam() } }
-                                    saves?.wrote(SavedThing.BATTERY, saved.exceptionOrNull())
+                                    saver.flush({ saves?.wrote(SavedThing.BATTERY, it) }) { ctrl.batteryRam() }
                                 } finally {
                                     saver.end()
                                 }

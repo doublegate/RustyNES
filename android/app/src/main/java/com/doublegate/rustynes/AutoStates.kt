@@ -54,10 +54,7 @@ private fun keepOnce(
         return auto
     }
     // Under the saver's lock, as every read of the RAM is (see BatterySaver).
-    if (saver != null) {
-        val saved = runCatching { saver.flushIfChanged { ask()?.battery ?: ctrl.batteryRam() } }
-        wrote(SavedThing.BATTERY, saved.exceptionOrNull())
-    }
+    saver?.flush({ wrote(SavedThing.BATTERY, it) }) { ask()?.battery ?: ctrl.batteryRam() }
     if (!asked) ask()
     val state = auto ?: return false
     val kept = runCatching { store(state) }
