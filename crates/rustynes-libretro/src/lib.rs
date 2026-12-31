@@ -1948,12 +1948,11 @@ impl RustyNesLibretro {
                 return (pristine, false);
             }
         };
-        // A file that lost its end parses, as a disk with fewer sides (v3.8.4).
-        let whole =
-            rustynes_gamedb::disk_save::check_len(saved.len(), pristine.disk_image_bytes().len());
-        let booted =
-            whole.and_then(|()| Nes::from_disk(&saved, bios).map_err(|e| format!("{e:?}")));
-        match booted {
+        // A save with fewer sides is a damaged one, though it parses (v3.8.4).
+        let boot = pristine
+            .check_disk_save(&saved)
+            .and_then(|()| Nes::from_disk(&saved, bios));
+        match boot {
             Ok(nes) => {
                 self.log(
                     retro_log_level::RETRO_LOG_INFO,
@@ -3182,7 +3181,7 @@ impl Core for RustyNesLibretro {
         SystemInfo {
             library_name: CString::new("RustyNES").unwrap(),
             library_version: CString::new(env!("CARGO_PKG_VERSION")).unwrap(),
-            valid_extensions: CString::new("nes|fds|unf|unif").unwrap(),
+            valid_extensions: CString::new("nes|fds|qd|unf|unif").unwrap(),
             need_fullpath: false,
             block_extract: false,
         }

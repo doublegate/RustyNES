@@ -776,7 +776,15 @@ impl VsDualSystem {
         let Some(Ok(bytes)) = ring.pop_back() else {
             return false;
         };
-        self.restore_quiet(&bytes).is_ok()
+        if self.restore_quiet(&bytes).is_err() {
+            return false;
+        }
+        // The entry brought both pictures, and this one is shown: their colour indices
+        // belong to it as well (v3.8.4).
+        for nes in [&mut self.main, &mut self.sub] {
+            nes.bus_mut().ppu_mut().index_the_picture();
+        }
+        true
     }
 
     /// Drop every buffered rewind entry (the ring stays enabled).

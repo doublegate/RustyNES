@@ -33,6 +33,20 @@ pub fn changed(seen: &[u8], live: &[u8]) -> bool {
     live != seen && (is_used(live) || is_used(seen))
 }
 
+/// [`changed`], for a host that knows whether there is a record (v3.8.4).
+///
+/// Where there is one, every change goes to it, also from one blank to the other: a game that
+/// writes `$FF` over a memory full of zeros has erased it, and the next game was given the
+/// zeros. Without one, blank memory still makes none.
+#[must_use]
+pub fn changed_since(recorded: bool, seen: &[u8], live: &[u8]) -> bool {
+    if recorded {
+        live != seen
+    } else {
+        changed(seen, live)
+    }
+}
+
 /// What a game's own save is to hold: the live save `ram`, with the shared part at its start
 /// left as the save has it (`head`). Empty for a game that shares nothing, which leaves
 /// `ram`.
@@ -62,5 +76,8 @@ mod tests {
         assert!(!changed(&[1, 2], &[1, 2]));
         assert!(!changed(&[0xFF, 0xFF], &[0xFF, 0xFF]));
         assert!(!changed(&[0, 0], &[0xFF, 0xFF]), "cleared, and never used");
+        assert!(!changed_since(false, &[0, 0], &[0xFF, 0xFF]));
+        assert!(changed_since(true, &[0, 0], &[0xFF, 0xFF]), "erased");
+        assert!(!changed_since(true, &[0, 0], &[0, 0]));
     }
 }

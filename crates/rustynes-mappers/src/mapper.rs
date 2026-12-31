@@ -495,6 +495,10 @@ pub trait Mapper: Send {
     /// for CHR-ROM `<tile>` replacements. Default `None` so an unported mapper
     /// falls back to the content-hash path (no worse than before); the common
     /// CHR-ROM mappers override it by exposing their internal CHR mapping.
+    ///
+    /// The offset is into the chip the board was built with. For a few boards
+    /// [`crate::parse`] fills a very small CHR-ROM up (v3.8.4, `least_rom`), and it can then
+    /// lie past the end of [`crate::Cartridge::chr_rom`], which is what the file has.
     fn chr_phys(&self, _addr: u16) -> Option<u32> {
         None
     }

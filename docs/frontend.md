@@ -733,7 +733,8 @@ to the stock build. The `$4100` selection is **best-effort**: RustyNES does not
 intercept the register write (no core change), so the frontend reads the value
 back and treats a *change* as the trigger edge — packs whose cart maps `$4100`
 into readable expansion space drive it faithfully; on pure open-bus carts the
-selection is inert (a documented honesty caveat, like the BestEffort mapper
+selection is inert (since v3.8.4, `Nes::cpu_bus_peek_driven`: until then the bus's last byte
+was taken for all seven registers) (a documented honesty caveat, like the BestEffort mapper
 tier). Folder packs are supported; `.zip`-pack audio is a future extension.
 Audible playback is a **maintainer manual-check** item (no audio device in CI);
 the parse, the `$4100` trigger-edge logic, and the mixer buffering are
@@ -3453,6 +3454,10 @@ v1.0.0 added a `[ui]` section and a few top-level keys:
   and refusing would break ordinary loads (Stella, by contrast, refuses a
   state whose controller differs). Pinned by
   `crates/rustynes-core/tests/save_state_input_device.rs`.
+
+Since v3.8.4 a state of a console of another region (PAL on an NTSC cartridge, or the other
+way round) is refused: the clock dividers come from the cartridge, so its chips would run in a
+machine that never was.
 
 ## Battery saves (`.sav`, native, v2.7.3)
 

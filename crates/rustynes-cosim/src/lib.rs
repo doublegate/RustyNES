@@ -892,7 +892,10 @@ pub unsafe extern "C" fn rn_run_frame(handle: *mut c_void) -> c_ulonglong {
     o.nes.bus().cycle()
 }
 
-/// Execute one instruction. Returns the cycles it took.
+/// Execute one instruction. Returns the CPU cycles that went by.
+///
+/// That is the difference of [`rn_cycle`], so the cycles of an OAM or DMC DMA it stood still for count (v3.8.4; it was
+/// the instruction's own, without them), and a jammed CPU gives 0.
 ///
 /// # Safety
 ///
@@ -900,7 +903,9 @@ pub unsafe extern "C" fn rn_run_frame(handle: *mut c_void) -> c_ulonglong {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rn_step_instruction(handle: *mut c_void) -> c_uint {
     let o = oracle!(handle, 0);
-    c_uint::from(o.nes.step_instruction())
+    let before = o.nes.bus().cycle();
+    o.nes.step_instruction();
+    c_uint::try_from(o.nes.bus().cycle() - before).unwrap_or(c_uint::MAX)
 }
 
 /// The cumulative CPU cycle counter — the diff anchor both sides align on.

@@ -2073,7 +2073,11 @@ impl Opll {
             // before `calc_envelope` could use the restored one. The fixed blob
             // was too hostile in one dimension to expose a bug in another.
             s.eg_shift = r.u32()?.min(EG_SHIFT_MAX);
-            s.eg_out = r.u32()?;
+            // CLAMPED (v3.8.4): `calc_envelope` adds a decay step before it takes the
+            // minimum, so a value at the top of `u32` overflowed there. Clamped and not
+            // refused, as every field of this chip is: a blob of an old version may hold
+            // anything here, and silence is a state the envelope reaches by itself.
+            s.eg_out = r.u32()?.min(EG_MUTE);
             s.update_requests = r.u32()?;
         }
         let mut ch_out = [0i16; 14];
@@ -2999,6 +3003,59 @@ mod tests {
             before,
             "a rejected restore left the synthesizer half-overwritten"
         );
+    }
+
+    /// The same blob with ONE field out of range at a time, on a chip that is playing. The
+    /// all-`0xFF` and random blobs below disturb every field at once, and one of them then
+    /// hides another: `update_requests` recomputes the envelope's rate, and the envelope
+    /// counter's step table begins with 0. `eg_out` was missed that way until v3.8.4.
+    #[test]
+    fn opll_restore_survives_one_bad_field_at_a_time() {
+        let mut playing = Opll::new(ChipType::Vrc7);
+        // Channel 0 plays the custom instrument, with the fastest decay and release: every
+        // step of its envelope adds something.
+        for (reg, val) in [
+            (0, 0x21),
+            (1, 0x21),
+            (4, 0xFF),
+            (5, 0xFF),
+            (6, 0xFF),
+            (7, 0xFF),
+        ] {
+            playing.write_reg(reg, val);
+        }
+        for ch in 0..6u8 {
+            playing.write_reg(0x30 + ch, 0x10 * ch);
+            playing.write_reg(0x10 + ch, 0x80);
+            playing.write_reg(0x20 + ch, 0x15);
+        }
+        for _ in 0..500 {
+            let _ = playing.calc();
+        }
+        // Released, so that the envelopes go on stepping.
+        for ch in 0..6u8 {
+            playing.write_reg(0x20 + ch, 0x05);
+        }
+        let _ = playing.calc();
+        let good = playing.snapshot();
+        let mut loaded = 0;
+        for at in 2..good.len() {
+            for bytes in [&[0xFFu8][..], &[0xFF; 2], &[0xFF; 4], &[0, 0, 0, 0x80]] {
+                let mut blob = good.clone();
+                let Some(field) = blob.get_mut(at..at + bytes.len()) else {
+                    continue;
+                };
+                field.copy_from_slice(bytes);
+                let mut opll = Opll::new(ChipType::Vrc7);
+                if opll.restore(&blob).is_ok() {
+                    loaded += 1;
+                    for _ in 0..64 {
+                        let _ = opll.calc();
+                    }
+                }
+            }
+        }
+        assert!(loaded > 1_000, "the blobs must load: {loaded}");
     }
 
     /// A save state is a file on disk. A hand-edited one must not be able to

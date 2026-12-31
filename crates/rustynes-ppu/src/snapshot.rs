@@ -297,6 +297,15 @@ pub enum PpuSnapshotError {
         /// The largest value the PPU keeps it at.
         max: u8,
     },
+    /// The sprite evaluation has found a number of sprites that its place in secondary OAM
+    /// does not belong to (v3.8.4).
+    #[error("PPU snapshot's sprite copy stands at byte {at} with {found} sprites found")]
+    SpriteCopyOutOfStep {
+        /// The next byte of secondary OAM.
+        at: u8,
+        /// The sprites found on this line, the one being copied included.
+        found: u8,
+    },
     /// The raster position is outside the region's frame.
     ///
     /// `dot` runs 0..=340 and `scanline` -1..=the region's pre-render line
@@ -952,6 +961,23 @@ impl Ppu {
         self.sprite_eval_sec_idx = bounded("sprite_eval_sec_idx", r.u8()?, 0x20)?;
         self.sprite_eval_copying = r.u8()? != 0;
         self.sprite_eval_done = r.u8()? != 0;
+        // Four bytes for each sprite found, and a copy under way is inside the last one's
+        // (v3.8.4). Each field by itself was in range before, and a copy that stood at the
+        // end of the memory stepped past it, into a state this decoder refuses. `m` is not
+        // compared: a copy ends by the place in secondary OAM, and with OAMADDR off a multiple
+        // of four it runs from any `m` across two sprites, so each pair is a real one.
+        let (at, end) = (self.sprite_eval_sec_idx, self.sprite_eval_found * 4);
+        let fits = if self.sprite_eval_copying {
+            at < end && at + 4 > end
+        } else {
+            at == end
+        };
+        if !fits {
+            return Err(PpuSnapshotError::SpriteCopyOutOfStep {
+                at,
+                found: self.sprite_eval_found,
+            });
+        }
         self.sprite_eval_overflow_search = r.u8()? != 0;
         self.sprite_eval_zero_found = r.u8()? != 0;
         self.sprite_eval_first_iter = r.u8()? != 0;
@@ -1628,8 +1654,13 @@ mod tests {
         });
         check("sprite_eval_n", 63, |p, v| p.sprite_eval_n = v);
         check("sprite_eval_m", 3, |p, v| p.sprite_eval_m = v);
-        check("sprite_eval_found", 8, |p, v| p.sprite_eval_found = v);
+        // These two belong together (`a_sprite_copy_out_of_step_is_refused`).
+        check("sprite_eval_found", 8, |p, v| {
+            p.sprite_eval_sec_idx = 32;
+            p.sprite_eval_found = v;
+        });
         check("sprite_eval_sec_idx", 0x20, |p, v| {
+            p.sprite_eval_found = 8;
             p.sprite_eval_sec_idx = v;
         });
         check("oam_bus_addr_h", 63, |p, v| p.oam_bus_addr_h = v);
@@ -1641,6 +1672,32 @@ mod tests {
             p.oam_bus_overflow_counter = v;
         });
         check("oam2_addr", 0x1F, |p, v| p.oam2_addr = v);
+    }
+
+    /// Every place the evaluation can stand at loads, and no other.
+    #[test]
+    fn a_sprite_copy_out_of_step_is_refused() {
+        for found in 0..=8u8 {
+            for at in 0..=32u8 {
+                for copying in [false, true] {
+                    let mut p = Ppu::new(PpuRegion::Ntsc);
+                    p.sprite_eval_found = found;
+                    p.sprite_eval_sec_idx = at;
+                    p.sprite_eval_copying = copying;
+                    let real = if copying {
+                        found > 0 && (1..=3).any(|byte| at == (found - 1) * 4 + byte)
+                    } else {
+                        at == found * 4
+                    };
+                    let got = Ppu::new(PpuRegion::Ntsc).restore(&p.snapshot());
+                    assert_eq!(
+                        got.is_ok(),
+                        real,
+                        "{found} found, at {at}, copying {copying}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]
@@ -1756,6 +1813,46 @@ mod tests {
         }
     }
 
+    /// v3.8.4 — from every state the decoder takes, whatever `m` is, evaluation stays inside
+    /// secondary OAM to the end of the line, and what it leaves is taken again.
+    #[test]
+    fn evaluation_goes_on_from_every_state_that_loads() {
+        let mut taken = 0;
+        for bits in 0..9 * 32_u16 {
+            let bit =
+                |shift: u16, count: u16| (bits >> shift).to_le_bytes()[0] % count.to_le_bytes()[0];
+            let (found, place, m) = (bit(5, 16), bit(3, 4), bit(1, 4));
+            let mut p = Ppu::new(PpuRegion::Ntsc);
+            // Every byte is in the line's range, as Y and as X: each sprite is copied.
+            p.oam.fill(10);
+            p.sprite_eval_found = found;
+            p.sprite_eval_sec_idx = found * 4 - if found == 0 { 0 } else { place };
+            p.sprite_eval_copying = place != 0;
+            p.sprite_eval_overflow_search = bits % 2 == 1;
+            p.sprite_eval_m = m;
+            let mut q = Ppu::new(PpuRegion::Ntsc);
+            if q.restore(&p.snapshot_slim()).is_err() {
+                assert!(found == 0 && place != 0, "{found}, {place}");
+                continue;
+            }
+            taken += 1;
+            for dot in 65..=256 {
+                q.dot = dot;
+                if !q.sprite_eval_done {
+                    q.tick_sprite_eval_active_dot(12, 8);
+                }
+                assert!(q.sprite_eval_sec_idx <= 32, "{found}, {place}, {m}: {dot}");
+                if dot % 16 < 2 {
+                    let blob = q.snapshot_slim();
+                    Ppu::new(PpuRegion::Ntsc)
+                        .restore(&blob)
+                        .expect("its own state");
+                }
+            }
+        }
+        assert_eq!(taken, 9 * 32 - 3 * 8);
+    }
+
     #[test]
     fn snapshot_round_trips_sprite_evaluation_state() {
         // v8: a snapshot taken with a sprite-evaluation pass in flight (dots
@@ -1768,7 +1865,7 @@ mod tests {
         p.sprite_eval_n = 37;
         p.sprite_eval_m = 2;
         p.sprite_eval_found = 6;
-        p.sprite_eval_sec_idx = 25;
+        p.sprite_eval_sec_idx = 23;
         p.sprite_eval_copying = true;
         p.sprite_eval_done = false;
         p.sprite_eval_overflow_search = true;
@@ -1800,7 +1897,7 @@ mod tests {
         assert_eq!(q.sprite_eval_n, 37);
         assert_eq!(q.sprite_eval_m, 2);
         assert_eq!(q.sprite_eval_found, 6);
-        assert_eq!(q.sprite_eval_sec_idx, 25);
+        assert_eq!(q.sprite_eval_sec_idx, 23);
         assert!(q.sprite_eval_copying);
         assert!(!q.sprite_eval_done);
         assert!(q.sprite_eval_overflow_search);

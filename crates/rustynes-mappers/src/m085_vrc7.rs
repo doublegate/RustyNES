@@ -66,6 +66,7 @@ const fn vrc7_mix(opll_sample: i16) -> i32 {
 /// that clocking, silence and level cannot differ between them. Each owner keeps
 /// the register address and the silence bit, which exist without this feature.
 #[cfg(feature = "mapper-audio")]
+#[derive(Clone)]
 pub(crate) struct Vrc7Fm {
     opll: rustynes_apu::Opll,
     /// CPU cycles towards the next OPLL sample. The NTSC CPU runs at 1,789,773
@@ -139,6 +140,28 @@ impl Vrc7Fm {
         self.clock_counter = clock_counter;
         self.last_sample = i16::from_le_bytes([head[2], head[3]]);
         Ok(())
+    }
+
+    /// The chip a program would have after these register writes and no time: what a state
+    /// without the synthesizer's own part can still say (a build without `mapper-audio` wrote
+    /// it). The key-ons come last, on finished instruments and pitches, and start their notes
+    /// afresh; where a held note had got to is not in such a state.
+    fn rebuilt_from(&self, regs: &[u8]) -> Self {
+        let mut opll = self.opll.clone();
+        opll.reset_patch(rustynes_apu::OpllChipType::Vrc7);
+        opll.reset();
+        for reg in (0x00..=0x07)
+            .chain(0x0F..=0x15)
+            .chain(0x30..=0x35)
+            .chain(0x20..=0x25)
+        {
+            opll.write_reg(reg, regs[usize::from(reg)]);
+        }
+        Self {
+            opll,
+            clock_counter: 0,
+            last_sample: 0,
+        }
     }
 
     /// The current sample at the level `vrc7_mix` sets.
@@ -831,51 +854,7 @@ impl Mapper for Vrc7 {
         // function has the same all-or-nothing property its own comments claim.
         // Caught in review; the truncation test missed it because it asserted on
         // the return value and never on the target.
-        #[cfg(feature = "mapper-audio")]
-        let staged_opll = if has_audio_tail {
-            let tail = &data[core_expected..];
-            if tail.len() < VRC7_V2_TAIL_LEN {
-                return Err(MapperError::WrongLength {
-                    expected: core_expected + VRC7_V2_TAIL_LEN,
-                    got: data.len(),
-                });
-            }
-            let mut opll = self.fm.opll.clone();
-            // Bounded to the synthesizer's own bytes: a v4 blob continues with
-            // the RAM tail, which is not the OPLL's to read.
-            opll.restore(&tail[4..VRC7_V2_TAIL_LEN])
-                .map_err(|e| MapperError::Invalid(format!("VRC7 OPLL state: {e}")))?;
-            Some((
-                u16::from_le_bytes(tail[0..2].try_into().expect("length checked above")),
-                i16::from_le_bytes(tail[2..4].try_into().expect("length checked above")),
-                opll,
-            ))
-        } else {
-            None
-        };
-        // A no-audio build has no synthesizer to stage into, but must still
-        // reject a truncated tail identically -- the same blob has to be
-        // accepted or refused the same way on every build.
-        #[cfg(not(feature = "mapper-audio"))]
-        // Written as an addition rather than `data.len() - core_expected < ..`:
-        // the subtraction cannot underflow TODAY (the length guard at the top of
-        // this function already proved `data.len() >= core_expected`), but it is
-        // one moved guard away from being able to, and an underflow here would
-        // wrap to a huge value and silently ACCEPT a truncated blob rather than
-        // panicking. Not worth leaving a correctness proof spread across two
-        // distant statements to save an addition.
-        if has_audio_tail && data.len() < core_expected + VRC7_V2_TAIL_LEN {
-            return Err(MapperError::WrongLength {
-                expected: core_expected + VRC7_V2_TAIL_LEN,
-                got: data.len(),
-            });
-        }
-
-        self.prg_0 = data[1];
-        self.prg_1 = data[2];
-        self.prg_2 = data[3];
-        self.chr.copy_from_slice(&data[4..12]);
-        self.mirroring = match data[12] {
+        let mirroring = match data[12] {
             0 => Mirroring::Horizontal,
             1 => Mirroring::Vertical,
             2 => Mirroring::SingleScreenA,
@@ -884,6 +863,31 @@ impl Mapper for Vrc7 {
             5 => Mirroring::MapperControlled,
             other => return Err(MapperError::Invalid(format!("mirroring {other}"))),
         };
+        let irq_prescaler = i32::from_le_bytes([data[19], data[20], data[21], data[22]]);
+        // It is set to 341, loses 3 a cycle and gains 341 once it is 0 or less (v3.8.4: any
+        // value was taken, and the lowest ones overflow at the next cycle).
+        if !(1..=341).contains(&irq_prescaler) {
+            return Err(MapperError::Invalid(format!("prescaler {irq_prescaler}")));
+        }
+        // Without its own part the synthesizer is built from the registers (v3.8.4). Until
+        // then it went on with the notes of the game that was being left, so one state gave a
+        // different sound depending on what had played before.
+        #[cfg(feature = "mapper-audio")]
+        let staged_fm = if has_audio_tail {
+            let mut fm = self.fm.clone();
+            // Bounded to the synthesizer's own bytes: the RAM follows them. They are all there,
+            // since the length was compared with the sum of the parts above, on every build.
+            fm.read_state(&data[core_expected..core_expected + VRC7_V2_TAIL_LEN])?;
+            fm
+        } else {
+            self.fm.rebuilt_from(&data[27..91])
+        };
+
+        self.prg_0 = data[1];
+        self.prg_1 = data[2];
+        self.prg_2 = data[3];
+        self.chr.copy_from_slice(&data[4..12]);
+        self.mirroring = mirroring;
         let (wram, silence) = if flags_swapped { (26, 13) } else { (13, 26) };
         self.prg_ram_enable = data[wram] != 0;
         self.irq_latch = data[14];
@@ -891,27 +895,17 @@ impl Mapper for Vrc7 {
         self.irq_enabled = data[16] != 0;
         self.irq_enable_after_ack = data[17] != 0;
         self.irq_mode_scanline = data[18] != 0;
-        self.irq_prescaler = i32::from_le_bytes(
-            data[19..23]
-                .try_into()
-                .map_err(|_| MapperError::Invalid("prescaler".into()))?,
-        );
+        self.irq_prescaler = irq_prescaler;
         self.irq_pending = data[23] != 0;
         self.audio.addr_latch = data[24];
         self.audio.data_latch = data[25];
         self.audio.regs.copy_from_slice(&data[27..91]);
         self.vram.copy_from_slice(&data[91..91 + self.vram.len()]);
 
-        // --- v4 tail: the live synthesizer ---
-        //
-        // A v3 blob (a no-audio build's) has none, and the synthesizer keeps
-        // running from the state it holds. Commit the already-validated one. Infallible by construction:
-        // every way this could fail was exercised above, before the first write.
+        // The synthesizer, validated above before the first write.
         #[cfg(feature = "mapper-audio")]
-        if let Some((counter, sample, opll)) = staged_opll {
-            self.fm.clock_counter = counter;
-            self.fm.last_sample = sample;
-            self.fm.opll = opll;
+        {
+            self.fm = staged_fm;
         }
         // Last, because silencing clears what was just loaded: an old state can
         // hold registers written while the bit was set.
@@ -1689,5 +1683,89 @@ mod tests {
             pristine,
             "a rejected load mutated the mapper"
         );
+    }
+
+    /// A state cut anywhere, in the synthesizer's part or before or behind it, is refused on
+    /// every build, and the board is left as it was.
+    #[test]
+    fn vrc7_a_state_cut_anywhere_is_refused() {
+        let mut source = vrc7_default();
+        source.cpu_write(0x8000, 5);
+        let mut blob = source.save_state();
+        if blob[0] == 5 {
+            // As a build with the synthesizer writes it.
+            let at = 91 + source.vram.len();
+            blob[0] = 6;
+            blob.splice(at..at, [0; VRC7_V2_TAIL_LEN]);
+        }
+        let mut target = vrc7_default();
+        target.cpu_write(0x8000, 3);
+        let before = target.save_state();
+        for len in 0..blob.len() {
+            assert!(target.load_state(&blob[..len]).is_err(), "{len} bytes");
+        }
+        blob.push(0);
+        assert!(target.load_state(&blob).is_err(), "a byte more");
+        assert_eq!(target.save_state(), before);
+    }
+
+    /// v3.8.4: a state whose IRQ prescaler or mirroring no console can hold is refused, and
+    /// the board is left as it was. `i32::MIN` overflowed on the next clocked cycle.
+    #[test]
+    fn vrc7_refuses_impossible_values_and_changes_nothing() {
+        let mut source = vrc7_default();
+        source.cpu_write(0x8000, 5);
+        source.cpu_write(0xF000, 0x02);
+        let good = source.save_state();
+        let with = |at: usize, bytes: &[u8]| {
+            let mut blob = good.clone();
+            blob[at..at + bytes.len()].copy_from_slice(bytes);
+            blob
+        };
+        let mut target = vrc7_default();
+        target.cpu_write(0x8000, 3);
+        let before = target.save_state();
+        for value in [i32::MIN, -1, 0, 342, i32::MAX] {
+            assert!(target.load_state(&with(19, &value.to_le_bytes())).is_err());
+            assert_eq!(target.save_state(), before, "prescaler {value}");
+        }
+        assert!(target.load_state(&with(12, &[9])).is_err());
+        assert_eq!(target.save_state(), before, "mirroring");
+        for value in [1i32, 341] {
+            target.load_state(&with(19, &value.to_le_bytes())).unwrap();
+            target.notify_cpu_cycle();
+        }
+    }
+
+    /// v3.8.4: a state of a build without the synthesizer gives the same sound whatever the
+    /// board was playing when it was loaded, and that sound is the registers' notes.
+    #[cfg(feature = "mapper-audio")]
+    #[test]
+    fn a_state_without_the_synthesizer_does_not_keep_the_old_notes() {
+        let mut source = vrc7_default();
+        key_on_channel_0(&mut source);
+        let full = source.save_state();
+        let core = full.len() - VRC7_V2_TAIL_LEN - source.ram_block_len();
+        // Version 5 is version 6 without the synthesizer's part.
+        let mut v5 = full[..core].to_vec();
+        v5[0] = 5;
+        v5.extend_from_slice(&full[core + VRC7_V2_TAIL_LEN..]);
+
+        let mut fresh = vrc7_default();
+        fresh.load_state(&v5).unwrap();
+        let mut playing = vrc7_default();
+        for (reg, value) in [(0x31u8, 0x20u8), (0x11, 0x80), (0x21, 0x1B)] {
+            playing.cpu_write(0x9010, reg);
+            playing.cpu_write(0x9030, value);
+        }
+        let _ = run_capture(&mut playing, 20_000);
+        playing.load_state(&v5).unwrap();
+        assert_eq!(fresh.save_state(), playing.save_state());
+        let (a, b) = (
+            run_capture(&mut fresh, 40_000),
+            run_capture(&mut playing, 40_000),
+        );
+        assert_eq!(a, b);
+        assert!(a.iter().any(|&s| s != 0), "the registers' note is played");
     }
 }

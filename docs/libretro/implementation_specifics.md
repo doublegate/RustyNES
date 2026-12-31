@@ -7,7 +7,7 @@ test, the test is named; the tests are the spec.
 ## System Information (`retro_get_system_info`)
 
 * **Library name and version:** `"RustyNES"` + `env!("CARGO_PKG_VERSION")`.
-* **Extensions:** `nes|fds|unf|unif` — iNES / NES 2.0, Famicom Disk System,
+* **Extensions:** `nes|fds|qd|unf|unif` — iNES / NES 2.0, Famicom Disk System (`qd` since v3.8.4),
   and UNIF (converted to NES 2.0 by `rustynes-mappers`). Must equal the
   `.info`'s `supported_extensions` (`libretro_info_audit`).
 * **`need_fullpath = false`:** the frontend normally loads the game and passes

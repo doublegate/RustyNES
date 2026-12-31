@@ -2238,6 +2238,12 @@ impl NesController {
                 return Err(not_disk());
             }
             let bios = g.fds_bios.clone().ok_or_else(not_disk)?;
+            // A save with fewer sides is a damaged one, though it parses (v3.8.4).
+            g.nes
+                .check_disk_save(&saved)
+                .map_err(|e| MobileError::RomLoad {
+                    reason: format!("saved FDS disk: {e}"),
+                })?;
             (bios, *g.nes.rom_sha256(), g.sample_rate)
         };
         let mut nes = Nes::from_disk_with_sample_rate(&saved, &bios, sample_rate).map_err(|e| {
@@ -6386,6 +6392,11 @@ mod tests {
             "and the saved bytes are loaded"
         );
         ctrl.step_frame();
+
+        // v3.8.4: another number of sides is not this disk's save.
+        let running = ctrl.disk_image_bytes();
+        assert!(ctrl.boot_saved_disk(saved.repeat(2)).is_err());
+        assert_eq!(ctrl.disk_image_bytes(), running);
 
         let cart = NesController::new(tiny_nrom(), DEFAULT_SAMPLE_RATE).expect("load");
         let before = cart.rom_identity();

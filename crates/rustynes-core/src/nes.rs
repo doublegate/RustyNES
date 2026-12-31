@@ -926,9 +926,13 @@ impl Nes {
         }
         self.bus.power_cycle();
         // What the old run did is not this one's history. The accesses of the
-        // reset below are, and stay.
+        // reset below are, and stay. The cycle counter starts again too, so older trace
+        // records would stand in front of earlier cycles (v3.8.4; `Self::trace_since`).
         #[cfg(feature = "debug-hooks")]
-        self.bus.clear_accesses();
+        {
+            self.bus.clear_accesses();
+            self.trace.clear();
+        }
         place(&mut self.bus);
         // Cold-boot path: see comment in `from_rom`.
         self.cpu = Cpu::power_on();
@@ -997,10 +1001,10 @@ impl Nes {
         // before the stop, so it is not reported as a lag frame.
         // v1.4.0 Workstream D (D2) — start each frame with no event-breakpoint
         // hit so the frontend's "first hit of the frame" pause is per-frame.
+        // Also with none armed (v3.8.4): a hit of one that was taken off since is not this
+        // frame's.
         #[cfg(feature = "debug-hooks")]
-        if self.bus.event_breakpoints() != 0 {
-            self.bus.clear_event_break_hit();
-        }
+        self.bus.clear_event_break_hit();
         while !self.bus.take_frame_complete() {
             if self.cpu.is_jammed() {
                 break;
@@ -1106,7 +1110,11 @@ impl Nes {
         // the frontend's hold-F5 UX has somewhere to walk back from.
         // v2.8.0 Phase 3 — run-ahead suppresses the capture for its hidden
         // + visible frames via `set_rewind_capture(false)`.
-        if self.rewind.is_some() && self.rewind_capture_enabled {
+        // A jammed console that stood still through this call has nothing new (v3.8.4): it
+        // filled the ring with one state and pushed out the play before the jam.
+        // The first call after power-on runs no cycle either, and its state is one to go back to.
+        let stood_still = self.cpu.is_jammed() && self.bus.cycle() == start;
+        if self.rewind.is_some() && self.rewind_capture_enabled && !stood_still {
             self.rewind_capture();
         }
         self.bus.framebuffer()
@@ -2276,6 +2284,27 @@ impl Nes {
         self.bus.debug_pcm_dac()
     }
 
+    /// Whether `saved`, a disk image a host kept, is of the disk in this drive: it parses and
+    /// has as many whole sides (v3.8.4). A host asks before it boots the save in place of the
+    /// disk. A save cut short parses too, with the sides that are left, and the next disk
+    /// write would put that over the rest.
+    ///
+    /// # Errors
+    ///
+    /// The parser's [`RomError`], or [`RomError::InvalidConfig`] with both side counts.
+    pub fn check_disk_save(&self, saved: &[u8]) -> Result<(), RomError> {
+        let (has, want) = (
+            rustynes_mappers::parse_fds(saved)?.side_count(),
+            self.disk_side_count(),
+        );
+        if has != want {
+            return Err(RomError::InvalidConfig(alloc::format!(
+                "whole sides in the save: {has}; sides of the disk: {want}"
+            )));
+        }
+        Ok(())
+    }
+
     /// Re-serialize the (possibly-modified) FDS disk image to the headerless
     /// `.fds` byte layout so the host can write it to a side-car `.fds.sav`
     /// (keyed by [`Self::rom_sha256`]; a console booted from that file reports
@@ -3332,7 +3361,7 @@ impl Nes {
         // Nor what the debugger knows of the picture being drawn (v3.8.3).
         #[cfg(feature = "debug-hooks")]
         let marks = self.bus.ppu.drawing_marks();
-        let applied = self.apply_snapshot(data);
+        let applied = self.apply_snapshot(data, SystemBus::RESTORED_CLOCK_MAX);
         if applied.is_err() {
             // Our own fresh snapshot always restores (the round-trip
             // invariant every save-state test pins); if it somehow did not,
@@ -3346,7 +3375,7 @@ impl Nes {
             // overflowed to NaN, after which this backup's own APU section was
             // refused part-way through the rollback. The validator now bounds
             // that state, so the backup is again a state the core produced.
-            let rolled_back = self.apply_snapshot(&backup);
+            let rolled_back = self.apply_snapshot(&backup, SystemBus::RUNNING_CLOCK_MAX);
             debug_assert!(
                 rolled_back.is_ok(),
                 "rolling back to this core's own snapshot failed: {rolled_back:?}"
@@ -3522,8 +3551,8 @@ impl Nes {
     /// The mutating stages of a restore: the bus sections, then the CPU
     /// section, then the cross-section clock check. Not atomic by itself; see
     /// the backup in [`Self::restore_inner`], which both public restore paths
-    /// go through.
-    fn apply_snapshot(&mut self, data: &[u8]) -> Result<(), SnapshotError> {
+    /// go through. `clock_max` is the highest master clock taken.
+    fn apply_snapshot(&mut self, data: &[u8], clock_max: u64) -> Result<(), SnapshotError> {
         // Restore bus first — it consumes BUS / PPU / APU / MAP sections.
         // `restore_sections`, not the transactional `SystemBus::restore`:
         // `restore_inner` already backs up and rolls back the whole machine.
@@ -3556,7 +3585,8 @@ impl Nes {
         // v2.7.0 -- the one cross-section invariant: the CPU's master clock and
         // the bus's PPU clock must be close enough that the next catch-up
         // terminates (see `SystemBus::check_restored_clocks`).
-        self.bus.check_restored_clocks(self.cpu.master_clock())?;
+        self.bus
+            .check_restored_clocks(self.cpu.master_clock(), clock_max)?;
         Ok(())
     }
 
@@ -3754,11 +3784,17 @@ impl Nes {
         // back, and nothing has run yet that the debugger could show.
         #[cfg(feature = "debug-hooks")]
         let breakpoints = core::mem::replace(&mut self.breakpoints_enabled, false);
+        // An event breakpoint would leave its hit behind (v3.8.4).
+        #[cfg(feature = "debug-hooks")]
+        let events = self.bus.event_breakpoints();
+        #[cfg(feature = "debug-hooks")]
+        self.bus.set_event_breakpoints(0);
         let from = self.frame();
         self.run_frame();
         #[cfg(feature = "debug-hooks")]
         {
             self.breakpoints_enabled = breakpoints;
+            self.bus.set_event_breakpoints(events);
         }
         // A jammed console draws no picture to look at the end of.
         if self.frame() != from {
@@ -4415,6 +4451,14 @@ impl Nes {
         self.bus.debug_peek_cpu(addr)
     }
 
+    /// [`Self::cpu_bus_peek`] of a cartridge address (`$4020` and up) that the board answers,
+    /// or `None` where it leaves the read floating and the peek shows what the bus last
+    /// carried (v3.8.4). Below `$4020` it is the plain peek: the console's own write-only
+    /// registers are not told apart.
+    pub fn cpu_bus_peek_driven(&mut self, addr: u16) -> Option<u8> {
+        (!self.bus.floats(addr)).then(|| self.bus.debug_peek_cpu(addr))
+    }
+
     /// Side-effect-free PPU bus peek (for the hex viewer + visualizers).
     pub fn ppu_bus_peek(&mut self, addr: u16) -> u8 {
         self.bus.debug_peek_ppu(addr)
@@ -4874,6 +4918,11 @@ mod tests {
                 fresh.run_frame();
                 fresh.run_frame();
                 assert!(fresh.frame() > f, "{label}: the PPU stopped");
+                // And a refused load after that leaves it as it was (v3.8.4: from the
+                // ceiling the machine's own state was refused too).
+                let before = fresh.snapshot();
+                assert!(fresh.restore(&blob[..blob.len() - 9]).is_err());
+                assert!(fresh.snapshot() == before, "{label}: changed");
             }
         }
     }

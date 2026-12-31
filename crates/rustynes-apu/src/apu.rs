@@ -354,9 +354,15 @@ pub const fn cpu_hz(region: Region) -> f64 {
 
 impl Apu {
     /// New APU.
+    ///
+    /// `sample_rate` is held between 1 Hz and one sample for each CPU cycle (v3.8.4). Beyond
+    /// those the resampler has nothing to work with, and a state of such a machine was
+    /// refused by the machine itself.
     #[must_use]
     pub fn new(region: Region, sample_rate: u32) -> Self {
         let cpu_rate = cpu_hz(region);
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let sample_rate = sample_rate.clamp(1, cpu_rate as u32);
         // v2.1.5: the frame counter selects PAL vs NTSC sequencer step
         // positions from the region. Only true `Region::Pal` uses the PAL
         // (2A07) positions; NTSC and Dendy keep the NTSC (2A03) positions, so
@@ -2168,9 +2174,16 @@ impl Apu {
         }
     }
 
-    /// CPU register read (only `$4015` is meaningful).  Reading clears the
-    /// frame IRQ flag.
-    pub fn read_status(&mut self) -> u8 {
+    /// The region this APU was built for, or that its last loaded state is of (v3.8.4).
+    #[must_use]
+    pub const fn region(&self) -> Region {
+        self.region
+    }
+
+    /// What a read of `$4015` returns now, without its effect on the frame IRQ flag
+    /// (v3.8.4, for a debugger's peek).
+    #[must_use]
+    pub const fn peek_status(&self) -> u8 {
         let mut v = 0u8;
         if self.pulse1.length.active() {
             v |= 0x01;
@@ -2199,6 +2212,13 @@ impl Apu {
         if self.dmc.irq_flag {
             v |= 0x80;
         }
+        v
+    }
+
+    /// CPU register read (only `$4015` is meaningful).  Reading clears the
+    /// frame IRQ flag.
+    pub fn read_status(&mut self) -> u8 {
+        let v = self.peek_status();
         // Reading clears frame IRQ flag (NOT DMC IRQ). The clear is
         // SCHEDULED for a future CPU cycle (1 cycle delta on a "get"
         // cycle, 2 cycles on a "put") and matured by a subsequent

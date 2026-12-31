@@ -15,7 +15,7 @@ used: iOS was read and checked by text only, and neither app ran on a device.
 | found here: a fallback write replaced a copy the session had not taken | real | Fixed: moved to another name first; browser test |
 | C-P 02: RetroArch files the waiting write of another session's state | real, high | Fixed; ABI test |
 | C-U 05, A-U 08 (`T-LIBRETRO-FILED-HASHES`) | real | Fixed: 4,096 digests, the first for good |
-| A cut `.fds.sav` is a smaller disk (core brief) | real | Fixed for RetroArch (`rustynes_gamedb::disk_save`); the phones follow with their change, and the desktop is still to use it |
+| A cut `.fds.sav` is a smaller disk (core brief) | real | Fixed on every host with one rule, `Nes::check_disk_save` (#869): as many whole sides as the disk |
 | C-P 03: hardcore's kept automatic state is written over | real, high | With the phones' change, which follows |
 | C-P 08, A-CH 03: a cloud choice settled, or a Datach game opened, without the save on file | real | With the phones' change, which follows |
 | found here: `AtomicFile` only logs that the new file did not take the old one's place | real | With the phones' change, which follows |

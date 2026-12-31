@@ -48,7 +48,7 @@ use core::fmt::Write as _;
 
 use crate::Region;
 use crate::controller::Buttons;
-use crate::movie::{FrameInput, Movie, StartPoint};
+use crate::movie::{FrameInput, Movie, StartPoint, TOO_LONG, log_too_long};
 use thiserror::Error;
 
 /// The only FCEUX `.fm2` format version this module understands.
@@ -186,6 +186,9 @@ pub struct Fm2ExportOpts {
 /// input-log line (bad pipes, wrong field count, wrong pad length). Never
 /// panics on malformed input.
 pub fn import_fm2(text: &str, rom_sha256: [u8; 32]) -> Result<(Movie, Fm2Meta), Fm2Error> {
+    if log_too_long(text) {
+        return Err(Fm2Error::Unsupported(TOO_LONG));
+    }
     let mut meta = Fm2Meta::default();
     let mut saw_version = false;
     let mut port0_gamepad = true;
@@ -494,6 +497,7 @@ const fn emu_version_tag() -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::movie::MAX_IMPORTED_FRAMES;
     use alloc::vec;
 
     const TEST_SHA: [u8; 32] = [0x5A; 32];
@@ -512,6 +516,23 @@ mod tests {
                 Buttons::UP | Buttons::DOWN | Buttons::LEFT | Buttons::RIGHT,
             ),
         ]
+    }
+
+    /// The same limit as the other importers' (`MAX_IMPORTED_FRAMES`).
+    #[test]
+    fn a_movie_past_the_limit_is_refused() {
+        // Lines without a pad, so that no movie of this length is built: one within the limit
+        // is refused for its first line.
+        let read = |frames| {
+            let text = alloc::format!("version 3\n{}", "|\n".repeat(frames));
+            import_fm2(&text, [0; 32]).unwrap_err()
+        };
+        let long = |error| matches!(error, Fm2Error::Unsupported(TOO_LONG));
+        assert!(!long(read(MAX_IMPORTED_FRAMES)));
+        assert!(long(read(MAX_IMPORTED_FRAMES + 1)));
+        // What is counted is what is read as a frame: a line with a blank before it is none.
+        let blank = "version 3\n |0|........|........||\n";
+        assert!(import_fm2(blank, [0; 32]).map_or(true, |(movie, _)| movie.frames.is_empty()));
     }
 
     #[test]
