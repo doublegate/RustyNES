@@ -1112,7 +1112,9 @@ impl Nes {
         // + visible frames via `set_rewind_capture(false)`.
         // A jammed console that stood still through this call has nothing new (v3.8.4): it
         // filled the ring with one state and pushed out the play before the jam.
-        if self.rewind.is_some() && self.rewind_capture_enabled && self.bus.cycle() != start {
+        // The first call after power-on runs no cycle either, and its state is one to go back to.
+        let stood_still = self.cpu.is_jammed() && self.bus.cycle() == start;
+        if self.rewind.is_some() && self.rewind_capture_enabled && !stood_still {
             self.rewind_capture();
         }
         self.bus.framebuffer()
