@@ -502,8 +502,10 @@ pub struct RustyNesLibretro {
     /// was booted, whether or not there is a file.
     fds_filed: Vec<u64>,
     /// v3.8.4 — digests of disks with a write that was not in the file yet when this
-    /// session made a state of them ([`Self::take_restored_disk`]).
-    fds_unfiled: std::collections::VecDeque<u64>,
+    /// session made a state of them ([`Self::take_restored_disk`]). All of them: one that is
+    /// forgotten is a write that is lost, and a game that writes for an hour without a pause,
+    /// with a state at every frame, comes to a few megabytes.
+    fds_unfiled: std::collections::HashSet<u64>,
     /// A state was loaded since the disk was last compared with its file.
     fds_restored: bool,
 
@@ -570,7 +572,7 @@ impl Default for RustyNesLibretro {
             chips: None,
             fds_flush_countdown: 0,
             fds_filed: Vec::new(),
-            fds_unfiled: std::collections::VecDeque::new(),
+            fds_unfiled: std::collections::HashSet::new(),
             fds_restored: false,
             vs_panel: VsPanel::new(),
             vs_dip_base: [0; 2],
@@ -2138,12 +2140,7 @@ impl RustyNesLibretro {
         let Some(digest) = self.dirty_disk() else {
             return;
         };
-        if !self.fds_unfiled.contains(&digest) {
-            if self.fds_unfiled.len() == FDS_FILED {
-                self.fds_unfiled.pop_front();
-            }
-            self.fds_unfiled.push_back(digest);
-        }
+        self.fds_unfiled.insert(digest);
     }
 
     /// A state was loaded. What it says of a write that waits is about the file of the
@@ -2151,9 +2148,8 @@ impl RustyNesLibretro {
     /// if not, the file here has a save that this disk knows nothing of, and it stays until
     /// the game writes again. Until v3.8.4 such a disk was written at once.
     ///
-    /// Every state made here while a write waited is known by its disk, except where that
-    /// is so many writes ago that it has been filed since, or was only half a write, which
-    /// the game goes on with.
+    /// Every state made here while a write waited is known by its disk, except one of only
+    /// half a write, which the game goes on with.
     fn take_restored_disk(&mut self) {
         if self.fds_save_path.is_none() {
             return;
@@ -2530,13 +2526,19 @@ const FDS_FLUSH_FRAMES: u32 = 60;
 /// file.
 const FDS_FILED: usize = 4096;
 
-/// `digest` is what the file holds now.
+/// `digest` is what the file holds now, so it comes last.
+///
+/// The first one is the disk that was booted. It stays where it is, also when the file goes
+/// back to it: a state from the start of the session is a likely one.
 fn remember_filed(filed: &mut Vec<u64>, digest: u64) {
-    if let Some(at) = filed.iter().position(|&known| known == digest) {
+    if filed.last() == Some(&digest) {
+        return;
+    }
+    let again = filed.iter().skip(1).position(|&known| known == digest);
+    if let Some(at) = again {
         // The later ones stay known: a state of theirs may be loaded next.
-        filed.remove(at);
+        filed.remove(at + 1);
     } else if filed.len() == FDS_FILED {
-        // Not the first: a state from the start of the session is a likely one.
         filed.remove(1);
     }
     filed.push(digest);
@@ -3497,7 +3499,7 @@ impl Core for RustyNesLibretro {
         self.dual = None;
         // As `on_unload_game` (v3.8.4): the frontend would still get the last game's save.
         self.fds_filed = Vec::new();
-        self.fds_unfiled = std::collections::VecDeque::new();
+        self.fds_unfiled = std::collections::HashSet::new();
         self.fds_restored = false;
         self.chips = None;
         self.poisoned = false;
@@ -3871,7 +3873,7 @@ retro_core!(RustyNesLibretro {
     chips: None,
     fds_flush_countdown: 0,
     fds_filed: Vec::new(),
-    fds_unfiled: std::collections::VecDeque::new(),
+    fds_unfiled: std::collections::HashSet::new(),
     fds_restored: false,
     vs_panel: VsPanel::new(),
     vs_dip_base: [0; 2],

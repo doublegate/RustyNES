@@ -512,7 +512,8 @@ fn start_raf_loop(canvas: &HtmlCanvasElement) -> Result<(), JsValue> {
             let single = emu.nes.as_ref().map(Nes::frame_duration);
             single.or_else(|| emu.dual.as_ref().map(|dual| dual.main().frame_duration()))
         });
-        for _ in 0..pace.due(web_time::Instant::now(), period) {
+        // Of several at once only the last is seen, so only that is drawn.
+        for later in (0..pace.due(web_time::Instant::now(), period)).rev() {
             EMU.with(|emu| {
                 let mut emu = emu.borrow_mut();
                 // Reborrow as `&mut Emu` so the movie + nes fields can be borrowed
@@ -545,11 +546,13 @@ fn start_raf_loop(canvas: &HtmlCanvasElement) -> Result<(), JsValue> {
                         *p |= touch_buttons;
                     }
                     let (img, w, h) = emu.cabinet.step(dual, ports);
-                    if let Ok(image) = ImageData::new_with_u8_clamped_array_and_sh(
-                        wasm_bindgen::Clamped(img),
-                        w,
-                        h,
-                    ) {
+                    if later == 0
+                        && let Ok(image) = ImageData::new_with_u8_clamped_array_and_sh(
+                            wasm_bindgen::Clamped(img),
+                            w,
+                            h,
+                        )
+                    {
                         let _ = ctx.put_image_data(&image, 0, 0);
                     }
                     wasm_audio::push_samples(&crate::canvas_dual::drain_audio(dual));
@@ -587,11 +590,13 @@ fn start_raf_loop(canvas: &HtmlCanvasElement) -> Result<(), JsValue> {
                     // to the canvas ImageData layout. A clamped-array
                     // view + put_image_data is the cheapest blit.
                     let fb = nes.framebuffer();
-                    if let Ok(image) = ImageData::new_with_u8_clamped_array_and_sh(
-                        wasm_bindgen::Clamped(fb),
-                        NES_W,
-                        NES_H,
-                    ) {
+                    if later == 0
+                        && let Ok(image) = ImageData::new_with_u8_clamped_array_and_sh(
+                            wasm_bindgen::Clamped(fb),
+                            NES_W,
+                            NES_H,
+                        )
+                    {
                         let _ = ctx.put_image_data(&image, 0, 0);
                     }
                     // Drain this frame's APU samples into the shared

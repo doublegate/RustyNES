@@ -168,6 +168,9 @@ struct Shared {
     /// Candidates that came before the description they belong to, by player (v3.8.4). A
     /// browser refuses them then, and until v3.8.4 they were lost.
     early: BTreeMap<u8, Vec<Candidate>>,
+    /// When this player got its place. The players before it are there and make the
+    /// connection to it ([`Shared::missing`]).
+    joined: Option<Instant>,
     /// Asks every player what it runs, once all are connected, and when that began.
     gate: Option<(IdentityGate<WebRtcTransport>, Instant)>,
     /// Every player runs the same machine: the next tick begins the session.
@@ -205,7 +208,7 @@ impl Shared {
     /// connected, runs the same, and does so in time. Whatever does not ends the attempt
     /// with a message. Until v3.8.4 each of these waited for ever.
     fn step(&mut self, identity: SessionIdentity) {
-        if self.phase != BrowserNetplayPhase::Connecting || self.legs.is_empty() {
+        if self.phase != BrowserNetplayPhase::Connecting {
             return;
         }
         // What a player said comes before that it left: a refusal says why.
@@ -214,11 +217,23 @@ impl Shared {
         };
         if let Err(why) = self.ask(identity) {
             self.end(why);
+        } else if let Some(slot) = self.missing() {
+            self.end(format!(
+                "no connection to player {} came about: it offers none",
+                slot + 1
+            ));
         } else if let Some((&slot, _)) = self.legs.iter().find(|(_, l)| never(l)) {
             self.end(format!("no connection to player {} came about", slot + 1));
         } else if let Some(slot) = self.gone() {
             self.end(format!("player {} left", slot + 1));
         }
+    }
+
+    /// A player who was here first and has offered no connection in all that time. One that
+    /// comes later is waited for as long as it takes.
+    fn missing(&self) -> Option<u8> {
+        let late = self.joined.is_some_and(|at| at.elapsed() > CONNECT_LIMIT);
+        (0..self.slot).find(|slot| late && !self.legs.contains_key(slot))
     }
 
     /// Make the gate when everybody is connected, and hear what has come.
@@ -309,8 +324,8 @@ pub struct BrowserNetplay {
     session: Option<RollbackSession<IdentityGate<WebRtcTransport>>>,
     /// Since when the match stands still, if it does ([`Self::waits`]).
     stalled: Option<Instant>,
-    /// The timer that runs [`Shared::step`], and its handler.
-    timer: Option<(i32, Closure<dyn FnMut()>)>,
+    /// Runs [`Shared::step`] while there is no session yet.
+    timer: Option<StepTimer>,
     /// Whether a session has cleared the console's save RAM ([`Self::has_cleared_ram`]).
     cleared_ram: bool,
     config: SessionConfig,
@@ -618,6 +633,7 @@ impl BrowserNetplay {
         cfg.num_players = players;
         self.session = Some(RollbackSession::new(cfg, gate, self.identity));
         self.shared.borrow_mut().phase = BrowserNetplayPhase::InGame;
+        self.timer = None;
         log("browser netplay: mesh complete, session started");
     }
 
@@ -630,12 +646,7 @@ impl BrowserNetplay {
             let gate = s.gate.take().filter(|_| s.refused);
             gate.map(|(gate, _)| (gate, std::mem::take(&mut s.legs)))
         };
-        if let Some((id, step)) = self.timer.take() {
-            if let Some(window) = web_sys::window() {
-                window.clear_interval_with_handle(id);
-            }
-            drop(step);
-        }
+        self.timer = None;
         if let Some(ws) = self.keepalive_socket.take() {
             // Its handlers go with this session, and must not be called after.
             ws.set_onmessage(None);
@@ -672,9 +683,11 @@ async fn farewell(
     for _ in 0..10 {
         gate.say_ours();
         let pause = js_sys::Promise::new(&mut |resolve, _| {
-            if let Some(window) = web_sys::window() {
-                let _ =
-                    window.set_timeout_with_callback_and_timeout_and_arguments_0(&resolve, STEP_MS);
+            let set = web_sys::window().map(|w| {
+                w.set_timeout_with_callback_and_timeout_and_arguments_0(&resolve, STEP_MS)
+            });
+            if !matches!(set, Some(Ok(_))) {
+                let _ = resolve.call0(&JsValue::UNDEFINED); // no pause, rather than no end
             }
         });
         let _ = JsFuture::from(pause).await;
@@ -683,11 +696,22 @@ async fn farewell(
     let _ = ws.close();
 }
 
+/// An interval of the page and its handler, which must not go before it.
+struct StepTimer {
+    id: i32,
+    _step: Closure<dyn FnMut()>,
+}
+
+impl Drop for StepTimer {
+    fn drop(&mut self) {
+        if let Some(window) = web_sys::window() {
+            window.clear_interval_with_handle(self.id);
+        }
+    }
+}
+
 /// What of connecting needs no console goes on without frames too.
-fn start_timer(
-    shared: &Rc<RefCell<Shared>>,
-    identity: SessionIdentity,
-) -> Option<(i32, Closure<dyn FnMut()>)> {
+fn start_timer(shared: &Rc<RefCell<Shared>>, identity: SessionIdentity) -> Option<StepTimer> {
     let shared = Rc::clone(shared);
     let step = Closure::<dyn FnMut()>::new(move || shared.borrow_mut().step(identity));
     let window = web_sys::window()?;
@@ -697,7 +721,7 @@ fn start_timer(
             STEP_MS,
         )
         .ok()?;
-    Some((id, step))
+    Some(StepTimer { id, _step: step })
 }
 
 /// Build an `RtcPeerConnection` with the configured STUN/TURN servers for ICE.
@@ -894,6 +918,7 @@ fn handle_signal(ws: &WebSocket, shared: &Rc<RefCell<Shared>>, msg: SignalMessag
             let mut s = shared.borrow_mut();
             s.slot = slot;
             s.max_players = max_players;
+            s.joined = Some(Instant::now());
         }
         SignalMessage::PeerJoined { slot: peer } => {
             // We are the existing (lower) peer: create the leg + offer to `peer`.
@@ -952,6 +977,7 @@ fn handle_signal(ws: &WebSocket, shared: &Rc<RefCell<Shared>>, msg: SignalMessag
             let mut s = shared.borrow_mut();
             s.slot = slot;
             s.max_players = max_players;
+            s.joined = Some(Instant::now());
             s.message = format!("matched into room {room}");
         }
         // v2.2.0 "Capstone": the lobby directory reply. The browser lobby-browse
@@ -1067,6 +1093,10 @@ fn wire_channel_open(channel: &RtcDataChannel, shared: &Rc<RefCell<Shared>>, pee
     }));
     channel.set_onopen(Some(on_open.as_ref().unchecked_ref()));
     if let Some(leg) = shared.borrow_mut().legs.get_mut(&peer) {
+        // Nothing would be told of one that is open already.
+        if channel.ready_state() == web_sys::RtcDataChannelState::Open {
+            leg.channel = Some(channel.clone());
+        }
         leg.link = Some(WebRtcTransport::new(channel.clone()));
         leg.wired = Some(channel.clone());
         leg.handlers.push(on_open);

@@ -140,6 +140,8 @@ impl SessionIdentity {
     /// its own save, a match starts with it as it is, and the ROM hash is that of the
     /// original one. Two players with saves of their own were let in, and their machines
     /// then parted.
+    ///
+    /// So v3.8.4 and v3.8.3 have no match with a disk between them, whatever the disks are.
     #[must_use]
     pub fn of(nes: &Nes) -> Self {
         let mut config_hash = rustynes_core::config_digest(nes);
@@ -1181,6 +1183,23 @@ mod tests {
         let bytes = msg.to_bytes();
         let back = NetMessage::from_bytes(&bytes).expect("decode");
         assert_eq!(*msg, back);
+    }
+
+    /// v3.8.4: a disk is its own save, so two with other contents are two machines, though the
+    /// original is the same one.
+    #[test]
+    fn a_disk_is_part_of_the_identity() {
+        const SIDE: usize = 65_500;
+        let mut bios = vec![0u8; 8192];
+        bios[..3].copy_from_slice(&[0x4C, 0x00, 0xE0]);
+        bios[0x1FFA..].copy_from_slice(&[0x00, 0xE0, 0x00, 0xE0, 0x00, 0xE0]);
+        let mut disk = vec![0u8; SIDE];
+        disk[..15].copy_from_slice(b"\x01*NINTENDO-HVC*");
+        let of = |disk: &[u8]| SessionIdentity::of(&Nes::from_disk(disk, &bios).expect("a disk"));
+        let ours = of(&disk);
+        assert_eq!(ours, of(&disk));
+        disk[100] ^= 1;
+        assert_ne!(ours.config_hash, of(&disk).config_hash);
     }
 
     #[test]

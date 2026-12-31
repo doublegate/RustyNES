@@ -686,13 +686,6 @@ pub fn turn_config(ice: &HostedIce) -> Option<crate::relay::TurnConfig> {
 mod tests {
     use super::*;
 
-    /// v3.7.2: ureq 3.6 defaults to aws-lc-rs, and with `rustls-no-provider`
-    /// an agent that names no provider fails every HTTPS request. This builds
-    /// [`hosted_agent`], the agent `fetch_ice` ships,
-    /// and checks that agent's OWN TLS config, not the helper's: a provider is
-    /// set, and it is *ring*'s (the same key-exchange groups, none of them the
-    /// post-quantum ML-KEM hybrid aws-lc-rs's default offers first).
-    #[cfg(all(not(target_arch = "wasm32"), feature = "netplay-client"))]
     /// v3.8.4: the credentials of a self-hosted relay, which a browser wants beside the URL.
     #[test]
     fn a_configured_relay_has_its_credentials_beside_the_url() {
@@ -723,6 +716,13 @@ mod tests {
         }
     }
 
+    /// v3.7.2: ureq 3.6 defaults to aws-lc-rs, and with `rustls-no-provider`
+    /// an agent that names no provider fails every HTTPS request. This builds
+    /// [`hosted_agent`], the agent `fetch_ice` ships,
+    /// and checks that agent's OWN TLS config, not the helper's: a provider is
+    /// set, and it is *ring*'s (the same key-exchange groups, none of them the
+    /// post-quantum ML-KEM hybrid aws-lc-rs's default offers first).
+    #[cfg(all(not(target_arch = "wasm32"), feature = "netplay-client"))]
     #[test]
     fn the_shipped_agent_uses_the_ring_provider() {
         let agent = hosted_agent(std::time::Duration::from_secs(5));

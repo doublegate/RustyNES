@@ -4861,6 +4861,7 @@ dependencies = [
  "ureq",
  "wasm-bindgen",
  "web-sys",
+ "web-time",
 ]
 
 [[package]]

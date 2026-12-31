@@ -3697,9 +3697,11 @@ bar says **Saving is off: load the game again**.
   game is opened again on the same page and the record can be read: the game goes on from
   the record, and a message says so. It is also a copy in `localStorage` that could not be
   read when the game was loaded and can be later, and one that the session did not take
-  when its place is needed. If no copy can be made, nothing is replaced. The mark
-  says when it was made, and if a copy that is over cannot be removed, `IndexedDB` notes
-  that (`:local-over`), so that the copy does not come first at the next visit. The page
+  when its place is needed. If no copy can be made, nothing is replaced. If a copy
+  that is over cannot be removed, `IndexedDB` notes that (`:local-over`), so that the copy
+  does not come first at the next visit. The notes of a record are counted, the mark of a
+  copy says how many its session had seen, and a note names the copy it is about if it could
+  be read: no clock is asked. The page
   has no command to go back to a save that was kept apart; the browser's own storage tools
   show it.
   Save states follow the same rule, and a slot that could not be read says that instead of

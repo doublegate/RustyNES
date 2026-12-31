@@ -1430,6 +1430,20 @@ pub fn boot_saved_disk(
 }
 
 impl EmuCore {
+    /// What a script holds down is for the game it ran with (v3.8.4): paused right after, it
+    /// was still there for the first frame of the next one.
+    #[allow(
+        clippy::unused_self,
+        clippy::needless_pass_by_ref_mut,
+        clippy::missing_const_for_fn
+    )]
+    fn forget_script_input(&mut self) {
+        #[cfg(any(feature = "scripting", feature = "script-wasm"))]
+        {
+            self.script_input_override = [None, None];
+        }
+    }
+
     /// Install a freshly-loaded single-console emulator, refreshing the cached
     /// [`Self::mapper_name`] in the same step.
     ///
@@ -1445,6 +1459,7 @@ impl EmuCore {
     /// movie the player is still running.
     pub fn set_nes(&mut self, nes: Nes) {
         self.end_movie_session();
+        self.forget_script_input();
         // v3.7.0 — the new console carries no ROM edit. Keep a recorder only
         // for the same image (netplay start, movie load and reset-with-new-
         // config reinstall it), restarted clean; a ROM load installs its own
@@ -1567,6 +1582,7 @@ impl EmuCore {
         mut dual: Box<rustynes_core::VsDualSystem>,
     ) {
         self.end_movie_session();
+        self.forget_script_input();
         // v3.7.0 — a cabinet's ROM is not edited (two consoles, one image).
         self.rom_patch = None;
         self.rom_write_status = None;
@@ -1783,6 +1799,7 @@ impl EmuCore {
     /// cannot outlive the ROM it described.
     pub fn clear_rom(&mut self) {
         self.end_movie_session();
+        self.forget_script_input();
         #[cfg(not(target_arch = "wasm32"))]
         {
             self.save_let_go = None;
@@ -4753,6 +4770,23 @@ pub(crate) mod tests {
         core.speedrun = Some(host);
         core.clear_rom();
         assert!(!core.speedrun.as_ref().unwrap().game_bound());
+    }
+
+    /// v3.8.4: a script holds a button and pauses; the player opens another game.
+    #[cfg(feature = "scripting")]
+    #[test]
+    fn what_a_script_holds_is_not_for_the_next_game() {
+        let mut core = EmuCore::new();
+        let nes = || Nes::from_rom(&synth_nrom()).expect("synth NROM parses");
+        for change in [
+            |core: &mut EmuCore, nes: Nes| core.set_nes(nes),
+            |core: &mut EmuCore, _| core.clear_rom(),
+        ] {
+            core.set_nes(nes());
+            core.script_input_override = [Some(1), Some(2)];
+            change(&mut core, nes());
+            assert_eq!(core.script_input_override, [None, None]);
+        }
     }
 
     fn synth_nrom() -> Vec<u8> {

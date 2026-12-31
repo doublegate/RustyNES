@@ -135,6 +135,19 @@ LOCAL = """() => Object.keys(localStorage).filter((k) => k.includes("battery")).
   const bytes = atob(value.slice(value.lastIndexOf(":") + 1));
   return [newer, Array.from(bytes, (c) => c.charCodeAt(0))];
 })"""
+# The bytes of the last save under `own` that localStorage did not take, as `window.__lost`.
+REFUSED_WRITES = """(own) => {
+  const failing = Storage.prototype.setItem;
+  Storage.prototype.setItem = function (key, value) {
+    try { return failing.apply(this, arguments); } catch (e) {
+      if (key === own) {
+        const bytes = atob(value.slice(value.lastIndexOf(":") + 1));
+        window.__lost = Array.from(bytes, (c) => c.charCodeAt(0));
+      }
+      throw e;
+    }
+  };
+}"""
 AUDIO = """const Made = window.AudioContext;
 window.AudioContext = class extends Made {
   constructor(...args) { super(...args); window.__audio = this; window.__asked = 0; }
@@ -575,16 +588,19 @@ class Saves(unittest.TestCase):
         p.open()
         p.store(opens=False, local_fails=("setItem",))
         p.load(self.rom)
+        own = hashlib.sha256(harness.battery_rom()[16:]).hexdigest() + ":battery"
+        p.page.evaluate(REFUSED_WRITES, "rustynes-battery-" + own.split(":")[0])
         p.press_a(2)
         p.until(lambda: any("not stored" in x for x in p.log), "a save that is refused")
         p.switch(other)
         p.store(opens=True, local_fails=("setItem",))
         p.switch(self.rom)
         p.until(lambda: len(self.beside(p)) == 1, "a copy beside the save", 20)
-        own = hashlib.sha256(harness.battery_rom()[16:]).hexdigest() + ":battery"
         record = lambda: p.page.evaluate(RECORDS)[own]  # noqa: E731
-        self.assertEqual(self.beside(p)[0][:2], [0x5A, self.beside(p)[0][1]])
-        self.assertLess(self.beside(p)[0][1], saved, "what was played without the save")
+        refused = p.page.evaluate("() => window.__lost")
+        self.assertEqual(self.beside(p)[0], refused, "all of what was played without the save")
+        self.assertEqual(refused[0], 0x5A)
+        self.assertTrue(0 < refused[1] < saved, refused[:2])
         p.until(lambda: record()[2] == saved, "the game to have found its save", 20)
         self.assertEqual(record()[:2], before[:2])
         p.press_until(lambda: record()[1] > saved, "saving to go on from there")
@@ -636,6 +652,20 @@ class Saves(unittest.TestCase):
         p.open()
         p.load(self.rom)
         p.starts_with(now)
+        # What is played after that comes first, though the clock has been set back.
+        p.page.evaluate("() => { const now = Date.now; Date.now = () => now() - 3600e3; }")
+        p.store(opens=False)
+        # The copy that is over goes to another name, and the new one takes its place.
+        copy = lambda: next(  # noqa: E731
+            save for _, save in p.page.evaluate(LOCAL) if len(save) > 1 and save[1] != kept
+        )
+        p.press_until(lambda: len(p.page.evaluate(LOCAL)) == 2, "a save after the note")
+        p.page.wait_for_timeout(1500)
+        newest = copy()[1]
+        self.assertGreater(newest, now)
+        p.open()
+        p.load(self.rom)
+        p.starts_with(newest)
 
     @photographed
     def test_a_save_the_game_did_not_take_is_moved_and_not_written_over(self) -> None:
@@ -663,14 +693,15 @@ class Saves(unittest.TestCase):
         press = lambda: (p.click(CLOSE_WELCOME), p.page.keyboard.press("F1"))  # noqa: E731
         press()
         p.until(lambda: len(p.page.evaluate(states)) == 1, "a state in the other store", 20)
-        made = int(p.page.evaluate(states)[0][1].split(":")[1])
+        own = int(p.page.evaluate(states)[0][1].split(":")[1].split(".")[1])
         p.store(opens=True, local_fails=("removeItem",))
         press()
         notes = lambda: [  # noqa: E731
             v for k, v in p.page.evaluate(RECORDS).items() if k.endswith(":slot0:local-over")
         ]
         p.until(lambda: len(notes()) == 1, "the note", 20)
-        self.assertGreater(int.from_bytes(bytes(notes()[0]), "little"), made)
+        note = [int.from_bytes(bytes(notes()[0][n : n + 8]), "little") for n in (0, 8)]
+        self.assertEqual(note, [1, own], "the first note, about that copy")
         # Once the browser removes it, it is gone.
         p.store(opens=True)
         press()
@@ -833,12 +864,12 @@ class Saves(unittest.TestCase):
             p.play_until(2)
         return host, guest
 
-    def connect(self, host: Player, guest: Player, url: str, met) -> None:
+    def connect(self, host: Player, guest: Player, url: str, met, seconds: int = 30) -> None:
         """Both press Connect until `met`: a slow machine can lose a click or a letter."""
         for room in ("r1", "r2", "r3"):
             for p in (host, guest):
                 p.lobby(url, room, join=p is guest)
-            for _ in range(120):
+            for _ in range(4 * seconds):
                 if met():
                     return
                 host.page.wait_for_timeout(250)
@@ -910,6 +941,24 @@ class Saves(unittest.TestCase):
                     self.assertIn(why, guest.ended()[0])
                     have = guest.count()
                     guest.goes_on_from(have)
+
+    @photographed
+    def test_a_player_who_offers_no_connection_is_not_waited_for_for_ever(self) -> None:
+        """v3.8.4. The one who came later hears nothing of it, and has to end by itself."""
+        with self.server() as (_, url):
+            host, guest = self.pair()
+            host.page.evaluate(
+                """() => {
+                  const send = WebSocket.prototype.send;
+                  WebSocket.prototype.send = function (text) {
+                    if (!String(text).includes('"offer"')) send.call(this, text);
+                  };
+                }"""
+            )
+            self.connect(host, guest, url, lambda: guest.ended(), seconds=60)
+            self.assertIn("it offers none", guest.ended()[0])
+            have = guest.count()
+            guest.goes_on_from(have)
 
 
 if __name__ == "__main__":

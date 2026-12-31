@@ -8185,7 +8185,8 @@ impl App {
     ///
     /// The lock is asked for again here: what the script did in this very frame, or a session
     /// that began meanwhile, counts. A state is asked about once more when its read ends
-    /// ([`Self::restore_read_states`]).
+    /// ([`Self::restore_read_states`]). `RetroAchievements` hardcore belongs in here as on the
+    /// desktop, once the browser has it (`T-BROWSER-RA-WIRING`).
     #[cfg(all(target_arch = "wasm32", feature = "script-wasm"))]
     fn apply_script_control_wasm(&mut self, cmd: &rustynes_script_wasm::ControlCmd) {
         use rustynes_script_wasm::ControlCmd;
@@ -9889,7 +9890,7 @@ impl App {
         self.wasm_lobby.set_seat(seat);
         self.browser_netplay_ran = ran;
         // Once each time: the picture stands, and the lobby need not be open.
-        if waits && !std::mem::replace(&mut self.browser_netplay_waits, waits) {
+        if waits && !self.browser_netplay_waits {
             self.ui.set_status(StatusMessage::info(
                 "Netplay: waiting for the other player (nothing runs in a tab that is not in front)",
             ));
@@ -11694,8 +11695,8 @@ impl App {
             .as_ref()
             .is_some_and(crate::wasm_netplay::BrowserNetplay::is_active);
         if self.emu.lock().is_loaded() && (!self.ui.paused || netplay_active) {
-            // Latch the browser-sourced input just before producing.
-            self.latch_input();
+            // The browser-sourced input is latched just before producing, and only then
+            // (v3.8.4): a callback that runs no frame used up what a script holds down.
             let now = Instant::now();
             // v2.8.0 Phase 6 — rAF display-sync: when the measured rAF cadence
             // matches the console rate (a ~60 Hz panel), produce exactly one
@@ -11724,6 +11725,7 @@ impl App {
                 if now >= next {
                     let t0 = Instant::now();
                     self.browser_netplay_ran = false;
+                    self.latch_input();
                     self.produce_one_frame();
                     ran = self.browser_netplay_ran;
                     let mut guard = self.emu.lock();
@@ -11743,12 +11745,14 @@ impl App {
                 // tick (the cap stops a held key from wedging the page). The
                 // AudioWorklet ring drops overruns, so the extra frames'
                 // samples are simply discarded under fast-forward.
+                self.latch_input();
                 self.produce_fast_forward_frames();
                 true
             } else if display_sync {
                 // One frame per rAF — the present is the clock (winit delivers
                 // RedrawRequested on requestAnimationFrame).
                 let t0 = Instant::now();
+                self.latch_input();
                 self.produce_one_frame();
                 let mut guard = self.emu.lock();
                 let emu = &mut *guard;
@@ -11760,6 +11764,7 @@ impl App {
             } else {
                 let next = self.emu.lock().next_frame_time.unwrap_or(now);
                 if now >= next {
+                    self.latch_input();
                     self.produce_due_frames(now, next);
                     true
                 } else {

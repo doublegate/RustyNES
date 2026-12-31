@@ -59,9 +59,9 @@ use web_sys::{
 };
 
 use crate::save_state::hex_sha256;
-use crate::wasm_io::{local_read, local_remove, local_set_aside, local_write, log, now_ms};
+use crate::wasm_io::{local_read, local_remove, local_set_aside, local_write, log};
 use crate::web_battery::{Home, apart_key, longer_key};
-use crate::web_store::{Copies, Indexed, Local, Place, Session, StoreError, pick};
+use crate::web_store::{Copies, Indexed, Local, Mark, Note, Place, Session, StoreError, pick};
 
 /// IndexedDB database name.
 const DB_NAME: &str = "rustynes";
@@ -307,11 +307,18 @@ async fn write_record(db: &Db, key: &str, bytes: &[u8], over: Over) -> Result<()
     write_records(db, &[(key, bytes, over)]).await
 }
 
-/// Where a record notes that it was stored later than any copy of it in `localStorage` that
-/// was there at a time, which is the value ([`Local::unless_over`], v3.8.4). Written only
-/// when such a copy could not be removed.
+/// Where a record's [`Note`] is. Written only when a copy in `localStorage` could not be
+/// removed.
 fn over_key(key: &str) -> String {
     format!("{key}:local-over")
+}
+
+/// The note beside the record at `key`. Without one it is that of number 0.
+async fn note_of(db: &Db, key: &str) -> Result<Note, StoreError> {
+    let bytes = read_record(db, &over_key(key)).await?;
+    Ok(bytes
+        .and_then(|bytes| Note::from_bytes(&bytes))
+        .unwrap_or_default())
 }
 
 /// `localStorage`'s copy of the record at `key`, as that one's note lets it count.
@@ -324,21 +331,27 @@ async fn local_copy(
     let Some(db) = db.filter(|_| matches!(&copy, Ok(Some(l)) if l.newer.is_some())) else {
         return copy;
     };
-    let over = read_record(db, &over_key(key)).await?;
-    let over = over
-        .and_then(|at| at.try_into().ok())
-        .map(u64::from_le_bytes);
-    copy.map(|l| l.map(|l| l.unless_over(over)))
+    let note = note_of(db, key).await?;
+    copy.map(|l| l.map(|l| l.unless_over(note)))
 }
 
 /// Something later than `localStorage`'s copy is stored at `key`: remove it, or note that it
 /// is over, so that it does not come first at the next visit. Without `remove` only the note.
-async fn retire_copy(db: &Db, key: &str, local_key: &str, remove: bool) -> Result<(), String> {
+/// Returns the number of the note, if one was made.
+async fn retire_copy(
+    db: &Db,
+    key: &str,
+    local_key: &str,
+    remove: bool,
+) -> Result<Option<u64>, String> {
     if remove && local_remove(local_key) {
-        return Ok(());
+        return Ok(None);
     }
-    let over = now_ms().to_le_bytes();
-    write_record(db, &over_key(key), &over, Over::Anything).await
+    let copy = local_read(local_key).ok().flatten().and_then(|l| l.newer);
+    let last = note_of(db, key).await.map_err(|why| why.to_string())?;
+    let note = last.next(copy);
+    write_record(db, &over_key(key), &note.to_bytes(), Over::Anything).await?;
+    Ok(Some(note.count))
 }
 
 /// What IndexedDB says of `key`, and the connection if there is one.
@@ -366,7 +379,7 @@ pub async fn put_state(rom_sha256: [u8; 32], slot: u8, blob: Vec<u8>) -> Result<
         log("save state: IndexedDB unavailable, so localStorage takes it");
         // The player has just chosen this state for this slot, so it is newer than
         // whatever IndexedDB has there (`web_store`, rule 2).
-        return local_write(&local_key, &blob, true)
+        return local_write(&local_key, &blob, Some(Mark::CHOSEN))
             .map_err(|why| format!("browser storage unavailable or full ({why})"));
     };
     if let Err(why) = write_record(&db, &key, &blob, Over::Anything).await {
@@ -547,6 +560,10 @@ pub async fn get_battery(
         log("battery save: localStorage holds another save of this game; it is left there");
     }
     let (bytes, session) = pick(indexed, local)?;
+    let session = match &db {
+        Some(db) => session.knowing(note_of(db, &home.key()).await?.count),
+        None => session,
+    };
     if let Some(own) = bytes.as_deref().filter(|own| Some(own.len()) == longer) {
         keep_copy(db.as_ref(), home, own, longer_key)
             .await
@@ -557,8 +574,11 @@ pub async fn get_battery(
             })?;
     }
     let earlier = SESSIONS.with(|s| s.borrow().get(&home).copied().filter(|_| held.is_some()));
-    let apart = held.filter(|_| earlier.is_some_and(|e| session.is_apart_from(e, has_record)));
-    if let Some(held) = apart.filter(|held| bytes.as_deref() != Some(held)) {
+    // The same bytes need no copy, and there is nothing to be said of them.
+    let apart = held
+        .filter(|held| bytes.as_deref() != Some(held))
+        .filter(|_| earlier.is_some_and(|e| session.is_apart_from(e, has_record)));
+    if let Some(held) = apart {
         keep_copy(db.as_ref(), home, held, apart_key)
             .await
             .map_err(StoreError::Held)?;
@@ -609,7 +629,7 @@ async fn keep_copy(
     match db {
         // Another page may have taken the name since: that is an error, and nothing is lost.
         Some(db) => write_record(db, &name(&home.key(), n), own, Over::Nothing).await,
-        None => local_write(&name(&home.local_key(), n), own, false),
+        None => local_write(&name(&home.local_key(), n), own, None),
     }
 }
 
@@ -687,13 +707,14 @@ pub async fn put_battery(write: &crate::web_battery::WebBatteryWrite) -> bool {
             } else if keep_first && let Err(why) = local_set_aside(&local_key, &names) {
                 Err(format!("the other save there is not replaced: {why}"))
             } else {
-                local_write(&local_key, write.bytes(), newer).map(|()| true)
+                let seen = newer.then(|| session.seen());
+                local_write(&local_key, write.bytes(), seen).map(|()| (true, None))
             }
         }
         (Place::Indexed { .. }, Err(_)) => Err("IndexedDB did not open".into()),
     };
-    let settled = match stored {
-        Ok(settled) => settled,
+    let (settled, note) = match stored {
+        Ok(done) => done,
         Err(why) => {
             log(&format!("battery save: not stored ({why})"));
             return false;
@@ -702,24 +723,27 @@ pub async fn put_battery(write: &crate::web_battery::WebBatteryWrite) -> bool {
     SESSIONS.with(|s| {
         if let Some(session) = s.borrow_mut().get_mut(&home) {
             session.stored(place, settled);
+            if let Some(note) = note {
+                *session = session.knowing(note);
+            }
         }
     });
     true
 }
 
 /// The part of [`put_battery`] that goes to IndexedDB. Returns whether no copy in
-/// `localStorage` can come before it any more.
+/// `localStorage` can come before it any more, and the number of a [`Note`] it made.
 async fn put_indexed(
     db: &Db,
     home: Home,
     bytes: &[u8],
     over: Over,
     copies: Copies,
-) -> Result<bool, String> {
+) -> Result<(bool, Option<u64>), String> {
     let remove = copies != Copies::Find || find_copy(db, home).await?;
     write_record(db, &home.key(), bytes, over).await?;
     if copies == Copies::Leave {
-        return Ok(true);
+        return Ok((true, None));
     }
     // The save is stored whatever becomes of the copy, and the next write tries again.
     let retired = retire_copy(db, &home.key(), &home.local_key(), remove).await;
@@ -728,7 +752,7 @@ async fn put_indexed(
             "battery save: an older copy stays in localStorage ({why})"
         ));
     }
-    Ok(retired.is_ok())
+    Ok((retired.is_ok(), retired.ok().flatten()))
 }
 
 thread_local! {

@@ -11,20 +11,20 @@ used: iOS was read and checked by text only, and neither app ran on a device.
 | --- | --- | --- |
 | C-P 01, C-CH 01: play held in the page's memory replaces a record it never saw | real, high | Fixed: kept beside the record (`web_store.rs`, `is_apart_from`); browser test |
 | C-P 07, x: localStorage that cannot be read counts as empty | real | Fixed: asked again before a write, what is found is kept; browser test |
-| C-CH 08, x: the older copy could not be removed and came first later | real | Fixed: the copy says when it was made, IndexedDB notes when it was over; battery and state tests |
+| C-CH 08, x: the older copy could not be removed and came first later | real | Fixed: IndexedDB notes that it is over, by count and without a clock; battery and state tests |
 | found here: a fallback write replaced a copy the session had not taken | real | Fixed: moved to another name first; browser test |
 | C-P 02: RetroArch files the waiting write of another session's state | real, high | Fixed; ABI test |
 | C-U 05, A-U 08 (`T-LIBRETRO-FILED-HASHES`) | real | Fixed: 4,096 digests, the first for good |
-| A cut `.fds.sav` is a smaller disk (core brief) | real | Fixed for RetroArch and the phones (`rustynes_gamedb::disk_save`); the desktop is still to use it |
-| C-P 03: hardcore's kept automatic state is written over | real, high | Fixed (Android): the slot stays for that opening |
-| C-P 08, A-CH 03: a cloud choice settled, or a Datach game opened, without the save on file | real | Fixed (Android) |
-| found here: `AtomicFile` only logs that the new file did not take the old one's place | real | Fixed (Android): `writeAtomic` throws |
-| C-U 04: old adapter memory after an update from v3.8.2 | real | Fixed in the bridge |
-| C-P 05, C-U 03, A-U 07: iCloud upload of two moments; unlocked reads | real | Fixed (iOS, not compiled here) |
-| C-P 06: a slot's details could not be written | real | Fixed (iOS): the details name their state |
-| C-CH 06: a deleted slot comes back | real | Fixed (iOS): changes are counted from before the cloud is asked |
-| A-CH 04: two openings at once, or over a failed save | real | Fixed (iOS). Closing the game with a save that fails still loses it, and says so |
-| A-CH 06: a refused copy of a longer save outlives its game | real, no app meets it | Fixed |
+| A cut `.fds.sav` is a smaller disk (core brief) | real | Fixed for RetroArch (`rustynes_gamedb::disk_save`); the phones follow with their change, and the desktop is still to use it |
+| C-P 03: hardcore's kept automatic state is written over | real, high | With the phones' change, which follows |
+| C-P 08, A-CH 03: a cloud choice settled, or a Datach game opened, without the save on file | real | With the phones' change, which follows |
+| found here: `AtomicFile` only logs that the new file did not take the old one's place | real | With the phones' change, which follows |
+| C-U 04: old adapter memory after an update from v3.8.2 | real | With the phones' change, which follows |
+| C-P 05, C-U 03, A-U 07: iCloud upload of two moments; unlocked reads | real | With the phones' change, which follows |
+| C-P 06: a slot's details could not be written | real | With the phones' change, which follows |
+| C-CH 06: a deleted slot comes back | real | With the phones' change, which follows |
+| A-CH 04: two openings at once, or over a failed save | real | With the phones' change, which follows |
+| A-CH 06: a refused copy of a longer save outlives its game | real, no app meets it | With the phones' change, which follows |
 
 ## Online play
 
@@ -40,29 +40,29 @@ used: iOS was read and checked by text only, and neither app ran on a device.
 | C-U 09, 10: ticks counted as frames; the lobby shows what was asked for | real | Fixed |
 | x: Connect refused in the console only | real | Fixed |
 | x (C-CH M-01): the browser goes into a match with the last one's adapter | refuted: Connect is off until Leave, which loads the game again | None |
-| C-CH 05, A-CH 01: the four-player adapter stays after a match on phones | real | Fixed in the bridge; rematch test |
+| C-CH 05, A-CH 01: the four-player adapter stays after a match on phones | real | With the phones' change, which follows |
 | x: disks with different saves are let in | real, every host | Fixed: the disk is part of the identity |
-| A-P 06, C-U 02: Android hosts two players only | real | Fixed |
-| C-U 18, A-U 13 (`T-NETPLAY-PING`) | real | Fixed in the bridge |
-| x: an iOS host cannot see the address or room code | real | Fixed |
+| A-P 06, C-U 02: Android hosts two players only | real | With the phones' change, which follows |
+| C-U 18, A-U 13 (`T-NETPLAY-PING`) | real | With the phones' change, which follows |
+| x: an iOS host cannot see the address or room code | real | With the phones' change, which follows |
 | C-U 19, A-U 14 (`T-NETPLAY-EDGE-CONTROLS`) | open | Desktop part belongs to the desktop track; watching in the browser and on phones is several days |
 
 ## Achievements, the rest of the apps, services
 
 | Finding | Verdict | What became of it |
 | --- | --- | --- |
-| A-P 02: a game in an archive is not recognised on phones | real | Fixed in the bridge |
-| C-P 14: identification completes for another game | real | Fixed (Android) |
-| x: switching achievements off leaves the session running | real | Fixed on both |
+| A-P 02: a game in an archive is not recognised on phones | real | With the phones' change, which follows |
+| C-P 14: identification completes for another game | real | With the phones' change, which follows |
+| x: switching achievements off leaves the session running | real | With the phones' change, which follows |
 | A-P 03: the browser bridge is not used by the program | real | The document said otherwise and is corrected; `T-BROWSER-RA-WIRING` |
-| C-P 11, 12: iOS filter lost, renderer not tried again | real | Fixed |
-| C-P 13: the external display shows an old picture with an HD pack | real | Fixed |
-| A-P 07, 08: Android paused loop; no Power Cycle | real | Fixed |
-| A-CH 05: Android closing order | real, low | Fixed |
-| C-U 17, x: success said without a game | real | Fixed |
-| A-P 12: files read on the main thread | real; its cost was not measured | Fixed |
-| x: a pad gone in the background; a pad on P3 of two; autofire while a match waits | real | Fixed |
-| x: a movie's last frame has the player's options | real | Fixed in the bridge |
+| C-P 11, 12: iOS filter lost, renderer not tried again | real | With the phones' change, which follows |
+| C-P 13: the external display shows an old picture with an HD pack | real | With the phones' change, which follows |
+| A-P 07, 08: Android paused loop; no Power Cycle | real | With the phones' change, which follows |
+| A-CH 05: Android closing order | real, low | With the phones' change, which follows |
+| C-U 17, x: success said without a game | real | With the phones' change, which follows |
+| A-P 12: files read on the main thread | real; its cost was not measured | With the phones' change, which follows |
+| x: a pad gone in the background; a pad on P3 of two; autofire while a match waits | real | With the phones' change, which follows |
+| x: a movie's last frame has the player's options | real | With the phones' change, which follows |
 | C-P 17: the save is copied twice a second | real; its cost was not measured | Fixed |
 | A-P 10, x: the canvas build's pace, keys, sound, picker | real | Fixed |
 | C-U 16, A-U 01: a browser script's commands are dropped | real | Fixed |
@@ -72,6 +72,6 @@ used: iOS was read and checked by text only, and neither app ran on a device.
 | C-P 10: the browser gives a relay no credentials | real | Fixed |
 | C-P 18: the page says that the signalling server is up | real | Fixed: text, and a check that asks |
 | A-P 11, A-CH 07: RetroArch deinit without unload | real, low | Fixed |
-| C-U 13 (`T-SAVES-HOSTS-FOLLOWUPS`), A-U 09.2: the four-screen setting; a log line before its copy | real | Fixed |
+| C-U 13 (`T-SAVES-HOSTS-FOLLOWUPS`), A-U 09.2: the four-screen setting; a log line before its copy | real | With the phones' change, which follows |
 | A-U 16, 19: forensics and debugger screens on phones | open | Later, with tickets |
 | C-U 21: the wait for the signalling server | already done in v3.8.3 | The ticket can be closed in part |

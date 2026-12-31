@@ -191,7 +191,8 @@ cartridge board and every `HardwareOptions` field), and a difference fails with
 options (ADR 0044). From v3.0.0 (`PROTOCOL_VERSION` 6, magic `"RNE6"`, ADR
 0045) the identity also carries the emulation epoch. Of a disk game the
 disk in the drive is part of the configuration (v3.8.4): a disk is its own save, the match
-starts with it as it is, and two that differ are refused where their machines used to part. Another epoch, or an
+starts with it as it is, and two that differ are refused where their machines used to part.
+So v3.8.4 plays no disk game with v3.8.3, whatever the disks are. Another epoch, or an
 older RustyNES's `Sync` (`"RNES"`, `"RNE5"`, decoded at exactly its own length
 and magic, since v3.1.0's protocol 7 / `"RNE7"` also v3.0.x's `"RNE6"`, and since
 v3.2.0's protocol 8 / `"RNE8"` also v3.1.x's `"RNE7"`, each of which names its
@@ -410,16 +411,18 @@ WebSocket service) that brokers, per match, the standard WebRTC handshake:
    `WebRtcTransport::new(channel)` when it was made, so that nothing said early is missed.
 5. **Every player says what it runs (v3.8.4, `IdentityGate`)** when all channels are open:
    the `Sync` of §2, with ROM, settings and emulation epoch (ADR 0045), over one transport
-   for each other player. The channel sends nothing twice, so it is said eight times a
-   second until the other one is known to have it: a player begins only when it has
+   for each other player. The channel sends nothing twice, so it is said again an
+   eighth of a second later, or at the next step in a tab that is not in front, which has one
+   a second, until the other one is known to have it: a player begins only when it has
    everybody's, so its first message that is no `Sync` says so. No new message and no new
    protocol number. One that differs ends the attempt on both sides with the reason, before
    anything of the player's save is touched; the side that ends it goes on saying its own
-   for two seconds. The gate is then the transport of the `RollbackSession`. Until v3.8.4
+   for two seconds. If all of that is lost, the other one reads that a player left. The gate is then the transport of the `RollbackSession`. Until v3.8.4
    the session began at once and said it a single time.
 
 Each step has an end (v3.8.4). A description that the browser refuses, a connection that ICE
-gives up on, one that takes more than 40 seconds after the player has joined, and a player
+gives up on, one that takes more than 40 seconds after the player has joined, one that a
+player who was there first does not offer in that time, and a player
 that does not say within 15 seconds what it runs end the attempt with a message in the lobby.
 Waiting for a player to join has no limit. Candidates that come before the description they
 belong to are kept until it is set. All this runs from a timer too, so it goes on in a tab

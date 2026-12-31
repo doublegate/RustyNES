@@ -201,8 +201,8 @@ and a live RA login (below).
 
 **Not built yet (checked for v3.8.4): the program does not use the bridge.** `App` makes a
 `BrowserRaSession` and asks it for the caveat banner, and nothing calls its `init`,
-`begin_login`, `load_game` or `do_frame`; there is no login in the page. So a build with
-`browser-cheevos` shows the banner, which says that the proxy is not configured whatever the
+`begin_login`, `load_game` or `do_frame`; there is no login in the page. So a build of
+the full page (`wasm-winit`) with `browser-cheevos` shows the banner, which says that the proxy is not configured whatever the
 page is told, and nothing else. Until v3.8.4 this page said that only the two steps below
 were left. They come after that work (`T-BROWSER-RA-WIRING`).
 

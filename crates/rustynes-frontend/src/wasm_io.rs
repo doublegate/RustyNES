@@ -29,7 +29,7 @@ use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::*;
 
 use crate::save_state::hex_sha256;
-use crate::web_store::{Local, StoreError, decode_local, encode_local};
+use crate::web_store::{Local, Mark, StoreError, decode_local, encode_local};
 
 /// Build the `localStorage` key for a save-state slot, keyed by the ROM
 /// SHA-256 (hex) so distinct ROMs never collide — the browser analogue of
@@ -52,19 +52,19 @@ fn local_storage() -> Result<Option<web_sys::Storage>, StoreError> {
     window.local_storage().map_err(|_| StoreError::Shut)
 }
 
-/// Now, in milliseconds since 1970: the mark of a copy, [`Local::newer`].
-#[must_use]
+/// A number for [`Mark::own`], which no other copy has.
 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // positive, and below 2^53
-pub fn now_ms() -> u64 {
-    js_sys::Date::now() as u64
+fn own_number() -> u64 {
+    1 + (js_sys::Math::random() * 9e15) as u64
 }
 
-/// Write `bytes` to `localStorage` as base64, with the mark of [`Local::newer`] if `newer`.
+/// Write `bytes` to `localStorage` as base64. `newer`: with a [`Mark`], whose
+/// [`Mark::seen`] it is.
 ///
 /// # Errors
 ///
 /// The browser's reason, or that there is no such store.
-pub fn local_write(key: &str, bytes: &[u8], newer: bool) -> Result<(), String> {
+pub fn local_write(key: &str, bytes: &[u8], newer: Option<u64>) -> Result<(), String> {
     let storage = local_storage()
         .map_err(|why| why.to_string())?
         .ok_or("no localStorage")?;
@@ -74,8 +74,12 @@ pub fn local_write(key: &str, bytes: &[u8], newer: bool) -> Result<(), String> {
     if encoded.is_empty() && !bytes.is_empty() {
         return Err("base64 encoding failed".into());
     }
+    let mark = newer.map(|seen| Mark {
+        seen,
+        own: own_number(),
+    });
     storage
-        .set_item(key, &encode_local(&encoded, newer.then(now_ms)))
+        .set_item(key, &encode_local(&encoded, mark))
         .map_err(|_| "localStorage refused it".into())
 }
 

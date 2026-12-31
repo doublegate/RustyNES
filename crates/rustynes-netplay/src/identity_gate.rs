@@ -22,14 +22,18 @@
 //!
 //! What a peer that is already playing sends meanwhile is kept for the session.
 
+use core::time::Duration;
 use std::collections::VecDeque;
+
+use web_time::Instant;
 
 use crate::message::{IdentityMismatch, KEY_SHARE_LEN, NetMessage, SessionIdentity, SyncVerdict};
 use crate::session::{MAX_PLAYERS, NetplayError};
 use crate::transport::Transport;
 
-/// Our `Sync` is sent again every so many ticks: about eight times a second.
-const RESEND_TICKS: u32 = 8;
+/// How long after our `Sync` it is sent again, at the next tick. By the clock and not by the
+/// number of ticks: a page that is not in front has one a second.
+const RESEND: Duration = Duration::from_millis(125);
 
 /// How many messages of one peer are kept until the session begins. A peer that plays ahead
 /// stands still after a few frames, and sends again what was not acknowledged.
@@ -59,7 +63,9 @@ struct Link<T> {
 pub struct IdentityGate<T> {
     identity: SessionIdentity,
     links: Vec<Link<T>>,
-    ticks: u32,
+    /// When ours was sent last.
+    said: Instant,
+    clock: fn() -> Instant,
 }
 
 impl<T: Transport> IdentityGate<T> {
@@ -80,7 +86,8 @@ impl<T: Transport> IdentityGate<T> {
         let mut gate = Self {
             identity,
             links,
-            ticks: 0,
+            said: Instant::now(),
+            clock: Instant::now,
         };
         gate.say_ours();
         gate
@@ -101,10 +108,11 @@ impl<T: Transport> IdentityGate<T> {
         }
     }
 
-    /// One tick of the clock that sends ours again.
+    /// Send ours again when it is time.
     fn beat(&mut self) {
-        self.ticks = self.ticks.wrapping_add(1);
-        if self.ticks.is_multiple_of(RESEND_TICKS) {
+        let now = (self.clock)();
+        if now.saturating_duration_since(self.said) >= RESEND {
+            self.said = now;
             self.say_ours();
         }
     }
@@ -220,7 +228,44 @@ mod tests {
             }
         }
         let gates = links.into_iter().zip(identities);
-        gates.map(|(l, i)| IdentityGate::new(*i, l)).collect()
+        let gates = gates.map(|(l, i)| IdentityGate {
+            said: clock(),
+            clock,
+            ..IdentityGate::new(*i, l)
+        });
+        gates.collect()
+    }
+
+    std::thread_local! {
+        static NOW: core::cell::Cell<Instant> = core::cell::Cell::new(Instant::now());
+    }
+
+    fn clock() -> Instant {
+        NOW.get()
+    }
+
+    fn pass(time: Duration) {
+        NOW.set(NOW.get() + time);
+    }
+
+    const FRAME: Duration = Duration::from_micros(16_639);
+
+    /// A page that is not in front ticks once a second, and has 15 seconds for all of this.
+    #[test]
+    fn a_page_in_the_background_says_it_at_every_tick() {
+        let mut gates = mesh(&[SessionIdentity::new(ROM, [1; 32]); 2], 3);
+        let mut open = [None; 2];
+        for second in 0..15 {
+            pass(Duration::from_secs(1));
+            for (gate, open) in gates.iter_mut().zip(&mut open) {
+                if gate.tick().unwrap() == GateState::Open {
+                    open.get_or_insert(second);
+                }
+            }
+        }
+        for open in open {
+            assert!(open.is_some_and(|at| at < 8), "{open:?}");
+        }
     }
 
     /// The opening messages are lost, as over a channel that sends nothing twice. Nobody is
@@ -231,6 +276,7 @@ mod tests {
             let mut gates = mesh(&vec![SessionIdentity::new(ROM, [1; 32]); n], 3);
             let mut open = vec![false; n];
             for tick in 0..60 {
+                pass(FRAME);
                 for (i, gate) in gates.iter_mut().enumerate() {
                     match gate.tick().unwrap() {
                         GateState::Open => open[i] = true,
@@ -260,6 +306,7 @@ mod tests {
             let mut gates = mesh(&[ours, ours, odd, ours], 3);
             let mut refused = [None; 4];
             for _ in 0..60 {
+                pass(FRAME);
                 for (i, gate) in gates.iter_mut().enumerate() {
                     match gate.tick() {
                         Ok(GateState::Open) => panic!("player {i} was let in"),
@@ -295,7 +342,9 @@ mod tests {
         for _ in 0..4 {
             second.links[0].transport.poll();
         }
-        while first.tick().unwrap() != GateState::Open {}
+        while first.tick().unwrap() != GateState::Open {
+            pass(FRAME);
+        }
         let session = |local_player, gate| {
             let config = SessionConfig {
                 local_player,
@@ -306,6 +355,7 @@ mod tests {
         let mut a = session(0, first);
         let mut ticks = 0;
         while second.tick().unwrap() != GateState::Open {
+            pass(FRAME);
             a.add_local_input(Buttons::A);
             a.advance(&mut one).unwrap();
             ticks += 1;
@@ -314,6 +364,7 @@ mod tests {
         assert!(ticks > 5, "nothing was lost");
         let mut b = session(1, second);
         for _ in 0..120 {
+            pass(FRAME);
             a.add_local_input(Buttons::A);
             a.advance(&mut one).unwrap();
             b.add_local_input(Buttons::B);

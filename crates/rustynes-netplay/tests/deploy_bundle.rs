@@ -61,6 +61,7 @@ fn the_relay_reaches_no_private_network() {
         ["2002:a00::", "2002:c0a8:ffff::1"],
         ["2001::1", "2001:db8::1"],
         ["fc00::", "fdff:ffff:ffff:ffff:ffff:ffff:ffff:ffff"],
+        ["::1", "::1"],
         ["fe80::", "febf:ffff:ffff:ffff:ffff:ffff:ffff:ffff"],
         ["fec0::1", "ff02::1"],
     ] {

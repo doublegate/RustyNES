@@ -2253,7 +2253,7 @@ fn a_disk_write_that_was_taken_back_leaves_the_file_soon() {
     // The later one stays known, for a state of its time may be loaded next.
     assert_eq!(
         core.fds_filed,
-        [disk_digest(&taken_back), disk_digest(&now)]
+        [&now, &taken_back, &now].map(|disk| disk_digest(disk))
     );
     let _ = std::fs::remove_file(&file);
 }
@@ -2317,6 +2317,46 @@ fn the_disk_that_was_booted_stays_known() {
     assert_eq!((filed.len(), filed[0]), (FDS_FILED, 7));
     remember_filed(&mut filed, 7);
     assert_eq!((filed.len(), filed.last()), (FDS_FILED, Some(&7)));
+    // Also when the file has gone back to it in between.
+    for digest in 100_000..100_000 + 2 * FDS_FILED as u64 {
+        remember_filed(&mut filed, digest);
+        remember_filed(&mut filed, digest);
+    }
+    assert_eq!((filed.len(), filed[0]), (FDS_FILED, 7));
+    let newest: std::collections::HashSet<_> = filed[1..].iter().collect();
+    assert_eq!(newest.len(), FDS_FILED - 1, "each once");
+}
+
+/// v3.8.4: the file cannot be written for a long time, and the game goes on writing. The first
+/// state is loaded again when it can: its write is this session's, however many came after.
+#[test]
+fn a_write_that_never_reached_the_file_is_not_forgotten() {
+    let mut nes = Nes::from_disk(synthetic_disk(1), &synthetic_bios()).expect("a disk");
+    while !nes.disk_is_dirty() {
+        nes.run_frame();
+    }
+    let waiting = nes.snapshot();
+    let mut core = RustyNesLibretro {
+        nes: Some(nes),
+        fds_save_path: Some("no/such/folder/disk".into()),
+        ..RustyNesLibretro::default()
+    };
+    core.note_unfiled_disk();
+    for later in [FDS_FILED - 1, FDS_FILED, 3 * FDS_FILED] {
+        for n in 0..later as u64 {
+            let nes = core.nes.as_mut().expect("a game");
+            let mut image = nes.disk_image_bytes();
+            image[60_000..60_008].copy_from_slice(&n.to_le_bytes());
+            core.fds_unfiled.insert(disk_digest(&image));
+        }
+        core.nes
+            .as_mut()
+            .expect("a game")
+            .restore(&waiting)
+            .expect("a state");
+        core.take_restored_disk();
+        assert!(core.dirty_disk().is_some(), "after {later} others");
+    }
 }
 
 /// v3.8.4: a save that lost its end is a disk without its last side to the parser, and the

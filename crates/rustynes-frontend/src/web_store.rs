@@ -27,11 +27,13 @@
 //!
 //! The mark of rule 2 stands in the value itself ([`encode_local`]) and not under
 //! a key of its own: one `setItem` either happens or does not, so a full store
-//! cannot leave a mark beside bytes it is not about. It says when the copy was made
-//! (v3.8.4), because the copy is to go once `IndexedDB` has something later, and the
-//! browser can refuse that. `IndexedDB` then notes the time ([`Local::unless_over`]):
-//! until v3.8.4 the refusal went unnoticed, and the old copy came first at the next
-//! visit.
+//! cannot leave a mark beside bytes it is not about.
+//!
+//! A copy is to go once `IndexedDB` has something later, and the browser can refuse that.
+//! `IndexedDB` then notes that it is over ([`Note`], v3.8.4): until then the refusal went
+//! unnoticed, and the old copy came first at the next visit. No clock is asked, since one
+//! can stand still or go back. The notes are counted, and a copy says how many its session
+//! had seen ([`Mark`]): one that comes after a note has seen it.
 
 /// Why a stored record was not handed over.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -108,17 +110,80 @@ pub struct Local {
     /// The stored bytes.
     pub bytes: Vec<u8>,
     /// Set if it was written by a session that had read `IndexedDB`'s record
-    /// first, so that it follows from that one: when, in milliseconds since 1970 (0 in a
-    /// value of v3.8.3, which did not say).
-    pub newer: Option<u64>,
+    /// first, so that it follows from that one.
+    pub newer: Option<Mark>,
+}
+
+/// What a copy in `localStorage` that follows from `IndexedDB`'s record says of itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Mark {
+    /// The number of the last [`Note`] that its session had seen. 0 for none, and in a value
+    /// of v3.8.3, which did not say.
+    pub seen: u64,
+    /// Tells it from every other copy: a random number, or 0 in a value of v3.8.3.
+    pub own: u64,
+}
+
+impl Mark {
+    /// [`Self::seen`] of a state that the player saves while `IndexedDB` does not open: it is
+    /// the newer one whatever is noted there.
+    pub const CHOSEN: u64 = u64::MAX;
+}
+
+/// Kept beside a record of `IndexedDB`: that is later than a copy in `localStorage` which could
+/// not be removed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Note {
+    /// How many there have been for this record.
+    pub count: u64,
+    /// [`Mark::own`] of the copy it is about, if that could be read.
+    pub of: Option<u64>,
+}
+
+impl Note {
+    /// The note after this one, about `copy`.
+    #[must_use]
+    pub fn next(self, copy: Option<Mark>) -> Self {
+        Self {
+            count: self.count + 1,
+            of: copy.map(|mark| mark.own),
+        }
+    }
+
+    /// The bytes that are stored.
+    #[must_use]
+    pub fn to_bytes(self) -> Vec<u8> {
+        let numbers = [Some(self.count), self.of];
+        numbers
+            .into_iter()
+            .flatten()
+            .flat_map(u64::to_le_bytes)
+            .collect()
+    }
+
+    /// Undo [`Self::to_bytes`]. Anything else is no note.
+    #[must_use]
+    pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
+        let mut numbers = bytes
+            .chunks(8)
+            .map(|n| n.try_into().ok().map(u64::from_le_bytes));
+        let count = numbers.next()??;
+        let of = match numbers.next() {
+            Some(of) => Some(of?),
+            None => None,
+        };
+        numbers.next().is_none().then_some(Self { count, of })
+    }
 }
 
 impl Local {
-    /// This copy, where `IndexedDB` notes that it had something later at `over` while the
-    /// copies there were could not be removed. One made after that still counts as newer.
+    /// This copy, where `IndexedDB` has `note` beside its record. One that is over does not
+    /// count as newer any more.
     #[must_use]
-    pub fn unless_over(mut self, over: Option<u64>) -> Self {
-        self.newer = self.newer.filter(|&at| over.is_none_or(|over| at > over));
+    pub fn unless_over(mut self, note: Note) -> Self {
+        self.newer = self
+            .newer
+            .filter(|mark| mark.seen >= note.count && note.of != Some(mark.own));
         self
     }
 }
@@ -129,21 +194,29 @@ const NEWER: &str = "newer:";
 
 /// The text `localStorage` keeps, for base64 text `encoded`.
 #[must_use]
-pub fn encode_local(encoded: &str, newer: Option<u64>) -> String {
-    newer.map_or_else(|| encoded.into(), |at| format!("{NEWER}{at}:{encoded}"))
+pub fn encode_local(encoded: &str, newer: Option<Mark>) -> String {
+    newer.map_or_else(
+        || encoded.into(),
+        |Mark { seen, own }| format!("{NEWER}{seen}.{own}:{encoded}"),
+    )
 }
 
 /// Undo [`encode_local`]: the base64 text, and [`Local::newer`].
 #[must_use]
-pub fn decode_local(value: &str) -> (&str, Option<u64>) {
+pub fn decode_local(value: &str) -> (&str, Option<Mark>) {
     let Some(rest) = value.strip_prefix(NEWER) else {
         return (value, None);
     };
-    match rest.split_once(':') {
-        // A time that is none leaves text that is no base64: the value is damaged.
-        Some((at, encoded)) => at.parse().map_or((value, None), |at| (encoded, Some(at))),
-        None => (rest, Some(0)),
-    }
+    let Some((mark, encoded)) = rest.split_once(':') else {
+        return (rest, Some(Mark { seen: 0, own: 0 }));
+    };
+    let numbers = mark
+        .split_once('.')
+        .and_then(|(seen, own)| Some((seen.parse().ok()?, own.parse().ok()?)));
+    // A mark that is none leaves text that is no base64: the value is damaged.
+    numbers.map_or((value, None), |(seen, own)| {
+        (encoded, Some(Mark { seen, own }))
+    })
 }
 
 /// Whether a session knows what `IndexedDB` holds.
@@ -182,6 +255,9 @@ pub struct Session {
     local_was_newer: bool,
     /// What it holds beside that.
     beside: Beside,
+    /// The last [`Note`] that this session knows of, or the one that the copy knew which it
+    /// began from. A copy it makes says so.
+    seen: u64,
 }
 
 /// What a write to `IndexedDB` does about `localStorage`.
@@ -204,9 +280,9 @@ pub enum Place {
         /// And the copy in `localStorage`.
         copies: Copies,
     },
-    /// `localStorage`, marked with [`Local::newer`].
+    /// `localStorage`.
     Local {
-        /// The mark.
+        /// With a [`Mark`], which says [`Session::seen`].
         newer: bool,
         /// Something else is there, or may be: it is moved to another name first.
         keep_first: bool,
@@ -214,6 +290,19 @@ pub enum Place {
 }
 
 impl Session {
+    /// The number of the last [`Note`] this session knows of.
+    #[must_use]
+    pub const fn seen(&self) -> u64 {
+        self.seen
+    }
+
+    /// `IndexedDB` has the note of this number.
+    #[must_use]
+    pub const fn knowing(mut self, note: u64) -> Self {
+        self.seen = note;
+        self
+    }
+
     /// Whether `IndexedDB` may hold a record that this session was not shown.
     #[must_use]
     pub const fn missed(&self) -> bool {
@@ -323,6 +412,7 @@ pub fn pick(
         local_is_older: local.is_some(),
         local_was_newer: local.is_some_and(|l| l.newer.is_some()),
         beside,
+        seen: local.and_then(|l| l.newer).map_or(0, |mark| mark.seen),
     };
     match (indexed, local) {
         (Some(_) | None, Ok(Some(local))) if local.newer.is_some() => {
@@ -382,11 +472,13 @@ impl SlotScan {
 mod tests {
     use super::*;
 
+    const COPY: Mark = Mark { seen: 3, own: 77 };
+
     #[allow(clippy::unnecessary_wraps)] // as `pick` takes it
     fn local(byte: u8, newer: bool) -> Result<Option<Local>, StoreError> {
         Ok(Some(Local {
             bytes: vec![byte],
-            newer: newer.then_some(5),
+            newer: newer.then_some(COPY),
         }))
     }
 
@@ -474,19 +566,82 @@ mod tests {
         assert_eq!(s.place(true), RETIRE, "it is tried again");
         s.stored(RETIRE, true);
         assert_eq!(s.place(true), INDEXED);
-        // The next visit finds it. IndexedDB says that it was over at 5, at 4, or never.
-        for (over, first) in [(Some(5), 1), (Some(4), 2), (None, 2)] {
-            let left = local(2, true).map(|l| l.map(|l| l.unless_over(over)));
+        // The next visit finds it, and what IndexedDB notes.
+        let none = Note::default();
+        let read = Note { count: 3, of: None };
+        for (note, first) in [
+            (none, 2),
+            (read, 2),
+            (read.next(Some(COPY)), 1),
+            (read.next(None), 1),
+            // A state that was saved without IndexedDB is known by its own number alone.
+            (
+                Note {
+                    count: 1,
+                    of: Some(77),
+                },
+                1,
+            ),
+            (
+                Note {
+                    count: 3,
+                    of: Some(78),
+                },
+                2,
+            ),
+        ] {
+            let left = local(2, true).map(|l| l.map(|l| l.unless_over(note)));
             let got = outcome(Indexed::Read(Some(vec![1])), left);
-            assert_eq!(got.0, Some(first), "{over:?}");
+            assert_eq!(got.0, Some(first), "{note:?}");
+            assert_eq!(Note::from_bytes(&note.to_bytes()), Some(note));
         }
-        // A value of v3.8.3 does not say when it was made, so any note is about it too.
+        for bad in [&[][..], &[1; 7], &[1; 15], &[1; 24]] {
+            assert_eq!(Note::from_bytes(bad), None);
+        }
+        // A value of v3.8.3 has no number, so any note is about it.
         let old = Local {
             bytes: vec![2],
             newer: decode_local("newer:QUJD").1,
         };
-        assert_eq!(old.clone().unless_over(None).newer, Some(0));
-        assert_eq!(old.unless_over(Some(1)).newer, None);
+        assert!(old.clone().unless_over(none).newer.is_some());
+        assert_eq!(old.unless_over(none.next(None)).newer, None);
+    }
+
+    /// v3.8.4: what is played after a copy was over comes first again, whatever the clock says
+    /// and however soon it is; and so does a state that the player saves.
+    #[test]
+    fn a_copy_that_comes_after_a_note_is_the_newer() {
+        let note = Note::default().next(Some(COPY));
+        let left = local(2, true).map(|l| l.map(|l| l.unless_over(note)));
+        let (bytes, session) = pick(Indexed::Read(Some(vec![1])), left).unwrap();
+        assert_eq!(bytes, Some(vec![1]));
+        let session = session.knowing(note.count);
+        assert!(matches!(
+            session.place(false),
+            Place::Local { newer: true, .. }
+        ));
+        for seen in [session.seen(), Mark::CHOSEN] {
+            let copy = Local {
+                bytes: vec![3],
+                newer: Some(Mark { seen, own: 78 }),
+            };
+            assert!(copy.unless_over(note).newer.is_some());
+        }
+        // One whose session could not ask, and went on from the copy that is over, is over too.
+        let (_, blind) = pick(Indexed::NotOpened, local(2, true)).unwrap();
+        let copy = Local {
+            bytes: vec![4],
+            newer: Some(Mark {
+                seen: blind.seen(),
+                own: 79,
+            }),
+        };
+        let later = Note {
+            count: COPY.seen,
+            of: None,
+        }
+        .next(Some(COPY));
+        assert_eq!(copy.unless_over(later).newer, None);
     }
 
     /// v3.8.4: what was played while `IndexedDB` did not open, and could not be stored
@@ -561,7 +716,12 @@ mod tests {
 
     #[test]
     fn the_mark_is_part_of_the_value() {
-        for newer in [None, Some(0), Some(1_800_000_000_000)] {
+        let none = Mark { seen: 0, own: 0 };
+        let chosen = Mark {
+            seen: Mark::CHOSEN,
+            own: 5,
+        };
+        for newer in [None, Some(none), Some(COPY), Some(chosen)] {
             let value = encode_local("QUJD", newer);
             assert_eq!(decode_local(&value), ("QUJD", newer));
         }
@@ -570,8 +730,10 @@ mod tests {
             "QUJD",
             "as every build wrote it"
         );
-        assert_eq!(decode_local("newer:QUJD"), ("QUJD", Some(0)), "v3.8.3");
-        assert_eq!(decode_local("newer:x:QUJD").1, None, "damaged");
+        assert_eq!(decode_local("newer:QUJD"), ("QUJD", Some(none)), "v3.8.3");
+        for damaged in ["newer:x:QUJD", "newer:5:QUJD", "newer:5.x:QUJD"] {
+            assert_eq!(decode_local(damaged), (damaged, None));
+        }
     }
 
     #[test]
