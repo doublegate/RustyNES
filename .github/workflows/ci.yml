@@ -580,7 +580,7 @@ jobs:
       - name: coverage runner tests
         run: python3 -B scripts/ci/test_coverage.py
       # v3.8.3: what reads cargo-semver-checks takes no silence for a yes. The check
-      # itself builds for minutes and is in run_gates.sh (T-CI-API-COMPAT).
+      # itself builds for minutes: the job `api-compat`.
       - name: public API check tests
         run: python3 -B scripts/ci/test_api_compat.py
       # v3.8.2 (`T-RA-PROXY-PATH`): the example RetroAchievements proxy reaches one
@@ -1755,6 +1755,30 @@ jobs:
           path: ${{ runner.temp }}/mermaid-renders
           retention-days: 7
 
+  # v3.8.4 (`T-CI-API-COMPAT`): a patch or minor release takes nothing away from the public
+  # Rust API of the library crates. Until now only run_gates.sh asked, before a release,
+  # when the change was long merged. A break that is meant goes into the script's ACCEPTED.
+  # The tool is a checked prebuilt program; it documents each crate twice, today's and the
+  # last release's. No cargo cache: its builds are in a folder that rust-cache does not keep.
+  api-compat:
+    name: public Rust API against the last release
+    needs: [changes, setup]
+    if: ${{ needs.changes.outputs.code == 'true' && needs.setup.outputs.heavy == 'true' }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0  # the last release's tag, and its commit
+          persist-credentials: false
+      - uses: ./.github/actions/rust-setup
+        with:
+          cache: "false"
+      - uses: taiki-e/install-action@v2.91.12
+        with:
+          tool: cargo-semver-checks@0.52.0
+      - run: python3 -B scripts/ci/api_compat.py
+
   # v3.8.3: the tests that read our documents, for a change of documents alone. They
   # live in the test harness (`cargo test --workspace` runs them), and that runs for a
   # change of code only, so a release note with a placeholder left in it passed CI and
@@ -1874,7 +1898,7 @@ jobs:
   # every job but `prose`, whose audits `test` runs; `workflow_audit.py` holds the list.
   every-gate:
     name: every gate ran
-    needs: [changes, setup, lint, test, full-build, test-roms, no_std, wasm, libretro-cross, bench, fuzz, coverage, dap-fixtures, reuse, mermaid, markdownlint]
+    needs: [changes, setup, lint, test, full-build, test-roms, no_std, wasm, libretro-cross, bench, fuzz, coverage, dap-fixtures, api-compat, reuse, mermaid, markdownlint]
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     steps:
@@ -1883,7 +1907,7 @@ jobs:
   ci-success:
     name: CI success
     if: ${{ always() }}
-    needs: [changes, setup, lint, test, full-build, test-roms, no_std, wasm, libretro-cross, bench, fuzz, coverage, dap-fixtures, prose, reuse, mermaid, markdownlint]
+    needs: [changes, setup, lint, test, full-build, test-roms, no_std, wasm, libretro-cross, bench, fuzz, coverage, dap-fixtures, api-compat, prose, reuse, mermaid, markdownlint]
     runs-on: ubuntu-26.04
     # Typical: instant. Bounded so a hung job cannot hold the
     # concurrency group -- see the block comment above `concurrency`.

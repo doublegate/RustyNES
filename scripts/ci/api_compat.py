@@ -8,7 +8,8 @@ number components"). This runs `cargo semver-checks` (0.52.0) for each library c
 
     python3 -B scripts/ci/api_compat.py [--base v3.8.2] [crate ...]
 
-Without `--base` it is the newest tag HEAD contains. It builds each crate's documentation twice,
+Without `--base` it is the newest tag before HEAD, so that a release's own commit is compared
+with the release before and not with itself. It builds each crate's documentation twice,
 so it takes minutes. Exit status: 0 nothing is gone, 1 something is, 2 a crate was not
 compared, which includes a tool that did not run or ran no checks. Its predecessor, a
 script by hand, ended in the middle of the crates and was read as a success (v3.8.3).
@@ -53,6 +54,10 @@ ACCEPTED = {
 _CHECKED = re.compile(r"^\s*Checked \[.*?\] (\d+) checks: (\d+) pass(?:, (\d+) fail)?", re.M)
 
 
+# What stands for a whole library that is gone, in a report and in ACCEPTED.
+WHOLE = "the whole crate"
+
+
 class NotCompared(Exception):
     """The tool did not say what it found."""
 
@@ -65,6 +70,22 @@ def libraries(root: Path = ROOT) -> list[str]:
     if found := sorted(crates - NOT_LIBRARIES.keys()):
         return found
     raise NotCompared("no library crate found")
+
+
+def git(*args: str) -> str:
+    done = subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True, check=False)
+    if done.returncode:
+        raise NotCompared(f"git {args[0]}: {done.stderr.strip()}")
+    return done.stdout
+
+
+def libraries_at(base: str) -> set[str]:
+    """The libraries the release had. The tree of today cannot name one that is gone."""
+    files = git("ls-tree", "-r", "--name-only", f"{base}^{{commit}}", "--", "crates")
+    found = set(re.findall(r"^crates/([^/]+)/src/lib\.rs$", files, re.M)) - NOT_LIBRARIES.keys()
+    if not found:
+        raise NotCompared(f"{base} has no library crate")
+    return found
 
 
 def read_report(status: int, report: str) -> tuple[int, list[str]]:
@@ -114,19 +135,17 @@ def compare(crate: str, base: str) -> tuple[int, str]:
 
 
 def newest_tag() -> str:
-    tag = subprocess.run(
-        ["git", "describe", "--tags", "--abbrev=0", "--match", "v[0-9]*"],
-        cwd=ROOT,
-        capture_output=True,
-        text=True,
-        check=False,
-    ).stdout.strip()
-    if not tag:
-        raise NotCompared("no release tag here; name one with --base")
-    return tag
+    """The newest release before HEAD. HEAD itself can be one: the check is run again after
+    a release, and until v3.8.4 it then compared the release with itself."""
+    match = ("--match", "v[0-9]*", "--exclude", "*-*")
+    at_head = git("tag", "--points-at", "HEAD", "--list", "v[0-9]*").split()
+    try:
+        return git("describe", "--tags", "--abbrev=0", *match, "HEAD^" if at_head else "HEAD").strip()
+    except NotCompared as e:
+        raise NotCompared(f"no release tag here; name one with --base ({e})") from e
 
 
-def main(argv: list[str], run=compare) -> int:
+def main(argv: list[str], run=compare, had=libraries_at) -> int:
     args = argparse.ArgumentParser(description="What the library crates' public API has lost.")
     args.add_argument("--base", help="the release's tag (default: the newest one HEAD contains)")
     args.add_argument("crates", nargs="*", help="only these")
@@ -136,11 +155,20 @@ def main(argv: list[str], run=compare) -> int:
         known = libraries()
         if wrong := sorted(set(opts.crates) - set(known)):
             raise NotCompared(f"not a library crate: {', '.join(wrong)}")
+        before = had(base)
     except NotCompared as e:
         print(f"api_compat: {e}", file=sys.stderr)
         return 2
     crates = opts.crates or known
     broken = missed = 0
+    for crate in sorted(before - set(known)) if not opts.crates else ():
+        if complaints := judge(base, crate, [WHOLE]):
+            broken += 1
+            print(f"{crate}: a library of {base}, and not here")
+            print("\n".join(f"    {line}" for line in complaints))
+    if new := [crate for crate in crates if crate not in before]:
+        print(f"new since {base}, nothing to compare: {', '.join(new)}")
+        crates = [crate for crate in crates if crate in before]
     for crate in crates:
         report = ""
         try:

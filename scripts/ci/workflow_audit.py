@@ -355,7 +355,7 @@ def prose_tests(root: Path, ci: str) -> list[str]:
 
 # Jobs of ci.yml that check the code, and so belong in the local run as well. `prose` is not
 # one of them: `cargo test --workspace` runs its tests too.
-GATE_JOBS = ("lint", "test", "test-roms", "no_std", "wasm", "reuse")
+GATE_JOBS = ("lint", "test", "test-roms", "no_std", "wasm", "api-compat", "reuse")
 # A command of those jobs that `run_gates.sh` leaves out, as a regex, and why.
 GATES_ELSEWHERE = {
     r"--no-run\b": "the build half of a step whose run half is compared",
