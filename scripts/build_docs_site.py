@@ -30,7 +30,8 @@ a STAGED COPY of ``docs/`` and then builds that copy:
 
 The stage keeps its ``.cache/`` between runs (the social cards and the fonts
 the privacy plugin downloads), so a second local build is fast; CI starts
-clean. Exit status is Zensical's: with ``--strict`` (the default) any warning,
+clean. Both folders get a mark when this script makes them, and a folder that
+holds files and has none is refused, never emptied. Exit status is Zensical's: with ``--strict`` (the default) any warning,
 such as a broken link or a missing image, is an error.
 """
 
@@ -50,6 +51,13 @@ import pathspec
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
+
+DEFAULT_STAGE = ROOT / ".cache" / "docs-site"
+DEFAULT_SITE = ROOT / "site"
+# What this script writes into a folder it made. It empties and replaces only a folder that
+# has it: names like docs/, site/ or index.html are in many a folder that is not ours.
+STAGE_MARK = ".rustynes-docs-stage"
+SITE_MARK = ".rustynes-docs-site"
 
 # Zensical's default exclusions, applied before the configured patterns:
 # dotfiles, files inside dot directories, and a top-level templates/.
@@ -107,6 +115,17 @@ def exclusion_check(docs_dir: Path, exclude_docs: str | list[str]):
     return excluded
 
 
+def _is_ours(folder: Path, mark: str, default: Path) -> bool:
+    """Whether what is in ``folder`` may go: nothing is, or this script made it. The two default
+    folders are git-ignored for it alone, and those of before v3.8.4 have no mark."""
+    return (
+        not folder.exists()
+        or folder == default
+        or (folder / mark).is_file()
+        or (folder.is_dir() and not any(folder.iterdir()))
+    )
+
+
 def _overlaps(a: Path, b: Path) -> bool:
     """True when one path is the other or contains it."""
     return a == b or a in b.parents or b in a.parents
@@ -136,6 +155,11 @@ def _check_stage(config_path: Path, docs_name: str, stage_dir: Path) -> Path:
         or _tracked_files_under(stage_dir)
     ):
         raise SystemExit(f"refusing --stage-dir {stage_dir}: the repository has files there")
+    if not _is_ours(stage_dir, STAGE_MARK, DEFAULT_STAGE):
+        raise SystemExit(
+            f"refusing --stage-dir {stage_dir}: it holds files and is not a stage of this script. "
+            "Name a new or an empty folder"
+        )
     return src_docs
 
 
@@ -171,6 +195,7 @@ def stage(config_path: Path, stage_dir: Path) -> tuple[Path, int, int]:
     repo_url = config.get("repo_url", "")
 
     stage_dir.mkdir(parents=True, exist_ok=True)
+    (stage_dir / STAGE_MARK).touch()
     staged_docs = stage_dir / docs_name
     staged_config = stage_dir / config_path.name
     # `docs_dir: a/docs` with a link at <stage>/a would lead the removal and the copy elsewhere.
@@ -225,10 +250,6 @@ def _tracked_files_under(path: Path) -> bool:
     return bool(out.stdout.strip())
 
 
-# Every handbook has it, and it is how a folder that this script wrote is known again.
-_BUILT_HERE = ("index.html", "404.html", "assets/javascripts")
-
-
 def _safe_output(site_dir: Path, stage_dir: Path, src_docs: Path = ROOT / "docs") -> Path:
     """The output directory is replaced wholesale, so it must be one of its own."""
     # Before it is resolved: what is removed below would be the link's target, which may be
@@ -252,13 +273,9 @@ def _safe_output(site_dir: Path, stage_dir: Path, src_docs: Path = ROOT / "docs"
             f"refusing to replace {site_dir}: choose an output directory of its own "
             "(not the repository, docs/, the stage, or anything git tracks)"
         )
-    if (
-        site_dir.exists()
-        and any(site_dir.iterdir())
-        and not all((site_dir / name).exists() for name in _BUILT_HERE)
-    ):
+    if not _is_ours(site_dir, SITE_MARK, DEFAULT_SITE):
         raise SystemExit(
-            f"refusing to replace {site_dir}: it holds something that is no built handbook. "
+            f"refusing to replace {site_dir}: it holds something, and is no built handbook of this script. "
             "Remove it yourself, or choose another --site-dir"
         )
     return site_dir
@@ -457,8 +474,8 @@ def _zensical(name: str) -> str:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--config", type=Path, default=ROOT / "mkdocs.yml")
-    ap.add_argument("--site-dir", type=Path, default=ROOT / "site")
-    ap.add_argument("--stage-dir", type=Path, default=ROOT / ".cache" / "docs-site")
+    ap.add_argument("--site-dir", type=Path, default=DEFAULT_SITE)
+    ap.add_argument("--stage-dir", type=Path, default=DEFAULT_STAGE)
     ap.add_argument("--no-strict", action="store_true", help="report warnings without failing")
     ap.add_argument("--clean", action="store_true", help="pass --clean (drop the build cache)")
     ap.add_argument("--zensical", default="zensical", help="the zensical executable")
@@ -501,6 +518,7 @@ def main(argv: list[str] | None = None) -> int:
     if site_dir.exists():
         shutil.rmtree(site_dir)
     site_dir.parent.mkdir(parents=True, exist_ok=True)
+    (built / SITE_MARK).touch()
     shutil.move(str(built), site_dir)
     print(f"handbook written to {site_dir}")
     return 0

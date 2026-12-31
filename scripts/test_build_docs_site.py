@@ -255,9 +255,9 @@ class Stage(unittest.TestCase):
             _tree(root, ["nested/docs/index.md", "elsewhere/docs", "elsewhere/mkdocs.yml"])
             _tree(root, ["file/docs/index.md", "tree/docs/keep.md"])
             for where, docs in (("elsewhere", "nested/docs"), ("tree", "nested/docs")):
+                _tree(root / f"stage-{where}", [BUILD.STAGE_MARK])
                 before = {p: p.read_bytes() for p in (root / where).rglob("*") if p.is_file()}
                 stage = root / f"stage-{where}"
-                stage.mkdir()
                 (stage / "nested").symlink_to(root / where)  # above what is removed
                 (root / "mkdocs.yml").write_text(f"site_name: t\ndocs_dir: {docs}\n")
                 with self.assertRaises(SystemExit):
@@ -266,7 +266,7 @@ class Stage(unittest.TestCase):
                 self.assertEqual(after, before)
             # The config's copy replaces a link of its name and does not write through it.
             stage = root / "stage"
-            stage.mkdir()
+            _tree(stage, [BUILD.STAGE_MARK])
             kept = root / "elsewhere" / "mkdocs.yml"
             (stage / "mkdocs.yml").symlink_to(kept)
             before = kept.read_bytes()
@@ -278,12 +278,32 @@ class Stage(unittest.TestCase):
         with tempfile.TemporaryDirectory() as t:
             root = Path(t)
             _tree(root, ["docs/index.md", "elsewhere/keep.md", "stage/site"])
+            _tree(root / "stage", [BUILD.STAGE_MARK])
             (root / "stage" / "docs").symlink_to(root / "elsewhere")
             (root / "mkdocs.yml").write_text("site_name: t\n", encoding="utf-8")
             BUILD.stage(root / "mkdocs.yml", root / "stage")
             self.assertTrue((root / "stage" / "docs" / "index.md").is_file())
             self.assertFalse((root / "stage" / "site").exists())
             self.assertTrue((root / "elsewhere" / "keep.md").is_file())  # the link's target
+
+    def test_a_strangers_project_survives_as_the_stage(self) -> None:
+        # Before v3.8.4 its docs/ and site/ were removed and its mkdocs.yml overwritten.
+        with tempfile.TemporaryDirectory() as t:
+            root = Path(t).resolve()
+            _tree(root, ["docs/index.md", "theirs/docs/keep.md", "theirs/site/keep.html"])
+            _tree(root, ["theirs/mkdocs.yml", "one-file/keep.md"])
+            (root / "link").symlink_to(root / "theirs")
+            (root / "mkdocs.yml").write_text("site_name: t\n", encoding="utf-8")
+            before = {p: p.read_bytes() for p in root.rglob("*") if p.is_file()}
+            for name in ("theirs", "link", "one-file"):
+                with self.assertRaisesRegex(SystemExit, "not a stage of this script", msg=name):
+                    BUILD.stage(root / "mkdocs.yml", root / name)
+            self.assertEqual({p: p.read_bytes() for p in root.rglob("*") if p.is_file()}, before)
+            # Its own, new or empty or used before, it takes.
+            (root / "empty").mkdir()
+            for name in ("new", "new", "empty"):
+                BUILD.stage(root / "mkdocs.yml", root / name)
+                self.assertTrue((root / name / "docs" / "index.md").is_file())
 
     def test_refuses_docs_dir_dot(self) -> None:
         with tempfile.TemporaryDirectory() as t:
@@ -348,6 +368,12 @@ class Stage(unittest.TestCase):
             for site in ("new", "new", "empty"):  # the second one replaces the first
                 self.assertEqual(self.built(root, root / site), 0, site)
                 self.assertTrue((root / site / "index.html").is_file())
+            # Any generated site has files of these names; it is not one of ours for that.
+            theirs = [f"theirs/{name}" for name in ("index.html", "404.html", "assets/javascripts/a.js")]
+            _tree(root, theirs)
+            with self.assertRaisesRegex(SystemExit, "no built handbook"):
+                self.built(root, root / "theirs")
+            self.assertEqual([f for f in theirs if (root / f).read_text() != "# x\n"], [])
 
     def test_refuses_an_output_over_the_configs_own_docs_or_a_file(self) -> None:
         with tempfile.TemporaryDirectory() as t:

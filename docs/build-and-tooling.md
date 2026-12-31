@@ -271,7 +271,9 @@ python3 -m http.server -d site 8000   # http://localhost:8000/ (the footer links
 `docs/` into GitHub URLs and turns each light/dark `<picture>` into the theme's `#only-light` /
 `#only-dark` images (two steps Zensical, which runs no MkDocs hooks, cannot do itself), then runs
 `zensical build --strict`: a broken link or a missing image fails the build. CI runs the same
-script in `web.yml`.
+script in `web.yml`. It empties and replaces the two folders it is given (`--stage-dir`,
+`--site-dir`), so it takes only a new one, an empty one, one with the mark it leaves in its own,
+or its two defaults.
 
 ### Figure viewer
 
