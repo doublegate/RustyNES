@@ -372,6 +372,16 @@
         "es" : { "stringUnit" : { "state" : "translated", "value" : "No se pudo leer el archivo de película: %@" } }
       }
     },
+    "The movie plays, but it was not kept: %@" : {
+      "localizations" : {
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "La película se reproduce, pero no se guardó: %@" } }
+      }
+    },
+    "The movie was not kept: %@" : {
+      "localizations" : {
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "La película no se guardó: %@" } }
+      }
+    },
     "Movie import failed: %@" : {
       "localizations" : {
         "es" : { "stringUnit" : { "state" : "translated", "value" : "Falló la importación de la película: %@" } }

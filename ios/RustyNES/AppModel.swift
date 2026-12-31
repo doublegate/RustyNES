@@ -728,11 +728,23 @@ final class AppModel: ObservableObject {
 
             // Save, play, sync.
             let name = (self.currentEntry?.name ?? "movie") + "-" + ext
-            try? self.movies.save(rnm, gameName: name)
+            var notKept: Error?
+            do {
+                try self.movies.save(rnm, gameName: name)
+            } catch {
+                notKept = error
+            }
             do {
                 try emulator.moviePlay(rnm)
                 self.syncMovieState()
                 self.surfaceWarnings()
+                // It plays all the same, but the player will not find it in the list (v3.8.4).
+                if let notKept {
+                    self.errorMessage = String(
+                        format: String(localized: "The movie plays, but it was not kept: %@"),
+                        notKept.localizedDescription
+                    )
+                }
             } catch {
                 self.errorMessage = String(
                     format: String(localized: "Movie import failed: %@"),

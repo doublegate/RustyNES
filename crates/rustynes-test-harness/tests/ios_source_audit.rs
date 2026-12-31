@@ -794,3 +794,19 @@ fn a_recording_that_was_not_written_waits() {
     let panel = swift("MoviePanelView.swift");
     assert!(panel.contains(".disabled(!model.movieRecording && model.unsavedMovie == nil)"));
 }
+
+/// v3.8.4: a movie from elsewhere that could not be kept is played, and the player is told.
+#[test]
+fn an_imported_movie_that_was_not_kept_is_told() {
+    let app = swift("AppModel.swift");
+    assert!(
+        !app.contains("try? self.movies.save("),
+        "a failure is hidden"
+    );
+    assert!(!swift("TAStudioView.swift").contains("try? model.movies.save("));
+    let import = body(&app, "func importForeignMovie(at url: URL) {", "\n    }\n");
+    let noted = at(import, "notKept = error", "importForeignMovie");
+    let plays = at(import, "try emulator.moviePlay(rnm)", "importForeignMovie");
+    let told = at(import, "if let notKept {", "importForeignMovie");
+    assert!(noted < plays && plays < told, "{import}");
+}

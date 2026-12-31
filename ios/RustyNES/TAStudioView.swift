@@ -211,7 +211,13 @@ struct TAStudioView: View {
         stopPolling()
         guard !bytes.isEmpty else { return }
         let name = (model.currentEntry?.name ?? "tas") + "-tas"
-        try? model.movies.save(bytes, gameName: name)
+        do {
+            try model.movies.save(bytes, gameName: name)
+        } catch {
+            model.errorMessage = String(
+                format: String(localized: "The movie was not kept: %@"), error.localizedDescription
+            )
+        }
     }
 
     /// Tear down the poll-timer connection so it stops firing when no export is
