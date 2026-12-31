@@ -366,12 +366,17 @@ def make_writable(root: str) -> None:
                     os.chmod(name, st.st_mode | bits)
 
 
+# The lock of a run, which stays, and so the mark of a folder that a run may clear.
+LOCK = ".selfbench.lock"
+
+
 def check_paths(work: str, dist: str, rom: str, out: str) -> None:
     """Refuse a layout in which the run would write into, or delete, its inputs.
 
     The run replaces ``<work>/site`` and ``<work>/profile`` and writes a lock
     file into ``--work``, so ``--work`` and ``--dist`` must not contain each
-    other, and neither the ROM nor ``--out`` may lie inside ``--work``.
+    other, and neither the ROM nor ``--out`` may lie inside ``--work``. A folder
+    with files that no run has used is somebody else's.
     """
     if overlaps(work, dist):
         raise SystemExit("--work and --dist must not contain each other")
@@ -379,6 +384,8 @@ def check_paths(work: str, dist: str, rom: str, out: str) -> None:
     for name, path in (("--rom", rom), ("--out", out)):
         if os.path.commonpath([real_work, os.path.realpath(path)]) == real_work:
             raise SystemExit(f"{name} must not lie inside --work")
+    if os.path.isdir(work) and os.listdir(work) and not os.path.isfile(os.path.join(work, LOCK)):
+        raise SystemExit(f"--work: {work} holds files and is not a work folder of this script")
 
 
 def prepare_site(dist: str, site: str, token: str) -> None:
@@ -583,7 +590,7 @@ def work_lock(work: str):
     that ends, so a killed run leaves nothing to clean up. The file itself stays (removing it
     could take it from under a run that has just opened it)."""
     os.makedirs(work, exist_ok=True)
-    path = os.path.join(work, ".selfbench.lock")
+    path = os.path.join(work, LOCK)
     # Not inherited by the browser (Python's descriptors are not), which may outlive this script.
     with open(path, "a+") as f:
         try:
