@@ -2447,7 +2447,7 @@ The player does what `nesdev_wiki/NSF.xhtml` asks, since v3.8.0 in all of these:
 | NSF2 `$07C` bit 4: the IRQ timer at `$401B-$401D` and a vector in RAM at `$FFFE`, "with the starting contents" | Done (v3.8.3); the DMC's and the frame counter's IRQs come through the same vector |
 | NSF2 bit 5: INIT is called with `$80` in Y, and again with `$81`, and need not return; PLAY interrupts it | Done (v3.8.3), from the vertical blank's NMI, where a call is due by the header's speed. The player waits for the PPU to warm up first, so such a tune starts two frames later. No call is lost when the two rates drift past each other, but a speed above the picture's is not reached |
 | NSF2 bit 6: "the PLAY routine will never be called" | Done (v3.8.3) |
-| NSF2 `$07D-$07F`: the program's length, with metadata after it | The metadata is not taken for program (v3.8.3), and is not read |
+| NSF2 `$07D-$07F`: the program's length, with metadata after it | The metadata is not taken for program (v3.8.3). Its `auth` names replace the header's; `RATE` adds only a Dendy's speed, which no tune plays at here. With bit 7 of `$07C` a chunk this player cannot read, or a list cut short, is the reason not to play the file, and so is a version 2 program longer than the file (v3.8.4) |
 | A PAL tune (`$07A` bit 0) | Runs on the PAL console, whose CPU clock its pitch tables are for |
 | A dual tune (bit 1), where bit 0 "may be interpreted as a preference" | NTSC, or PAL if bit 0 is set too |
 | FDS tunes: `$6000-$DFFF` is RAM; `$5FF6` and `$5FF7` bank `$6000-$7FFF` and start from `$076` and `$077` | Done, as bankswitched RAM; see below. A new song starts from the file again |

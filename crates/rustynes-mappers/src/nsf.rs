@@ -44,7 +44,7 @@
 //! Scope: the base 2A03 APU, `$5FF8-$5FFF` 4 KiB bank-switching, the FDS's writable
 //! `$6000-$DFFF` with its `$5FF6-$5FF7` banks, NTSC / PAL / custom play rates, and
 //! expansion-chip audio (VRC6/7, MMC5, N163, Sunsoft 5B, FDS) routed into the
-//! existing synth cores. Not here: NSF2's IRQ and non-returning `init`.
+//! existing synth cores, and NSF2's IRQ, `init` that does not return, and metadata.
 
 use crate::cartridge::Mirroring;
 use crate::mapper::{Mapper, MapperCaps, MapperError};
@@ -85,12 +85,13 @@ const NSF2_WAIT: usize = 0x00;
 const NSF2_NMI: usize = 0xB0;
 
 /// NSF2 feature flags (header `$07C`): the IRQ timer and vector, INIT as the main
-/// program, no PLAY. Bit 7, "metadata may contain a mandatory chunk", asks for nothing
-/// this player has.
+/// program, no PLAY. Bit 7 says that the metadata may hold a chunk without which the tune
+/// cannot be played ([`read_metadata`]).
 const NSF2_IRQ: u8 = 0x10;
 const NSF2_INIT_RUNS: u8 = 0x20;
 const NSF2_NO_PLAY: u8 = 0x40;
 const NSF2_FEATURES: u8 = NSF2_IRQ | NSF2_INIT_RUNS | NSF2_NO_PLAY;
+const NSF2_MANDATORY: u8 = 0x80;
 
 /// The current driver: a lone `RTI` for the NMI and IRQ vectors, which it never
 /// enables, then the reset entry. Listing in [`NsfMapper::build_driver`].
@@ -259,9 +260,23 @@ pub fn parse_nsf(bytes: &[u8]) -> Result<Nsf, MapperError> {
         0
     };
     let len = u32::from_le_bytes([bytes[0x7D], bytes[0x7E], bytes[0x7F], 0]) as usize;
+    let mut names = [0x0E, 0x2E, 0x4E].map(|at| read_string(bytes, at));
+    // In version 1 these three bytes were once reserved, so a length past the end may be
+    // anything there. In version 2 the file is cut short (v3.8.4; it played what was left).
+    if bytes[0x05] >= 2 && len > prg.len() {
+        return Err(MapperError::Invalid(format!(
+            "the file is cut short: {} of {len} bytes of its program are there",
+            prg.len()
+        )));
+    }
     if len != 0 && len < prg.len() {
+        let mandatory = bytes[0x05] >= 2 && bytes[0x7C] & NSF2_MANDATORY != 0;
+        if let Some(auth) = read_metadata(&prg[len..], mandatory)? {
+            names = auth;
+        }
         prg.truncate(len);
     }
+    let [song_name, artist, copyright] = names;
 
     if bankswitched {
         // Pad the front so that bank 0 begins at `load_addr & 0x0FFF`, then
@@ -291,9 +306,9 @@ pub fn parse_nsf(bytes: &[u8]) -> Result<Nsf, MapperError> {
         play_speed_ntsc,
         play_speed_pal,
         prg,
-        song_name: read_string(bytes, 0x0E),
-        artist: read_string(bytes, 0x2E),
-        copyright: read_string(bytes, 0x4E),
+        song_name,
+        artist,
+        copyright,
     })
 }
 
@@ -379,6 +394,55 @@ fn nsfe_unreadable(tag: &[u8], body: &[u8]) -> Option<alloc::string::String> {
     }
 }
 
+/// The first three of an `auth` chunk's four NUL-terminated UTF-8 strings: game, artist,
+/// copyright. (The fourth is the ripper.)
+fn read_auth(body: &[u8]) -> [Box<str>; 3] {
+    let mut parts = body.split(|&b| b == 0);
+    core::array::from_fn(|_| {
+        alloc::string::String::from_utf8_lossy(parts.next().unwrap_or(&[]))
+            .into_owned()
+            .into_boxed_str()
+    })
+}
+
+/// Read the `NSFe` chunks behind an NSF's program (`nesdev_wiki/NSF2.xhtml`, "Metadata";
+/// v3.8.4, they were skipped). Gives the `auth` names, which are longer than the header's.
+///
+/// `mandatory` is bit 7 of `$7C`: "parsing the metadata becomes mandatory". A chunk with a
+/// capital letter that this player cannot read, or a list that ends inside a chunk, is then
+/// the reason not to play the file. Without the bit whatever cannot be read is passed over.
+/// `RATE` needs nothing: the header has the two speeds, and the chunk adds the Dendy's, on
+/// which no tune plays here.
+fn read_metadata(meta: &[u8], mandatory: bool) -> Result<Option<[Box<str>; 3]>, MapperError> {
+    let mut names = None;
+    let mut rest = meta;
+    while let Some((head, tail)) = rest.split_first_chunk::<8>() {
+        let size = u32::from_le_bytes([head[0], head[1], head[2], head[3]]) as usize;
+        let Some((body, next)) = tail.split_at_checked(size) else {
+            if mandatory {
+                return Err(MapperError::Invalid(
+                    "the NSF's metadata, which it needs to play, is cut short".into(),
+                ));
+            }
+            break;
+        };
+        match &head[4..] {
+            b"NEND" => break,
+            b"auth" => names = Some(read_auth(body)),
+            // "Chunks that are already part of the NSF format must not be included": the
+            // header is what counts.
+            b"RATE" | b"INFO" | b"DATA" | b"BANK" | b"NSF2" => {}
+            tag => {
+                if let Some(why) = nsfe_unreadable(tag, body).filter(|_| mandatory) {
+                    return Err(MapperError::Invalid(format!("NSF2: {why}")));
+                }
+            }
+        }
+        rest = next;
+    }
+    Ok(names)
+}
+
 /// Parse an extended `NSFE` (chunked) music file into the shared [`Nsf`].
 ///
 /// Layout: the 4-byte `NSFE` magic, then a sequence of chunks each prefixed by
@@ -454,16 +518,7 @@ fn parse_nsfe(bytes: &[u8]) -> Result<Nsf, MapperError> {
             // The byte an NSF2 header has at $07C.
             b"NSF2" => nsf2 = body.first().copied().unwrap_or(0) & NSF2_FEATURES,
             b"auth" => {
-                // Four NUL-terminated UTF-8 strings: game, artist, copyright, ripper.
-                let mut parts = body.split(|&b| b == 0);
-                let take = |p: Option<&[u8]>| -> Box<str> {
-                    alloc::string::String::from_utf8_lossy(p.unwrap_or(&[]))
-                        .into_owned()
-                        .into_boxed_str()
-                };
-                song_name = take(parts.next());
-                artist = take(parts.next());
-                copyright = take(parts.next());
+                [song_name, artist, copyright] = read_auth(body);
             }
             _ => {
                 if let Some(why) = nsfe_unreadable(tag, body) {
@@ -1734,12 +1789,66 @@ mod tests {
         assert_eq!(m.cpu_read(0x7F10), 0xEA, "each song finds it whole");
     }
 
+    /// v3.8.4: the chunks behind the program are read, and one that the tune needs and this
+    /// player does not have is a refusal, as in an `NSFe`.
+    #[test]
+    fn an_nsf_s_metadata_is_read() {
+        let file = |version: u8, flags: u8, meta: &[u8]| {
+            let mut f = synth_nsf();
+            let len = u32::try_from(f.len() - NSF_HEADER_LEN)
+                .unwrap()
+                .to_le_bytes();
+            f[0x05] = version;
+            f[0x7C] = flags;
+            f[0x7D..0x80].copy_from_slice(&len[..3]);
+            f.extend_from_slice(meta);
+            f
+        };
+        let chunk = |tag: &[u8; 4], body: &[u8]| {
+            let mut c = u32::try_from(body.len()).unwrap().to_le_bytes().to_vec();
+            c.extend_from_slice(tag);
+            c.extend_from_slice(body);
+            c
+        };
+        let names = |nsf: &Nsf| [&nsf.song_name, &nsf.artist, &nsf.copyright].map(Clone::clone);
+        let own = names(&parse_nsf(&synth_nsf()).unwrap());
+
+        let auth = chunk(b"auth", b"A game\0Somebody\0A year\0me\0");
+        let good = [auth.clone(), chunk(b"time", &[0; 4]), chunk(b"NEND", b"")].concat();
+        for (version, flags) in [(1, 0), (2, 0), (2, NSF2_MANDATORY)] {
+            let nsf = parse_nsf(&file(version, flags, &good)).unwrap();
+            assert_eq!(names(&nsf), ["A game", "Somebody", "A year"].map(Box::from));
+            assert_eq!(nsf.prg.len(), parse_nsf(&synth_nsf()).unwrap().prg.len());
+        }
+        // Unknown and mandatory, a VRC7 that is another chip, and a list cut short.
+        let unknown = [auth, chunk(b"XTRA", &[1]), chunk(b"NEND", b"")].concat();
+        let opll = chunk(b"VRC7", &[1]);
+        let cut = &good[..good.len() - 9];
+        for meta in [&unknown[..], &opll, cut] {
+            assert!(parse_nsf(&file(2, NSF2_MANDATORY, meta)).is_err());
+            // Not needed, or a version whose flags are ignored: it plays.
+            assert!(parse_nsf(&file(2, 0, meta)).is_ok());
+            assert!(parse_nsf(&file(1, NSF2_MANDATORY, meta)).is_ok());
+        }
+        assert_eq!(
+            names(&parse_nsf(&file(2, NSF2_MANDATORY, b"")).unwrap()),
+            own
+        );
+        // A program longer than the file: cut short in version 2, once anything in version 1.
+        let mut long = file(2, 0, b"");
+        long[0x7F] = 1;
+        assert!(parse_nsf(&long).is_err());
+        long[0x05] = 1;
+        assert!(parse_nsf(&long).is_ok());
+    }
+
     /// v3.8.3: the program ends where the header says it does, and the flags count from
     /// version 2 on.
     #[test]
     fn an_nsf2_header() {
         let mut f = synth_nsf();
-        f[0x7C] = 0xFF;
+        // Bit 7 is `an_nsf_s_metadata_is_read`'s.
+        f[0x7C] = 0x7F;
         f.extend_from_slice(b"metadata");
         assert_eq!(parse_nsf(&f).unwrap().nsf2, 0, "version 1");
         f[0x05] = 2;
@@ -1747,7 +1856,7 @@ mod tests {
         // The length counts in both versions, unlike the flags.
         for version in [1, 2] {
             f[0x05] = version;
-            for (length, kept) in [(0, 12), (4, 4), (12, 12), (0xFF, 12)] {
+            for (length, kept) in [(0, 12), (4, 4), (12, 12)] {
                 f[0x7D] = length;
                 let nsf = parse_nsf(&f).unwrap();
                 assert_eq!(nsf.prg.len(), kept, "version {version}, {length}");

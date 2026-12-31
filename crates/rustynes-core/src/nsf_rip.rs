@@ -528,6 +528,13 @@ fn pick_play(t: &Tracer) -> Result<(u16, u64), RipError> {
             }
         }
     }
+    // A routine that is called in most frames and holds the writes of more than one is a
+    // driver that seldom has something to write; setup that ran in more frames than that
+    // does not outvote it (v3.8.4). One frame is not enough: any routine of the main loop
+    // may have held one.
+    if enclosed.iter().any(|&(a, n)| n >= 2 && recurs(t, a)) {
+        enclosed.retain(|&(a, n)| n >= 2 && recurs(t, a));
+    }
     let best = enclosed
         .iter()
         .map(|&(_, n)| n)
@@ -1204,6 +1211,36 @@ mod tests {
         }
         t.frames = 10;
         assert_eq!(propose(&t).expect("a proposal").play.addr, PLAY);
+    }
+
+    /// The same with one call in each of the first three frames, and a driver that has
+    /// something to write in two (v3.8.4).
+    #[test]
+    fn an_init_over_several_frames_does_not_outvote_the_driver() {
+        use CallKind::{Jsr, Nmi};
+        let mut calls = vec![(Jsr, INIT); 3];
+        calls.extend([(Nmi, NMI), (Jsr, PLAY)].repeat(7));
+        let mut t = synthetic_at(
+            &calls,
+            &[
+                (0, &[0], 0x4000),
+                (1, &[1], 0x4000),
+                (2, &[2], 0x4000),
+                (4, &[5, 6], 0x4000),
+                (8, &[13, 14], 0x4000),
+            ],
+        );
+        for (i, c) in t.calls.iter_mut().enumerate() {
+            c.frame = if i < 3 { i } else { 3 + (i - 3) / 2 } as u64;
+        }
+        t.frames = 10;
+        let p = propose(&t).expect("a proposal");
+        assert_eq!(p.play.addr, PLAY);
+        // A capture in which nothing recurs still has a proposal: what held most frames.
+        for c in &mut t.calls {
+            c.frame = 0;
+        }
+        assert_eq!(propose(&t).expect("a proposal").play.addr, INIT);
     }
 
     /// An init that runs twice (two songs in the run) is still the init.
