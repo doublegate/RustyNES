@@ -431,9 +431,11 @@ jobs:
   deploy:
     name: deploy to GitHub Pages
     timeout-minutes: 15
-    # Only publish from main / manual dispatch — PRs build + size-gate
-    # but never deploy.
-    if: github.event_name != 'pull_request'
+    # Only publish from main or a release's tag. A run by hand on another branch
+    # builds, tests and stops here (v3.8.4: the site's environment refused it, which
+    # left a failed deployment behind a run that had passed). A pull request has a
+    # ref of its own, so it never deploys either.
+    if: ${{ github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v') }}
     needs: [build, browser]
     runs-on: ubuntu-26.04
     permissions:

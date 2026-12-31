@@ -7,6 +7,7 @@ form it had here, and the fixed form passes. No network, no build."""
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -68,6 +69,14 @@ class BareTags(unittest.TestCase):
             "          ref: ${{ github.event.workflow_run.head_sha }}",
         ):
             self.assertEqual(audit.bare_tags("w", good), [], good)
+        # A name that is qualified in one place and used bare in another, and the other
+        # names a tag goes by (review of #870).
+        for bad in (
+            "          ref: ${{ startsWith(inputs.tag, 'refs/tags/') && inputs.tag || inputs.tag }}",
+            "          ref: ${{ github.event.release.tag_name }}",
+            "          ref: ${{ github.ref_name }}",
+        ):
+            self.assertEqual(len(audit.bare_tags("w", bad)), 1, bad)
         folded = "          ref: >-\n            {}\n          path: tag\n"
         self.assertEqual(len(audit.bare_tags("w", folded.format("${{ inputs.tag }}"))), 1)
         self.assertEqual(audit.bare_tags("w", folded.format("refs/tags/${{ inputs.tag }}")), [])
@@ -83,13 +92,14 @@ class LostFailures(unittest.TestCase):
             ("false || check a 0 x", 0),
             ("build 1 | grep x || check a 0 x", 0),
             ("# build 1 | check a", 0),
+            ("build 1 | expect a 0 x", 1),
         ):
-            self.assertEqual(len(audit.lost_failures("s", f"check() {{\n  fail=1\n}}\n{call}\n")), want, call)
+            self.assertEqual(len(audit.lost_failures("s", f"check() {{\n  fail=1\n}}\nexpect() {{\n  fail=1\n}}\n{call}\n")), want, call)
 
 
 class Downloads(unittest.TestCase):
     def found(self, script: str) -> int:
-        return len(audit.downloads("w", audit.run_blocks(step(script))))
+        return len(audit.downloads("w", step(script)))
 
     def test_what_is_refused(self) -> None:
         for bad in (
@@ -116,11 +126,49 @@ class Downloads(unittest.TestCase):
         self.assertEqual(self.found(check.format("a") + one.format("a")), 1)
         self.assertEqual(self.found(both + check.format("a") + check.format("b")), 0)
 
+    def test_a_check_names_the_whole_file(self) -> None:
+        # Review of #870: `a` is in the word `sha256sum`, and `foo.tar` in `foo.tar.gz`.
+        for file, checked in (("a", "b"), ("foo.tar", "foo.tar.gz"), ("t.gz", "dir/t.gz"), ("$f", "$file")):
+            fetch = f'curl -o "{file}" https://x/y\n'
+            for form in ('echo "$SUM  {0}" | sha256sum -c -', "echo '$SUM *{0}' | shasum -a 256 -c -",
+                         'sha256sum -c - <<<"$SUM  {0}"', "printf '%s  {0}\\n' \"$SUM\" | sha256sum -c -"):  # fmt: skip
+                self.assertEqual(self.found(fetch + form.format(checked)), 1, (form, file, checked))
+                self.assertEqual(self.found(fetch + form.format(file)), 0, (form, file))
+
+    def test_a_check_whose_no_is_not_heard_is_none(self) -> None:
+        fetch, check = "curl -o a https://x/a\n", 'echo "$SUM  a" | sha256sum -c -'
+        for deaf in (f"{check} || true", f"{check} && tar -xf a", f"{check}; true", f"if {check}; then x; fi",
+                     f"! {check}", f"{check} | tee log", f"{check} &", f"set +e\n{check}", "sha256sum -c sums.txt",
+                     f"tar -xf a\n{check}", f"chmod +x a && ./a\n{check}"):  # fmt: skip
+            self.assertEqual(self.found(fetch + deaf), 1, deaf)
+
+    def test_other_ways_to_fetch(self) -> None:
+        for bad in ("gh release download v1 -p t.gz", "git clone https://x/y", "npm install -g x", "npm i x",
+                    "npx --yes x", "cargo binstall x", "docker pull x:latest", "go install x@latest",
+                    "python3 -c 'import urllib.request'", "curl -oa https://x/a"):  # fmt: skip
+            self.assertEqual(self.found(bad), 1, bad)
+        for good in ("npm ci --ignore-scripts", 'npx --yes "x@$ver" a', "npx --yes x@1.2.3", "git fetch origin main",
+                     "docker pull x@sha256:" + "0" * 64):  # fmt: skip
+            self.assertEqual(self.found(good), 0, good)
+
+    def test_an_action_follows_no_branch(self) -> None:
+        for ref, want in (("main", 1), ("master", 1), ("v7", 0), ("v2.91.12", 0), ("3d3c42e5aac5ba805825da76410c181273ba90b1", 0)):
+            self.assertEqual(len(audit.moving_actions("w", f"      - uses: a/b@{ref} # x\n")), want, ref)
+        self.assertEqual(audit.moving_actions("w", "      - uses: ./.github/actions/x\n"), [])
+
     def test_trunk_fetches_two_tools_itself(self) -> None:
         tools = "bash .github/scripts/install-trunk-tools.sh\n"
         self.assertEqual(self.found("trunk build --release"), 1)
         self.assertEqual(self.found("trunk build --release\n" + tools), 1)
         self.assertEqual(self.found(tools + "trunk build --release"), 0)
+        # Review of #870: with something before it, and with the tools in another job.
+        for call in ("cd web && trunk build", "FOO=1 trunk  build", "trunk --log debug build", "trunk serve"):
+            self.assertEqual(self.found(call), 1, call)
+            self.assertEqual(self.found(tools + call), 0, call)
+        for not_it in (tools.strip() + " --used\n", "echo .github/scripts/install-trunk-tools.sh\n"):
+            self.assertEqual(self.found(not_it + "trunk build"), 1, not_it)
+        other = step(tools) + "  b:\n" + step("trunk build").partition("  a:\n")[2]
+        self.assertEqual(len(audit.downloads("w", other)), 1)
 
     def test_what_is_pinned(self) -> None:
         for good in (
@@ -271,6 +319,11 @@ class GateParity(unittest.TestCase):
         more = CI.replace("      - name: rustfmt\n", "      - run: node scripts/x.mjs\n      - name: rustfmt\n")
         self.assertEqual(len(audit.gate_parity(more, GATES)), 1)
 
+    def test_a_check_behind_something_else_is_not_left_out(self) -> None:
+        for call in ("cd x && cargo test -p y", "FOO=1 cargo clippy", "cargo hack check", "if cargo test; then :; fi"):
+            more = CI.replace("      - name: rustfmt\n", f"      - run: {call}\n      - name: rustfmt\n")
+            self.assertEqual(len(audit.gate_parity(more, GATES)), 1, call)
+
     def test_a_new_step_in_ci_is_found(self) -> None:
         more = CI.replace(
             "      - name: rustfmt\n", "      - run: cargo clippy -p new-crate -- -D warnings\n      - name: rustfmt\n"
@@ -296,6 +349,16 @@ class TriggerPaths(unittest.TestCase):
             self.assertIn(path, text)
             self.assertEqual(len(audit.trigger_paths(name, text.replace(path, "# gone"))), lists, path)
 
+    def test_any_file_of_ours_that_runs_counts(self) -> None:
+        with self.assertRaises(ValueError):
+            audit.path_lists("on:\n  push:\n    paths-ignore:\n      - 'x'\njobs:\n")
+        for script, want in (
+            ("python3 -B tests/web/test_harness.py", "tests/web/test_harness.py"),
+            ("bash ../../scripts/wasm_size_budget.sh dist", "scripts/wasm_size_budget.sh"),
+            ("node scripts/perf/wasm_core_bench/run.mjs", "scripts/perf/wasm_core_bench/run.mjs"),
+        ):
+            self.assertEqual(audit.used_files(step(script)), {want}, script)
+
     def test_a_list_it_cannot_read_is_an_error(self) -> None:
         with self.assertRaises(ValueError):
             audit.path_lists("on:\n  push:\n    paths: [a, b]\njobs:\n")
@@ -305,6 +368,20 @@ class TriggerPaths(unittest.TestCase):
         at = CI.index("            accuracy:\n")
         less = CI[:at] + CI[at:].replace("              - '.github/workflows/ci.yml'\n", "", 1)
         self.assertEqual(len(audit.filtered_jobs(less)), 1)
+        # A filter that is new has to hold them too.
+        new = CI.replace(
+            "      platform: ${{", "      other: ${{ steps.filter-targets.outputs.other }}\n      platform: ${{", 1
+        ).replace("            nostd:\n", "            other:\n              - 'x/**'\n            nostd:\n", 1)
+        self.assertEqual(len(audit.filtered_jobs(new)), 3)
+
+
+class DeployRefs(unittest.TestCase):
+    def test_a_deployment_names_its_branch(self) -> None:
+        text = (audit.ROOT / ".github/workflows/web.yml").read_text(encoding="utf-8")
+        self.assertEqual(audit.deploy_refs("web", text), [])
+        for condition in ("if: github.event_name != 'pull_request'", "if: ${{ github.ref == 'refs/heads/x' }}"):
+            old = re.sub(r"if: \$\{\{ github\.ref == 'refs/heads/main'.*", condition, text)
+            self.assertEqual(len(audit.deploy_refs("web", old)), 1, condition)
 
 
 class ReleaseEvidence(unittest.TestCase):
@@ -331,7 +408,25 @@ class ReleaseEvidence(unittest.TestCase):
             self.assertEqual(self.found(less), 1)
         # A new job that nothing waits for is missing from both lists.
         self.assertEqual(self.found(self.changed("\n  prose:\n", "\n  new-gate:\n    runs-on: x\n  prose:\n")), 2)
-        self.assertEqual(self.found(auto=self.AUTO.replace("release_run.py evidence", "true")), 1)
+        ask = 'python3 -B scripts/ci/release_run.py evidence "$jobs" --sha "$CI_SHA"'
+        for auto in (
+            self.changed(ask, "true", self.AUTO),
+            # Asked, and the answer not heard (review of #870, and the same question again).
+            self.changed(ask, f"# {ask}", self.AUTO),
+            self.changed(ask, f"{ask} || true", self.AUTO),
+            self.changed(ask, f"echo {ask}", self.AUTO),
+            self.changed(
+                "      - name: The CI run tested this commit, all of it\n",
+                "      - name: The CI run tested this commit, all of it\n        continue-on-error: true\n", self.AUTO,
+            ),
+            self.changed(
+                "all of it\n        if: steps.decide.outputs.should_release == 'true'",
+                "all of it\n        if: github.actor == 'x'", self.AUTO,
+            ),
+        ):  # fmt: skip
+            self.assertEqual(self.found(auto=auto), 1)
+        # A gate that may fail is no gate.
+        self.assertEqual(self.found(self.changed("    name: fmt + clippy + rustdoc\n", "    name: fmt + clippy + rustdoc\n    continue-on-error: true\n")), 1)
 
 
 class RunGates(unittest.TestCase):

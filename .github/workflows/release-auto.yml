@@ -187,7 +187,8 @@ jobs:
         run: |
           set -euo pipefail
           jobs="$RUNNER_TEMP/ci-jobs.json"
-          gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${CI_RUN}/attempts/${CI_ATTEMPT}/jobs?per_page=100" > "$jobs"
+          gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/actions/runs/${CI_RUN}/attempts/${CI_ATTEMPT}/jobs?per_page=100" \
+            | jq '{total_count: .[0].total_count, jobs: (map(.jobs) | add)}' > "$jobs"
           python3 -B scripts/ci/release_run.py evidence "$jobs" --sha "$CI_SHA"
 
       - name: Resolve release notes + title

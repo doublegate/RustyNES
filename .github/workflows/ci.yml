@@ -176,7 +176,10 @@ jobs:
       - name: Is this push a release candidate?
         id: candidate
         if: ${{ github.event_name == 'push' }}
-        run: python3 -B scripts/ci/release_run.py candidate | tee -a "$GITHUB_OUTPUT"
+        run: |
+          # Only an answer goes into the outputs; an error is shown, and ends the job.
+          said="$(python3 -B scripts/ci/release_run.py candidate)" || { echo "$said"; exit 1; }
+          echo "$said" | tee -a "$GITHUB_OUTPUT"
       # TWO filter steps, not one, because `predicate-quantifier` is a STEP-level
       # input and the two filters need opposite settings.
       #

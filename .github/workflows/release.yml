@@ -114,9 +114,9 @@ jobs:
         run: |
           set -euo pipefail
           manifest="$RUNNER_TEMP/tagged-Cargo.toml"
-          gh api -H "Accept: application/vnd.github.raw+json" \
-            "repos/${GITHUB_REPOSITORY}/contents/Cargo.toml?ref=refs/tags/${tag}" > "$manifest"
-          python3 -B scripts/ci/release_run.py tag "$tag" --manifest "$manifest"
+          gh api --method GET -H "Accept: application/vnd.github.raw+json" \
+            "repos/${GITHUB_REPOSITORY}/contents/Cargo.toml" -f "ref=refs/tags/${tag}" > "$manifest"
+          python3 -B scripts/ci/release_run.py tag --manifest "$manifest" -- "$tag"
       - name: Create the release if this tag has none
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
