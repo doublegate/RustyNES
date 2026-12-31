@@ -1223,7 +1223,7 @@ pub struct EmuCore {
     /// `None` (default) leaves `latch` byte-identical. Set ONLY by the host's
     /// `pump_scripts` AFTER the script's write-gate clears (netplay / TAS replay
     /// / RA-hardcore), so a locked / replayed session is never perturbed.
-    #[cfg(feature = "scripting")]
+    #[cfg(any(feature = "scripting", feature = "script-wasm"))]
     pub script_input_override: [Option<u8>; 2],
     /// v1.6.0 "Studio" Workstream G — active A/V recorder, armed via the
     /// Tools menu. A read-only tap: when `Some`, each produced frame's
@@ -1926,7 +1926,7 @@ impl EmuCore {
             web_battery: crate::web_battery::WebBattery::new(),
             #[cfg(not(target_arch = "wasm32"))]
             save_let_go: None,
-            #[cfg(feature = "scripting")]
+            #[cfg(any(feature = "scripting", feature = "script-wasm"))]
             script_input_override: [None, None],
             #[cfg(all(not(target_arch = "wasm32"), feature = "av-record"))]
             av_recorder: None,
@@ -1970,7 +1970,7 @@ impl EmuCore {
         // deterministic late-latch. It is only ever SET (in `pump_scripts`) when
         // the script write-gate is clear, so under netplay / TAS replay /
         // RA-hardcore it stays `None` and this whole block is a no-op.
-        #[cfg(feature = "scripting")]
+        #[cfg(any(feature = "scripting", feature = "script-wasm"))]
         let script_override = core::mem::take(&mut self.script_input_override);
         // v2.1.2 F2.1 — Vs. `DualSystem` cabinet: P1/P2 drive the main console's
         // ports, P3/P4 the sub console's (`VsDualSystem::set_buttons` splits them).
@@ -2005,7 +2005,7 @@ impl EmuCore {
             // this frame. Applied at the late-latch point, so a session that
             // replays this exact input stream stays bit-identical. Gated to never
             // set under lock (see the `take` above + `pump_scripts`).
-            #[cfg(feature = "scripting")]
+            #[cfg(any(feature = "scripting", feature = "script-wasm"))]
             for (port, ov) in script_override.iter().enumerate() {
                 if let Some(bits) = ov {
                     nes.set_buttons(port, Buttons::from_bits_truncate(*bits));

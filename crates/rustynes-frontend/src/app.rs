@@ -8167,16 +8167,54 @@ impl App {
             }
         }
         let log = engine.drain_log();
-        // Control commands are accepted but applied minimally on wasm (pause /
-        // save / load state route through the existing handlers); setInput is
-        // intentionally NOT wired on wasm in this first cut (documented).
-        let _controls = engine.drain_controls();
+        let controls = engine.drain_controls();
         self.script_draws_wasm = engine.drain_draws();
         for line in log {
             Self::wasm_console_warn(&format!("[script] {line}"));
         }
         if let Some(e) = err {
             Self::wasm_console_warn(&format!("[script] runtime error: {e}"));
+        }
+        for cmd in controls {
+            self.apply_script_control_wasm(&cmd);
+        }
+    }
+
+    /// v3.8.4 — [`Self::apply_script_control`] in the browser, through the handlers of the
+    /// keys. Until then every command was dropped without a word.
+    ///
+    /// The lock is asked for again here: what the script did in this very frame, or a session
+    /// that began meanwhile, counts. A state is asked about once more when its read ends
+    /// ([`Self::restore_read_states`]).
+    #[cfg(all(target_arch = "wasm32", feature = "script-wasm"))]
+    fn apply_script_control_wasm(&mut self, cmd: &rustynes_script_wasm::ControlCmd) {
+        use rustynes_script_wasm::ControlCmd;
+        let locked = self.netplay_is_active() || {
+            let emu = self.emu.lock();
+            emu.movie.is_playing() || emu.movie.is_recording()
+        };
+        match cmd {
+            ControlCmd::Pause => self.set_paused(true),
+            ControlCmd::SaveState(slot) => self.handle_save_state_wasm(*slot),
+            ControlCmd::LoadState(slot) => {
+                if !locked {
+                    self.handle_load_state_wasm(*slot);
+                }
+            }
+            ControlCmd::SetInput { port, buttons } => {
+                if !locked
+                    && let Some(held) = self
+                        .emu
+                        .lock()
+                        .script_input_override
+                        .get_mut(usize::from(*port))
+                {
+                    *held = Some(*buttons);
+                }
+            }
+            ControlCmd::Screenshot => {
+                Self::wasm_console_warn("[script] takeScreenshot is for the desktop only");
+            }
         }
     }
 

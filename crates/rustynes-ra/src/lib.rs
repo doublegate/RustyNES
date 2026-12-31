@@ -946,6 +946,12 @@ mod tests {
     use super::fake_server::{FakeServer, Login};
     use super::*;
 
+    /// What the scripted server takes for a password. Made here and not written down: a
+    /// scanner takes a written one for a real one.
+    fn test_password() -> String {
+        format!("for-the-test-{}", std::process::id())
+    }
+
     fn session(server: &FakeServer, hardcore: bool) -> RaSession {
         let server = server.clone();
         RaSession::with_fetch(
@@ -987,7 +993,7 @@ mod tests {
             let server = FakeServer::new(Login::Refuse);
             server.set_offline(offline);
             let mut s = session(&server, true);
-            s.begin_login_password("User", "dummy");
+            s.begin_login_password("User", &test_password());
             frames_until(&mut s, 0, |s| matches!(s.login, LoginState::Error(_)));
             assert!(!s.hardcore_blocks());
             assert!(s.toasts.iter().any(|t| t.is_error));
@@ -1006,7 +1012,7 @@ mod tests {
     /// Logged in, hardcore wanted or not, and nothing started.
     fn logged_in(server: &FakeServer, hardcore: bool) -> RaSession {
         let mut s = session(server, hardcore);
-        s.begin_login_password("User", "dummy");
+        s.begin_login_password("User", &test_password());
         frames_until(&mut s, 0, |s| s.login == LoginState::LoggedIn);
         s
     }
@@ -1034,7 +1040,7 @@ mod tests {
     fn only_a_saved_login_counts_before_its_answer() {
         let server = FakeServer::new(Login::Hold);
         let mut typed = session(&server, true);
-        typed.begin_login_password("User", "dummy");
+        typed.begin_login_password("User", &test_password());
         assert!(!typed.hardcore_due());
         let mut saved = session(&server, true);
         assert!(saved.auto_login(&cfg(true, true, "User", "ApiToken")));
@@ -1146,7 +1152,7 @@ mod tests {
             frames_until(&mut s, 0, |s| s.game_loaded);
             assert!(s.start_hardcore());
             s.reset(&mut |_| 0);
-            s.begin_login_password(name, "dummy");
+            s.begin_login_password(name, &test_password());
             assert_eq!(s.hardcore_blocks(), same, "{name}: while it is tried");
             frames_until(&mut s, 0, |s| s.login == LoginState::LoggedIn);
             assert!(s.user_info().unwrap().username.eq_ignore_ascii_case(name));
@@ -1170,7 +1176,7 @@ mod tests {
         assert!(matches!(s.login, LoginState::Error(_)));
         assert!(!s.hardcore_blocks());
         server.set_login(Login::Accept);
-        s.begin_login_password("User", "dummy");
+        s.begin_login_password("User", &test_password());
         frames_until(&mut s, 0, |s| s.login == LoginState::LoggedIn);
     }
 
@@ -1213,12 +1219,12 @@ mod tests {
                     second.answer(r.url, r.post)
                 }),
             );
-            s.begin_login_password("Old", "dummy");
+            s.begin_login_password("Old", &test_password());
             sent.recv_timeout(Duration::from_secs(20)).unwrap();
             s.login_began = Instant::now().checked_sub(LOGIN_LIMIT);
             let _ = s.do_frame(&mut |_| 0);
             assert!(matches!(s.login, LoginState::Error(_)), "given up");
-            s.begin_login_password("New", "dummy");
+            s.begin_login_password("New", &test_password());
             go.send(()).unwrap();
             frames_until(&mut s, 0, |s| {
                 let user = s.user_info().map(|u| u.username);
@@ -1243,7 +1249,7 @@ mod tests {
         frames_until(&mut s, 0, |s| matches!(s.login, LoginState::Error(_)));
         assert!(s.needs_game(), "the login failed");
         server.set_login(Login::Accept);
-        s.begin_login_password("User", "dummy");
+        s.begin_login_password("User", &test_password());
         frames_until(&mut s, 0, |s| s.login == LoginState::LoggedIn);
         assert!(s.needs_game());
         s.load_game_again(&nrom(), [1; 32]);

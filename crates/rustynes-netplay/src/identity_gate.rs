@@ -342,5 +342,9 @@ mod tests {
             assert_eq!(gate.tick().unwrap(), GateState::Waiting(1));
         }
         assert_eq!(gate.links[0].early.len(), MAX_EARLY);
+        // What it said is not lost for the session, should it be let in later.
+        let kept = gate.poll();
+        assert_eq!(kept.len(), MAX_EARLY);
+        assert!(matches!(kept[0], NetMessage::Input { frame: 0, .. }));
     }
 }

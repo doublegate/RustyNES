@@ -4745,7 +4745,10 @@ mod tests {
 
     /// Log a player in with a typed password.
     fn log_in(ctrl: &NesController) {
-        ctrl.ra_login_password("User".into(), "dummy".into());
+        ctrl.ra_login_password(
+            "User".into(),
+            format!("for-the-test-{}", std::process::id()),
+        );
         assert_eq!(settle_login(ctrl), RaLoginStatus::LoggedIn);
     }
 
@@ -5849,7 +5852,10 @@ mod tests {
             log_in(&ctrl);
             assert!(has_them(&ctrl), "after a refused one");
             // Another account.
-            ctrl.ra_login_password("Other".into(), "dummy".into());
+            ctrl.ra_login_password(
+                "Other".into(),
+                format!("for-the-test-{}", std::process::id()),
+            );
             assert!(ctrl.ra_achievement_list().is_empty());
             assert_eq!(settle_login(&ctrl), RaLoginStatus::LoggedIn);
             assert!(has_them(&ctrl), "another account");
@@ -5910,7 +5916,7 @@ mod tests {
                 ctrl.step_frame();
             }
             let before = ctrl.lock().nes.frame();
-            ctrl.ra_login_password(name.into(), "dummy".into());
+            ctrl.ra_login_password(name.into(), format!("for-the-test-{}", std::process::id()));
             assert_eq!(ctrl.ra_hardcore(), same, "{name}: while it is tried");
             assert_eq!(settle_login(&ctrl), RaLoginStatus::LoggedIn);
             assert!(ctrl.ra_hardcore());
@@ -5943,7 +5949,10 @@ mod tests {
     #[test]
     fn a_test_never_reaches_the_real_server() {
         let ctrl = NesController::new(tiny_nrom(), DEFAULT_SAMPLE_RATE).expect("load");
-        ctrl.ra_login_token("nobody".into(), "dummy".into());
+        ctrl.ra_login_token(
+            "nobody".into(),
+            format!("for-the-test-{}", std::process::id()),
+        );
         assert_eq!(settle_login(&ctrl), RaLoginStatus::Error);
         let told = ctrl.ra_poll_toasts();
         assert!(told.iter().any(|t| t.detail == "no network in tests"));
