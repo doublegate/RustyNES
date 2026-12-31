@@ -68,8 +68,8 @@ end
 
 local CONFIG = {
     OUT_PATH    = env_nonempty("MESEN2_CPU_BOOT_TRACE_OUT") or (env_nonempty("XDG_RUNTIME_DIR") or env_nonempty("HOME") or ".") .. "/mesen2_cpu_boot_trace.bin",
-    START_CYCLE = tonumber(os.getenv("MESEN2_CPU_BOOT_TRACE_START_CYCLE") or "0"),
-    END_CYCLE   = tonumber(os.getenv("MESEN2_CPU_BOOT_TRACE_END_CYCLE")   or "200000"),
+    START_CYCLE = tonumber(env_nonempty("MESEN2_CPU_BOOT_TRACE_START_CYCLE") or "0"),
+    END_CYCLE   = tonumber(env_nonempty("MESEN2_CPU_BOOT_TRACE_END_CYCLE")   or "200000"),
     LOG_EVERY   = 10000,
 }
 

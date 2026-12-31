@@ -399,6 +399,9 @@ class ThirdPartyAssets(unittest.TestCase):
                 (site / name).write_text(text, encoding="utf-8")
             return BUILD.third_party_assets(site)
 
+    def test_a_folder_named_like_a_script_is_none(self) -> None:
+        self.assertEqual(self.hosts({"assets/javascripts/a.js/x.txt": "", "p.html": ""}), [])
+
     def test_a_srcset_is_read_as_a_browser_reads_it(self):
         for srcset, urls in (
             ("a.png", ["a.png"]),

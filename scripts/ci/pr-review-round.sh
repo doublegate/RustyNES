@@ -89,4 +89,4 @@ jq -r '.data.repository.pullRequest.reviewThreads.nodes[]
           | "\(.databaseId) \(.path): \(
               [$lines[] | select(test("^\\*\\*[^<]"))][0]
               // [$lines[] | select(test("[^ \t]") and (test("^[ \t]*<") | not))][0]
-              // "(no text)")"' <<<"$threads"
+              // "(no text)")"' <<<"$threads" || no_answer "with the threads of #$pr"

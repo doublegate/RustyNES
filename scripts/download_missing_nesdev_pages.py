@@ -292,6 +292,8 @@ def _get_once(url: str) -> tuple[int, bytes, object, str]:
         except Exception:
             body = b""
         return e.code, body, e.headers, e.url or url
+    except ValueError as e:  # `check_allowed`, on a redirect
+        raise StopFetching(f"{url} redirects to an address that is not allowed: {e}") from e
     except Exception as e:
         print(f"  fetch error {url}: {e}", file=sys.stderr)
         return 0, b"", None, url

@@ -429,7 +429,7 @@ def third_party_assets(site: Path) -> list[str]:
         hosts = _css_hosts(sheet.read_text(encoding="utf-8", errors="replace"))
         found += [f"{sheet.relative_to(site).as_posix()}: {host}" for host in hosts]
     scripts = (site / "assets" / "javascripts").rglob("*")
-    for script in sorted(p for p in scripts if p.suffix in (".js", ".mjs")):
+    for script in sorted(p for p in scripts if p.suffix in (".js", ".mjs") and p.is_file()):
         if _REMOTE_MERMAID.search(script.read_text(encoding="utf-8", errors="replace")):
             found.append(f"{script.relative_to(site).as_posix()}: Mermaid not self-hosted")
     bundles = sorted((site / "assets" / "javascripts").glob("bundle.*.js"))

@@ -44,8 +44,8 @@ end
 
 local CONFIG = {
     OUT_PATH    = env_nonempty("MESEN2_FCIRQ_TRACE_OUT") or (env_nonempty("XDG_RUNTIME_DIR") or env_nonempty("HOME") or ".") .. "/mesen2_frame_counter_irq_trace.csv",
-    MAX_FRAMES  = tonumber(os.getenv("MESEN2_FCIRQ_TRACE_MAX_FRAMES") or "60"),
-    RESULT_ADDR = tonumber(os.getenv("MESEN2_FCIRQ_TRACE_RESULT_ADDR") or "0x0467"),
+    MAX_FRAMES  = tonumber(env_nonempty("MESEN2_FCIRQ_TRACE_MAX_FRAMES") or "60"),
+    RESULT_ADDR = tonumber(env_nonempty("MESEN2_FCIRQ_TRACE_RESULT_ADDR") or "0x0467"),
 }
 
 local file = nil

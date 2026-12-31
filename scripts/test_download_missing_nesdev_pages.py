@@ -422,6 +422,16 @@ class FetchTest(unittest.TestCase):
         self.quiet.__exit__(None, None, None)
         dl._opener, dl.time, dl._last_request, dl._interval = self.saved
 
+    def test_a_redirect_off_the_allowed_addresses_is_not_a_network_error(self) -> None:
+        class Opener:
+            @staticmethod
+            def open(req, timeout):  # noqa: ANN001, ANN205
+                dl._CheckedRedirects().redirect_request(req, None, 302, "", {}, f"{dl.NESDEV_BASE}/w/index.php")
+
+        dl._opener = Opener
+        with self.assertRaisesRegex(dl.StopFetching, "redirects to an address"):
+            dl.fetch(self.URL)
+
     def test_only_page_addresses_are_requested(self) -> None:
         base = dl.NESDEV_BASE
         for url in (

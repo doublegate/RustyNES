@@ -108,8 +108,8 @@ local CONFIG = {
     -- starts around frame 306 (after a 300-frame splash + menu
     -- + 6-frame Start press), so 310..=350 is a typical
     -- diagnostic window. Override via env var for headless runs.
-    START_FRAME = tonumber(os.getenv("MESEN2_PPU_TRACE_START") or "310"),
-    END_FRAME   = tonumber(os.getenv("MESEN2_PPU_TRACE_END")   or "350"),
+    START_FRAME = tonumber(env_nonempty("MESEN2_PPU_TRACE_START") or "310"),
+    END_FRAME   = tonumber(env_nonempty("MESEN2_PPU_TRACE_END")   or "350"),
     -- Number of additional frames to run past END_FRAME before
     -- calling emu.stop(0). Gives any deferred records time to
     -- flush. 5 is generous; the script writes synchronously so 0
@@ -125,8 +125,8 @@ local CONFIG = {
     -- `accuracy_coin::run_battery_capturing_ram`); replicate that on
     -- the Mesen2 side to keep the per-frame trace in lockstep.
     -- Defaults match the RustyNES fixture exactly.
-    START_PRESS_LO = tonumber(os.getenv("MESEN2_PPU_TRACE_START_PRESS_LO") or "300"),
-    START_PRESS_HI = tonumber(os.getenv("MESEN2_PPU_TRACE_START_PRESS_HI") or "305"),
+    START_PRESS_LO = tonumber(env_nonempty("MESEN2_PPU_TRACE_START_PRESS_LO") or "300"),
+    START_PRESS_HI = tonumber(env_nonempty("MESEN2_PPU_TRACE_START_PRESS_HI") or "305"),
 }
 
 -- =================================================================

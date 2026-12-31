@@ -132,9 +132,9 @@ end
 
 local CONFIG = {
     OUT_PATH        = env_nonempty("MESEN2_IRQ_TRACE_OUT") or (env_nonempty("XDG_RUNTIME_DIR") or env_nonempty("HOME") or ".") .. "/mesen2_irq_trace.csv",
-    MAX_FRAMES      = tonumber(os.getenv("MESEN2_IRQ_TRACE_MAX_FRAMES") or "600"),
-    BOOT_FRAMES     = tonumber(os.getenv("MESEN2_IRQ_TRACE_BOOT_FRAMES") or "10"),
-    START_CYCLE     = tonumber(os.getenv("MESEN2_IRQ_TRACE_START_CYCLE") or "0"),
+    MAX_FRAMES      = tonumber(env_nonempty("MESEN2_IRQ_TRACE_MAX_FRAMES") or "600"),
+    BOOT_FRAMES     = tonumber(env_nonempty("MESEN2_IRQ_TRACE_BOOT_FRAMES") or "10"),
+    START_CYCLE     = tonumber(env_nonempty("MESEN2_IRQ_TRACE_START_CYCLE") or "0"),
     LOG_EVERY       = 5000,
     -- Stop after the test ROM transitions its $6000 status byte from
     -- $80/$81 to a final status (matches the RustyNES fixture's stop
@@ -161,21 +161,21 @@ local CONFIG = {
     -- AccuracyCoin watchdog: stop when this CPU-RAM address holds a
     -- non-zero result byte (the Pass/Fail/Skipped byte).  Default 0
     -- disables the watchdog and runs until MAX_FRAMES elapses.
-    WATCH_ADDR      = tonumber(os.getenv("MESEN2_IRQ_TRACE_WATCH_ADDR") or "0"),
+    WATCH_ADDR      = tonumber(env_nonempty("MESEN2_IRQ_TRACE_WATCH_ADDR") or "0"),
     -- DMC-events stop count (PROTOCOL="dmc_events" or "accuracycoin" w/
     -- non-zero limit).  Default 0 disables the stop.
-    DMC_EVENT_LIMIT = tonumber(os.getenv("MESEN2_IRQ_TRACE_DMC_EVENT_LIMIT") or "0"),
+    DMC_EVENT_LIMIT = tonumber(env_nonempty("MESEN2_IRQ_TRACE_DMC_EVENT_LIMIT") or "0"),
     -- Safety: cap total emitted rows so a misconfigured Lua doesn't
     -- bloat the CSV past the cross-diff tool's load budget.
-    ROW_LIMIT       = tonumber(os.getenv("MESEN2_IRQ_TRACE_ROW_LIMIT") or "100000"),
+    ROW_LIMIT       = tonumber(env_nonempty("MESEN2_IRQ_TRACE_ROW_LIMIT") or "100000"),
     -- AccuracyCoin autostart: when PROTOCOL="accuracycoin", press
     -- Start on player 1 for AUTOSTART_PRESS_FRAMES frames beginning at
     -- AUTOSTART_FRAME, then release.  This drives the ROM from the
     -- title-screen menu into the "Automatically Run Every Test in
     -- ROM" path so the battery actually executes (matches the
     -- RustyNES `accuracy_coin::run_battery_capturing_ram` harness).
-    AUTOSTART_FRAME        = tonumber(os.getenv("MESEN2_IRQ_TRACE_AUTOSTART_FRAME") or "300"),
-    AUTOSTART_PRESS_FRAMES = tonumber(os.getenv("MESEN2_IRQ_TRACE_AUTOSTART_PRESS_FRAMES") or "6"),
+    AUTOSTART_FRAME        = tonumber(env_nonempty("MESEN2_IRQ_TRACE_AUTOSTART_FRAME") or "300"),
+    AUTOSTART_PRESS_FRAMES = tonumber(env_nonempty("MESEN2_IRQ_TRACE_AUTOSTART_PRESS_FRAMES") or "6"),
     -- Exec-callback gate.  Mesen2's Lua exec callback fires per-CPU-
     -- instruction (~ 500k/frame); each fire calls emu.getState() twice
     -- (once for the main snapshot, once via snapshot_dmc()).  At ~1us
@@ -187,7 +187,7 @@ local CONFIG = {
     -- (the user picks this based on which sub-test window matters).
     -- Default 0 means "exec from the start" — preserves Session-21
     -- semantics for blargg sentinels.
-    EXEC_START_FRAME       = tonumber(os.getenv("MESEN2_IRQ_TRACE_EXEC_START_FRAME") or "0"),
+    EXEC_START_FRAME       = tonumber(env_nonempty("MESEN2_IRQ_TRACE_EXEC_START_FRAME") or "0"),
 }
 
 local file = nil

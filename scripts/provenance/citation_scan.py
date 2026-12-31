@@ -532,7 +532,7 @@ def read_reviewed(path: Path) -> dict[tuple[str, str], tuple[str, int]]:
         if not line or line.startswith("#"):
             continue
         cells = line.split("\t")
-        if len(cells) != 5 or not cells[2].isdigit() or cells[3] not in CLASSES or not cells[4].strip():
+        if len(cells) != 5 or not re.fullmatch("[1-9][0-9]*", cells[2]) or cells[3] not in CLASSES or not cells[4].strip():
             sys.exit(
                 f"{path}:{n}: want file<TAB>emulator<TAB>count<TAB>{'|'.join(CLASSES)}<TAB>reason"
             )

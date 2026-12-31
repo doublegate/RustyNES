@@ -30,6 +30,8 @@ case "$1 $2" in
   "api graphql")
     if [[ "$*" == *resolveReviewThread* ]]; then
       jq -n --argjson r "$(cat "$FX/resolves")" '{data: {resolveReviewThread: {thread: {isResolved: $r}}}}'
+    elif [[ -e "$FX/no-pull" ]]; then
+      echo '{"data": {"repository": {"pullRequest": null}}}'
     elif [[ -e "$FX/no-threads" ]]; then
       echo "stub: HTTP 502" >&2; exit 1
     else
@@ -116,6 +118,9 @@ check "nor is it with no time to ask again" '[ "$RC" = 2 ] && ! has "no review o
 reset; bot 2026-12-28T10:00:00Z "$(body "$HEAD" "THE ROUND")"; touch "$FX/no-threads"
 run pr-review-round.sh 7 o/r 0
 check "nor when only the threads are not to be had" '[ "$RC" = 2 ] && has "THE ROUND"'
+reset; bot 2026-12-28T10:00:00Z "$(body "$HEAD" "THE ROUND")"; touch "$FX/no-pull"
+run pr-review-round.sh 7 o/r 0
+check "nor when the answer has no pull request in it" '[ "$RC" = 2 ] && has "THE ROUND"'
 reset; echo 99 > "$FX/silent"
 run pr-review-round.sh 7
 check "nor when the repository is asked for" '[ "$RC" = 2 ]'
