@@ -253,7 +253,7 @@ class SaveReportsTest {
         assertTrue(release.indexOf("FdsSaves.close(") in 0..<release.indexOf("saves.ended()"))
         val reports = File("src/main/java/com/doublegate/rustynes/SaveReports.kt").readText()
         assertTrue("in the language of the app", "createConfigurationContext(context.resources.configuration)" in reports)
-        assertTrue("the Datach's memory", "saves.sharedWrote(ctrl.storeMainUnit())" in app)
+        assertTrue("the Datach's memory", "ctrl.storeMainUnit().also(saves::sharedWrote)" in app)
         assertTrue("one for each opening", "val saves = SaveSession(" in app.substringAfter("private fun prepareRom("))
         assertTrue("none in the place of another", "listOfNotNull(attached.notice, sharedNotice, diskNotice)" in app)
         assertTrue("for (text in prepared.notices + " in publish)

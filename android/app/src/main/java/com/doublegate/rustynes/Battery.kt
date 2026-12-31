@@ -137,8 +137,9 @@ sealed interface SavedBattery {
  */
 class BatterySaver(
     private val file: File,
-    /** v3.8.3: at each flush, under the lock: the Datach's memory has a file of its own. */
-    private val storeShared: () -> Unit = {},
+    /** v3.8.3: at each flush, under the lock: the Datach's memory has a file of its own.
+     *  Returns why it could not be stored, if it could not (v3.8.4). */
+    private val storeShared: () -> String? = { null },
 ) {
     private var last: ByteArray? = null
 
@@ -154,6 +155,20 @@ class BatterySaver(
 
     @Volatile
     private var disabled = false
+
+    /** v3.8.4: whether the last [flush] found the shared memory not stored. */
+    @Volatile
+    var sharedFailed = false
+        private set
+
+    /**
+     * v3.8.4: whether the last [flush] left everything of the save in its files. Not where
+     * nothing was written because the session does not save ([disable]): that is no failure,
+     * and is not a save on file either.
+     */
+    @Volatile
+    var isOnFile = false
+        private set
 
     private val busy = AtomicBoolean(false)
 
@@ -219,7 +234,7 @@ class BatterySaver(
     fun flushIfChanged(read: () -> ByteArray): Boolean {
         synchronized(lock) {
             if (disabled) return false
-            storeShared()
+            sharedFailed = storeShared() != null
             val current = read()
             if (current.isEmpty()) return false
             if (last?.contentEquals(current) == true) return false
@@ -239,6 +254,7 @@ class BatterySaver(
         var current: ByteArray? = null
         val failure = runCatching { flushIfChanged { read().also { current = it } } }.exceptionOrNull()
         val stored = current?.let { last?.contentEquals(it) } == true && !turns.isPast(file.absoluteFile.path, turn)
+        isOnFile = failure == null && stored && !sharedFailed
         if (failure != null || stored) wrote(failure)
     }
 

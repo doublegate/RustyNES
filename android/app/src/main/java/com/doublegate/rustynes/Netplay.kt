@@ -56,6 +56,9 @@ import uniffi.rustynes_mobile.NpStatus
  * fast-forward / frame-skip / rewind are all gated off.
  */
 
+/** How many can play on a local network, or by address. A room code joins two. */
+internal val LAN_PLAYERS = 2..4
+
 /** Host vs. Join — the two ways to start a direct-IP session. */
 private enum class NetplayRole(val label: String) { Host("Host"), Join("Join") }
 
@@ -169,6 +172,7 @@ fun NetplaySheet(
     val active = status != null && status.phase != NpPhase.IDLE
     var mode by remember { mutableStateOf(NetplayMode.Lan) }
     var role by remember { mutableStateOf(NetplayRole.Host) }
+    var players by remember { mutableStateOf(LAN_PLAYERS.first) }
     var portText by remember { mutableStateOf("") }
     var joinText by remember { mutableStateOf(lastJoinAddress) }
     var roomText by remember { mutableStateOf(lastRoomCode) }
@@ -201,7 +205,7 @@ fun NetplaySheet(
 
             when (mode) {
                 NetplayMode.Lan -> Text(
-                    "Two devices on the same Wi-Fi. The host shares its IP and port; " +
+                    "Two to four devices on the same Wi-Fi. The host shares its IP and port; " +
                         "the other player joins it. No internet matchmaking.",
                     fontSize = 12.sp,
                     color = Color.Gray,
@@ -253,7 +257,19 @@ fun NetplaySheet(
                 when (mode) {
                     NetplayMode.Lan -> when (role) {
                         NetplayRole.Host -> {
-                            Text("Players: 2", fontSize = 13.sp)
+                            Text("Players", fontSize = 13.sp)
+                            Row(
+                                modifier = Modifier.fillMaxWidth().selectableGroup(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                LAN_PLAYERS.forEach { n ->
+                                    FilterChip(
+                                        selected = players == n,
+                                        onClick = { players = n },
+                                        label = { Text("$n") },
+                                    )
+                                }
+                            }
                             OutlinedTextField(
                                 value = portText,
                                 onValueChange = { portText = it.filter(Char::isDigit).take(5) },
@@ -265,7 +281,7 @@ fun NetplaySheet(
                             Button(
                                 onClick = {
                                     val port = portText.toUShortOrNull() ?: 0u
-                                    onHost(port, 2u)
+                                    onHost(port, players.toUByte())
                                 },
                                 modifier = Modifier.fillMaxWidth(),
                             ) { Text("Start hosting") }

@@ -67,8 +67,8 @@ object GameConfig {
                 val text = bytes.decodeToString()
                 val all = runCatching { JSONObject(text) }.getOrElse {
                     if (text.isNotBlank()) {
-                        Log.w("RustyNES", "$file is damaged; the settings start anew beside a copy of it", it)
                         setAside(file, bytes)
+                        Log.w("RustyNES", "$file is damaged; the settings start anew beside a copy of it", it)
                     }
                     JSONObject()
                 }

@@ -319,11 +319,11 @@ class CloudSyncTest {
         assertEquals("open, close, end", 3, app.split("emulator.gate.holding {").size - 1)
         val open = app.substringAfter("fun openRom(uri").substringBefore("LaunchedEffect")
         val held = open.substringAfter("emulator.gate.holding {")
-        val order = listOf("emulator.session?.keep(context)", "prepareRom(", "check(!failed || sha", "publishRom(").map(held::indexOf)
+        val order = listOf("emulator.session?.keep(context)", "prepareRom(", "check(!older)", "publishRom(").map(held::indexOf)
         assertEquals(order.sorted(), order)
         assertTrue(order[0] > 0)
         val prepares = app.substringAfter("private fun prepareRom(")
-        assertTrue("before the disk's save is looked at", prepares.indexOf("mayOpen(sha)") in 0..<prepares.indexOf("FdsSaves."))
+        assertTrue("before the disk's save is looked at", prepares.indexOf("mayOpen(sha, ") in 0..<prepares.indexOf("FdsSaves."))
         assertFalse("the slow read comes before", "read()" in held)
         assertTrue("one at a time", "opening.withLock {" in open.substringBefore("read() to name()"))
         // Stopped, the state is kept again also when the player paused it since.

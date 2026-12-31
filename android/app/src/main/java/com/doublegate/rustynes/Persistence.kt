@@ -39,6 +39,12 @@ fun writeAtomic(file: File, write: (OutputStream) -> Unit) {
     try {
         write(out)
         atomic.finishWrite(out)
+        // The last step puts the new file in the old one's place. If the system refuses that,
+        // `AtomicFile` writes a line in the log and returns (v3.8.4): the save counted as
+        // written, and the file was the old one.
+        if (File(file.path + ".new").exists() || !file.isFile) {
+            throw java.io.IOException("the new file could not take the place of the old one")
+        }
     } catch (e: Throwable) {
         atomic.failWrite(out)
         throw e

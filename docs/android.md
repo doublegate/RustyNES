@@ -215,7 +215,9 @@ Every event in every state (`-`: nothing changes, as for one that comes too late
 If the player takes the cloud's copy, the game stands still while it is loaded and written to
 this device's files: the save, the disk, then the state. Only then is it settled. A process
 that ends between any two of these finds one side's save and asks again; so does a write that
-failed. A question that is not answered comes again when the game is opened the next time,
+failed. So does a session that does not save because the file could not be read, and a Datach
+game whose shared memory was not stored (v3.8.4). A question that is not answered comes again
+when the game is opened the next time,
 and so does one that a push raised while the app was leaving the screen.
 
 The files belong to one opening of the game (`GameSession`), and so does every answer. An
@@ -489,7 +491,19 @@ reviewers make the final call; this records what RustyNES will ask for and why.
   a saved login (until v3.8.2, when RA was on), keeps the state (it resumes once hardcore is off), and the status line
   says "started from power-on: RetroAchievements hardcore does not allow
   resuming a saved state". JVM test: `MobileExtrasTest`. iOS has no auto-resume
-  path, so nothing changes there.
+  path, so nothing changes there. **The state stays as it is for as long as that opening
+  of the game lasts (v3.8.4)**: the first pause wrote the new session over it. The game's
+  own save is written as always, and a state that is then older than it is not resumed.
+- **Off is off (v3.8.4).** Switching RetroAchievements off logs the running game out, after
+  its progress is written, so hardcore ends with it; the saved login stays and is used when
+  it is switched on again. While a game is paused the app still lets the server's answers
+  in, and shows what the bridge has to say.
+- **Power Cycle (v3.8.4)** stands beside Reset: it brings the player's save back after a
+  movie or a match and starts hardcore that waited, as the messages ask for. Pause does not
+  stop a match, as on the desktop.
+- **Pads and ports (v3.8.4).** The four-player adapter is plugged in while a pad is on P3 or
+  P4, whatever their number: of two pads one can be put there. A pad that went away while the
+  app was in the background gives its port back.
 - **What the automatic state is worth (v3.8.3, `crates/rustynes-mobile/src/resume.rs`,
   `AutoStates.kt`).** It is taken only while the game is the player's own: a movie's and a
   netplay session's memory is not, and until v3.8.3 it was kept and could be put back over

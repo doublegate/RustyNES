@@ -16,6 +16,7 @@
     <string name="action_close">Cerrar</string>
     <string name="action_states">Estados</string>
     <string name="action_reset">Reiniciar</string>
+    <string name="action_power_cycle">Apagar y encender</string>
     <string name="action_disk_side">Disco %1$s</string>
     <string name="action_nsf_track">Pista %1$d/%2$d &gt;</string>
     <string name="action_screen_left">Pantalla: izquierda</string>
@@ -228,6 +229,7 @@
     <string name="save_disk_refused">No se conservó lo último que el juego escribió en su disco: %1$s</string>
     <string name="notice_choice_not_settled">no se pudo aplicar la elección entre las dos copias; ambas se dejan como están</string>
     <string name="notice_choice_not_noted">no se pudo guardar tu elección en este dispositivo; no se envía nada y la pregunta volverá al abrir el juego</string>
+    <string name="notice_power_cycle_later">hay una película o una partida en curso: termínala primero y luego usa Apagar y encender</string>
     <string name="notice_older_resume">no se reanudó donde lo dejaste: el juego ha guardado después, así que empieza desde su partida</string>
     <string name="notice_hardcore_resume">iniciado desde el encendido: el modo hardcore de RetroAchievements no permite reanudar un estado guardado</string>
 </resources>

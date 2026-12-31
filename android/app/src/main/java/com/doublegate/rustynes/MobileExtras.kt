@@ -155,6 +155,16 @@ enum class AutoResume {
         fun afterRefusal(refusedForHardcore: Boolean): AutoResume = if (refusedForHardcore) SKIP_HARDCORE else NONE
     }
 
+    /**
+     * v3.8.4: whether the state that was not resumed stays as it is while this opening of the
+     * game lasts. It is the player's place in the game without hardcore, and is promised for
+     * when hardcore is off; the first pause used to write the new session over it. What the
+     * game saves by itself is written as always, and a state that is then older than the save
+     * is not resumed.
+     */
+    val keepsSlot: Boolean
+        get() = this == SKIP_HARDCORE
+
     /** The line this decision puts on the status line, or null. */
     val notice: Int?
         get() = when (this) {

@@ -4,6 +4,7 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -81,7 +82,7 @@ class PersistenceTest {
     fun the_shared_memory_is_stored_at_every_flush() {
         val file = tmp.root.resolve("battery/rom.sav")
         var stored = 0
-        val s = BatterySaver(file) { stored++ }
+        val s = BatterySaver(file) { stored++; null }
         s.baseline(byteArrayOf(1))
         assertFalse(s.flushIfChanged { byteArrayOf(1) })
         assertFalse(file.exists())
@@ -96,6 +97,42 @@ class PersistenceTest {
     }
 
     /** No file: nothing to load, and the first change is written. */
+    /** v3.8.4: a cloud copy counts as taken only when the save is in its file, and a Datach game
+     *  is not opened over memory that did not get there. */
+    @Test
+    fun `whether everything of a save is on file is told`() {
+        val file = tmp.root.resolve("battery/told.sav")
+        var trouble: String? = null
+        val s = BatterySaver(file) { trouble }.also { it.baseline(byteArrayOf(0)) }
+        fun flush(byte: Byte): Throwable? {
+            var failure: Throwable? = null
+            s.flush({ failure = it }) { byteArrayOf(byte) }
+            return failure
+        }
+        assertFalse("nothing has been asked yet", s.isOnFile)
+        flush(1)
+        assertTrue(s.isOnFile && !s.sharedFailed)
+        flush(1)
+        assertTrue("nothing to write is on file as well", s.isOnFile)
+        // The game's own part is written, the shared memory is not.
+        trouble = "full"
+        assertNull(flush(2))
+        assertTrue(!s.isOnFile && s.sharedFailed)
+        trouble = null
+        flush(2)
+        assertTrue(s.isOnFile && !s.sharedFailed)
+        // A session that does not save: no failure, and not on file.
+        s.disable()
+        assertNull(flush(3))
+        assertFalse(s.isOnFile)
+        assertArrayEquals(byteArrayOf(2), file.readBytes())
+        // The file cannot be written.
+        val folder = tmp.root.resolve("battery/folder.sav").also { it.resolve("full").mkdirs() }
+        val refused = BatterySaver(folder).also { it.baseline(byteArrayOf(0)) }
+        refused.flush({ }) { byteArrayOf(1) }
+        assertFalse(refused.isOnFile)
+    }
+
     @Test
     fun a_new_battery_save_is_written_on_the_first_change() {
         val s = saver()

@@ -11,6 +11,13 @@ import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONObject
 
 /**
+ * Whether pads on these ports (from 0) need the four-player adapter: the third and the fourth
+ * are read through it only. By the ports and not by the number of pads (v3.8.4): of two pads
+ * one can be put on P3, and was then read by nothing.
+ */
+internal fun fourScoreFor(ports: Collection<Int>): Boolean = ports.any { it >= 2 }
+
+/**
  * Hardware game-controller support for RustyNES Android (v1.8.7, #37 + #32).
  *
  * Android ships no Jetpack controller library, so this owns the whole platform-API
@@ -170,8 +177,12 @@ class GamepadManager(
         }
         im.registerInputDeviceListener(l, null)
         listener = l
+        // What was unplugged while the app was in the background was told to nobody (v3.8.4):
+        // it held its port, and the touch controls stayed hidden.
+        val here = im.inputDeviceIds.toSet()
+        for (id in deviceToPort.keys.filter { it !in here }) removeDevice(id)
         // Seed with whatever is already plugged in.
-        for (id in im.inputDeviceIds) addDevice(id)
+        for (id in here) addDevice(id)
         refreshControllerActive()
         notifyChanged()
     }
@@ -249,7 +260,7 @@ class GamepadManager(
     }
 
     private fun updateFourScore() {
-        emulator.controller?.setFourScore(deviceToPort.size >= 3)
+        emulator.controller?.setFourScore(fourScoreFor(deviceToPort.values))
     }
 
     /** A fresh [NesController] just loaded: re-assert Four Score for the current pad

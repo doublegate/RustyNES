@@ -21,6 +21,7 @@
     <string name="action_close">Close</string>
     <string name="action_states">States</string>
     <string name="action_reset">Reset</string>
+    <string name="action_power_cycle">Power Cycle</string>
     <string name="action_disk_side">Disk %1$s</string>
     <string name="action_nsf_track">Track %1$d/%2$d &gt;</string>
     <string name="action_screen_left">Screen: left</string>
@@ -250,6 +251,7 @@
     <string name="save_disk_refused">The game\'s last write to its disk was not kept: %1$s</string>
     <string name="notice_choice_not_settled">the choice between the two copies could not be carried out; both are left as they are</string>
     <string name="notice_choice_not_noted">your choice could not be stored on this device; nothing is sent, and the question comes again when the game is opened</string>
+    <string name="notice_power_cycle_later">a movie or a match runs: end it first, then use Power Cycle</string>
     <string name="notice_older_resume">not resumed where you left it: the game has saved since, so it starts from its save</string>
     <string name="notice_hardcore_resume">started from power-on: RetroAchievements hardcore does not allow resuming a saved state</string>
 </resources>

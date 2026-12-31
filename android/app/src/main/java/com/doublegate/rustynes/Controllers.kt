@@ -93,7 +93,7 @@ fun ControllersSheet(
 
             Text(
                 "Up to four pads are mapped to NES ports in the order they connect. " +
-                    "Four Score turns on automatically once three or more are present.",
+                    "Four Score turns on by itself while a pad is on P3 or P4.",
                 style = MaterialTheme.typography.bodySmall,
             )
 
