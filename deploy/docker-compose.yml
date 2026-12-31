@@ -94,7 +94,7 @@ services:
     command:
       - "-c"
       - "/etc/coturn/turnserver.conf"
-      - "--user=${TURN_USER:-rustynes}:${TURN_SECRET:-changeme}"
+      - "--user=${TURN_USER:-rustynes}:${TURN_SECRET:?set TURN_SECRET in .env to a secret of your own}"
       - "--realm=${TURN_REALM:-rustynes.local}"
 
 volumes:

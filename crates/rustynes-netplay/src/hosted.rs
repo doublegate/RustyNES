@@ -158,13 +158,36 @@ pub struct IceServer {
 }
 
 impl IceServer {
-    /// A credential-less server from one URL (the configured STUN list).
+    /// A server from one entry of the configured list: the URL, and for a TURN server the
+    /// user and the credential before its host, as `turn:user:credential@host:3478`
+    /// (v3.8.4). A browser takes them beside the URL only, and refuses one that has them
+    /// in it.
+    ///
+    /// The credential ends at the last `@` and the user at the first `:`, so a credential
+    /// may have either.
     #[must_use]
     pub fn from_url(url: &str) -> Self {
-        Self {
+        let plain = || Self {
             urls: vec![url.to_string()],
             username: None,
             credential: None,
+        };
+        let Some((scheme, rest)) = url.split_once(':') else {
+            return plain();
+        };
+        if !scheme.eq_ignore_ascii_case("turn") && !scheme.eq_ignore_ascii_case("turns") {
+            return plain();
+        }
+        let Some((user, host)) = rest.rsplit_once('@') else {
+            return plain();
+        };
+        let Some((user, credential)) = user.split_once(':') else {
+            return plain();
+        };
+        Self {
+            urls: vec![format!("{scheme}:{host}")],
+            username: Some(user.to_string()),
+            credential: Some(credential.to_string()),
         }
     }
 }
@@ -670,6 +693,36 @@ mod tests {
     /// set, and it is *ring*'s (the same key-exchange groups, none of them the
     /// post-quantum ML-KEM hybrid aws-lc-rs's default offers first).
     #[cfg(all(not(target_arch = "wasm32"), feature = "netplay-client"))]
+    /// v3.8.4: the credentials of a self-hosted relay, which a browser wants beside the URL.
+    #[test]
+    fn a_configured_relay_has_its_credentials_beside_the_url() {
+        for (entry, url, user, credential) in [
+            ("stun:a.example:3478", "stun:a.example:3478", None, None),
+            ("turn:a.example:3478", "turn:a.example:3478", None, None),
+            (
+                "turn:me:s@c:ret@a.example:3478?transport=udp",
+                "turn:a.example:3478?transport=udp",
+                Some("me"),
+                Some("s@c:ret"),
+            ),
+            (
+                "turns:me:x@[::1]:5349",
+                "turns:[::1]:5349",
+                Some("me"),
+                Some("x"),
+            ),
+            // No credential, or no scheme that has one.
+            ("turn:me@a.example", "turn:me@a.example", None, None),
+            ("stun:me:x@a.example", "stun:me:x@a.example", None, None),
+            ("nothing", "nothing", None, None),
+        ] {
+            let server = IceServer::from_url(entry);
+            assert_eq!(server.urls, [url]);
+            assert_eq!(server.username.as_deref(), user);
+            assert_eq!(server.credential.as_deref(), credential);
+        }
+    }
+
     #[test]
     fn the_shipped_agent_uses_the_ring_provider() {
         let agent = hosted_agent(std::time::Duration::from_secs(5));
