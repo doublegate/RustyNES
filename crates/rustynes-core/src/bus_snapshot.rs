@@ -132,7 +132,8 @@ pub fn encode_bus(bus: &SystemBus) -> Vec<u8> {
     w.u64(s.ppu_clock);
     // A tag byte per port (0 = none, 1 = Zapper, 2 = Vaus, 3 = Power Pad,
     // 4 = SNES mouse, 5 = Family BASIC keyboard, 6 = Family Trainer,
-    // 7 = Subor keyboard, 8 = Konami Hyper Shot, 9 = Bandai Hyper Shot)
+    // 7 = Subor keyboard, 8 = Konami Hyper Shot, 9 = Bandai Hyper Shot,
+    // 10 = Hori Track, 11 = Network Controller, 12 = the Vs. System's gun)
     // followed by that device's fields.
     for port in 0..2 {
         encode_expansion_device(&mut w, bus.expansion_device(port).as_ref());
@@ -202,11 +203,19 @@ fn encode_expansion_device(w: &mut BinWriter, device: Option<&InputDevice>) {
     match device {
         None => w.u8(0),
         Some(InputDevice::Zapper(z)) => {
-            w.u8(1);
+            // v3.8.4: the Vs. System's gun is tag 12, the NES Zapper's fields and then
+            // the shift register's.
+            w.u8(if z.is_vs() { 12 } else { 1 });
             w.u16(z.x_raw());
             w.u16(z.y_raw());
             w.bool(z.trigger_raw());
             w.bool(z.light_seen_raw());
+            if let Some(register) = &z.vs {
+                w.u8(register.buttons.bits());
+                w.u8(register.shift);
+                w.bool(register.strobe);
+                w.bool(register.pending_shift);
+            }
         }
         Some(InputDevice::Vaus(v)) => {
             w.u8(2);
@@ -300,14 +309,21 @@ fn encode_expansion_device(w: &mut BinWriter, device: Option<&InputDevice>) {
 fn decode_expansion_device(r: &mut BinReader<'_>) -> Result<Option<InputDevice>, SnapshotError> {
     Ok(match r.u8()? {
         0 => None,
-        1 => {
+        tag @ (1 | 12) => {
             let x = r.u16()?;
             let y = r.u16()?;
             let trigger = r.bool()?;
             let light_seen = r.bool()?;
-            Some(InputDevice::Zapper(ZapperState::from_parts(
-                x, y, trigger, light_seen,
-            )))
+            let mut gun = ZapperState::from_parts(x, y, trigger, light_seen);
+            if tag == 12 {
+                gun.vs = Some(Controller {
+                    buttons: crate::controller::Buttons::from_bits_retain(r.u8()?),
+                    shift: r.u8()?,
+                    strobe: r.bool()?,
+                    pending_shift: r.bool()?,
+                });
+            }
+            Some(InputDevice::Zapper(gun))
         }
         2 => {
             let position = r.u8()?;
@@ -675,6 +691,7 @@ mod tests {
     fn every_device() -> Vec<InputDevice> {
         let all = vec![
             InputDevice::Zapper(ZapperState::from_parts(0, 0, false, false)),
+            InputDevice::Zapper(ZapperState::new_vs()),
             InputDevice::Vaus(VausState::from_parts(0, false, 0, false)),
             InputDevice::PowerPad(PowerPadState::from_parts(0, 0, 0, false)),
             InputDevice::SnesMouse(SnesMouseState::from_parts(

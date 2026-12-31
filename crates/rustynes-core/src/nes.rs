@@ -2038,6 +2038,37 @@ impl Nes {
         self.bus.is_vs_dual_system()
     }
 
+    /// The Vs. hardware type the header names (NES 2.0 byte 13's high nibble); `None` on
+    /// any other console and for iNES 1.0, which cannot say. v3.8.4.
+    #[must_use]
+    pub const fn vs_hardware_type(&self) -> Option<rustynes_mappers::VsHardwareType> {
+        self.bus.cart.vs_hardware_type
+    }
+
+    /// What to tell the player of a Vs. System game whose header names a copy protection
+    /// this emulator does not have; `None` for every other game. Canonical English, for
+    /// every host to show when the game is opened. v3.8.4.
+    ///
+    /// The game runs all the same, with nothing where its chip would be, and may refuse to
+    /// start or stop later on.
+    #[must_use]
+    pub const fn vs_protection_notice(&self) -> Option<&'static str> {
+        use rustynes_mappers::VsHardwareType as Type;
+        match self.vs_hardware_type() {
+            Some(
+                Type::UniSystemRbiBaseball
+                | Type::UniSystemTkoBoxing
+                | Type::UniSystemSuperXevious
+                | Type::UniSystemIceClimberJapan
+                | Type::DualSystemRaidOnBungelingBay,
+            ) => Some(
+                "This Vs. System game checks for a copy protection that RustyNES does not have. \
+                 It may not start, or may stop later",
+            ),
+            _ => None,
+        }
+    }
+
     /// The EPSM's YMF288 (v3.7.5), attached only when the cartridge header
     /// names the EPSM (NES 2.0 console type 3 with extended console type
     /// `$4`). For tests and the debugger; the chip makes no sound yet.
@@ -2435,16 +2466,66 @@ impl Nes {
     ///
     /// Panics if `port` is not in `0..=1`.
     pub fn set_zapper(&mut self, port: usize, x: u16, y: u16, trigger: bool) {
+        self.set_gun(port, x, y, trigger, crate::input_device::ZapperState::new);
+    }
+
+    /// Attach the Vs. System's light gun on `port` and set its aim point and trigger, as
+    /// [`Self::set_zapper`] does with the NES Zapper. The cabinet has it on port 0
+    /// (`$4016`), in the place of the right stick. v3.8.4;
+    /// [`crate::input_device`] has what a game reads.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `port` is not in `0..=1`.
+    pub fn set_vs_zapper(&mut self, port: usize, x: u16, y: u16, trigger: bool) {
+        self.set_gun(
+            port,
+            x,
+            y,
+            trigger,
+            crate::input_device::ZapperState::new_vs,
+        );
+    }
+
+    fn set_gun(
+        &mut self,
+        port: usize,
+        x: u16,
+        y: u16,
+        trigger: bool,
+        new: fn() -> crate::input_device::ZapperState,
+    ) {
+        let gun = new();
         if !matches!(
             self.bus.expansion_device(port),
-            Some(InputDevice::Zapper(_))
+            Some(InputDevice::Zapper(z)) if z.is_vs() == gun.is_vs()
         ) {
-            self.bus.set_expansion_device(
-                port,
-                Some(InputDevice::Zapper(crate::input_device::ZapperState::new())),
-            );
+            self.bus
+                .set_expansion_device(port, Some(InputDevice::Zapper(gun)));
         }
         self.bus.set_zapper(port, x, y, trigger);
+    }
+
+    /// Aim the light gun this machine takes, attaching it if it is not there: in a Vs.
+    /// System the cabinet's own, on `$4016`; elsewhere the NES Zapper on `$4017`. (The
+    /// lines the NES Zapper answers on are DIP switches in the cabinet, so a Vs. game
+    /// cannot see one.) For a host whose player asked for "the light gun". v3.8.4.
+    pub fn set_light_gun(&mut self, x: u16, y: u16, trigger: bool) {
+        if self.is_vs_system() {
+            self.set_vs_zapper(0, x, y, trigger);
+        } else {
+            self.set_zapper(1, x, y, trigger);
+        }
+    }
+
+    /// Whether the cartridge's header says that the game is played with the Vs. System's
+    /// light gun (NES 2.0 byte 15 = `$07`). Such a game cannot be played without it, so a
+    /// host connects it ([`Self::set_light_gun`]) unless the player chose something else.
+    /// v3.8.4.
+    #[must_use]
+    pub fn wants_vs_zapper(&self) -> bool {
+        self.is_vs_system()
+            && self.bus.cart.default_expansion_device == rustynes_mappers::ExpansionDevice::VsZapper
     }
 
     /// A3 (v2.2.3): enable the **beam-relative** Zapper light model.

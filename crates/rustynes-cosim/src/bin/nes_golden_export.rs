@@ -8,7 +8,7 @@
 //!                   [--checkpoint-interval N]
 //!                   [--four-score P1:P2:P3:P4] [--vaus POS:FIRE] [--genie CODE]...
 //!                   [--zapper X:Y:TRIG] [--ext-audio-trace CAP]
-//!                   [--vs DIP:COIN:SERVICE:PPU]
+//!                   [--vs DIP:COIN:SERVICE:PPU] [--vs-gun X:Y:TRIG]
 //!                   [--nsf [--song N]]
 //! ```
 //!
@@ -19,7 +19,8 @@
 //! `$4017` the same way. Each is recorded in the manifest (`four_score`,
 //! `vaus`, `genie`, `zapper`, `vs`) only when given; see `DeviceArgs`.
 //! `--vs` (v3.8.0) sets a Vs. System cabinet's inputs for the whole run: the DIP
-//! bank, the two coin switches, the service button and the PPU fitted.
+//! bank, the two coin switches, the service button and the PPU fitted. `--vs-gun`
+//! (v3.8.4) puts the cabinet's light gun on `$4016` (manifest line `vs_gun`).
 //! `--ext-audio-trace` (v3.4.0) writes the cartridge's expansion-audio output
 //! per CPU cycle, for the `MiSTer` core's Sunsoft 5B gate.
 //! `--bios` (v3.7.0) makes `--rom` a Famicom Disk System disk image (`.fds`)
@@ -196,6 +197,9 @@ struct DeviceArgs {
     /// (`Nes::set_zapper`). The light bit is the emulator's beam-relative model,
     /// its default.
     zapper: Option<(u8, u8, bool)>,
+    /// v3.8.4 -- `--vs-gun X:Y:TRIG`: the Vs. System's light gun on `$4016`, the
+    /// fields as in `--zapper` (`Nes::set_vs_zapper`).
+    vs_gun: Option<(u8, u8, bool)>,
     /// v3.8.0 -- `--vs DIP:COIN:SERVICE:PPU`: a Vs. System cabinet's inputs.
     vs: Option<VsArgs>,
 }
@@ -327,6 +331,8 @@ fn parse_vs_spec(spec: &str) -> Option<VsArgs> {
 /// - **`--vs` with `--four-score`, `--vaus` or `--zapper`.** A cabinet has its DIP
 ///   switches, coin switches and service button on the `$4016` / `$4017` bits
 ///   those devices answer on, and no socket for them, so one would hide the other.
+/// - **`--vs-gun` with any of those, or with `--press-start`.** The gun takes the
+///   place of the right stick on `$4016`, whose buttons a press would write unseen.
 /// - **`--vs` with `--bios` or `--nsf`.** A disk image is a Famicom's and a music
 ///   file has no board, so neither is ever a cabinet's.
 /// - **Two Game Genie codes at one address.** The oracle keeps one code per
@@ -374,6 +380,19 @@ fn device_error(args: &Args) -> Option<String> {
             return Some("--vs with --nsf: a music file has no Vs. cabinet".to_owned());
         }
     }
+    if d.vs_gun.is_some()
+        && (d.four_score.is_some()
+            || d.vaus.is_some()
+            || d.zapper.is_some()
+            || args.press_start.is_some())
+    {
+        return Some(
+            "--vs-gun takes the place of the right stick on $4016, and a Vs. cabinet has \
+             no socket for --four-score, --vaus or --zapper; --press-start would press \
+             buttons nothing reads"
+                .to_owned(),
+        );
+    }
     let mut seen: Vec<u16> = Vec::with_capacity(d.genie.len());
     for code in &d.genie {
         let gc = match rustynes_core::GenieCode::new(code) {
@@ -407,6 +426,13 @@ fn device_error(args: &Args) -> Option<String> {
 fn apply_devices(o: &mut Oracle, d: &DeviceArgs) -> Result<(), String> {
     if d.vs.is_some() && !o.nes().is_vs_system() {
         return Err("--vs: the image's header does not declare a Vs. System".to_owned());
+    }
+    if let Some((x, y, trigger)) = d.vs_gun {
+        if !o.nes().is_vs_system() {
+            return Err("--vs-gun: the image's header does not declare a Vs. System".to_owned());
+        }
+        o.nes_mut()
+            .set_vs_zapper(0, u16::from(x), u16::from(y), trigger);
     }
     if let Some(pads) = d.four_score {
         o.nes_mut().set_four_score(true);
@@ -499,6 +525,12 @@ fn device_block(d: &DeviceArgs) -> String {
             u8::from(trigger)
         ));
     }
+    if let Some((x, y, trigger)) = d.vs_gun {
+        lines.push(format!(
+            "vs_gun       = {x:02x}:{y:02x}:{}\n",
+            u8::from(trigger)
+        ));
+    }
     if let Some(v) = d.vs {
         let ppu = v.ppu.map_or_else(|| "-".to_owned(), |n| format!("{n:x}"));
         lines.push(format!(
@@ -547,7 +579,7 @@ fn usage() -> ! {
          \x20                       [--inject-nmi-at N] [--inject-irq-at N]\n\
          \x20                       [--press-start A:B] [--sprite-limit-off] [--fb-every-frame]\n\
          \x20                       [--four-score P1:P2:P3:P4] [--vaus POS:FIRE] [--zapper X:Y:TRIG]\n\
-         \x20                       [--genie CODE]... [--vs DIP:COIN:SERVICE:PPU]\n\
+         \x20                       [--genie CODE]... [--vs DIP:COIN:SERVICE:PPU] [--vs-gun X:Y:TRIG]\n\
          \x20                       [--nsf [--song N]]\n\
          \x20                       [--ppu-state-trace CAP --pst-frames A:B\n\
          \x20                        [--pst-scanlines A:B] [--pst-dots A:B]]"
@@ -771,6 +803,13 @@ fn parse_args() -> Args {
             "--zapper" => {
                 devices.zapper = Some(parse_zapper_spec(need(i)).unwrap_or_else(|| {
                     eprintln!("--zapper wants X:Y:TRIG, two two-digit hex coordinates and 0 or 1");
+                    usage()
+                }));
+                i += 2;
+            }
+            "--vs-gun" => {
+                devices.vs_gun = Some(parse_zapper_spec(need(i)).unwrap_or_else(|| {
+                    eprintln!("--vs-gun wants X:Y:TRIG, two two-digit hex coordinates and 0 or 1");
                     usage()
                 }));
                 i += 2;
@@ -2005,6 +2044,7 @@ mod device_tests {
             vaus: Some((0x80, false)),
             genie: Vec::new(),
             zapper: None,
+            vs_gun: None,
             vs: None,
         });
         assert!(device_error(&both).is_some_and(|e| e.contains("four player")));
@@ -2062,6 +2102,7 @@ mod device_tests {
             vaus: None,
             genie: vec!["sxiopo".to_owned(), "YYKPOYZZ".to_owned()],
             zapper: None,
+            vs_gun: None,
             vs: None,
         };
         assert_eq!(
@@ -2080,6 +2121,11 @@ mod device_tests {
             ..DeviceArgs::default()
         };
         assert_eq!(device_block(&z), "zapper       = 0a:7f:0\n");
+        let gun = DeviceArgs {
+            vs_gun: Some((0x80, 0x70, true)),
+            ..DeviceArgs::default()
+        };
+        assert_eq!(device_block(&gun), "vs_gun       = 80:70:1\n");
         assert_eq!(parse_zapper_spec("0a:7f:0"), Some((0x0A, 0x7F, false)));
     }
 
@@ -2249,6 +2295,37 @@ mod device_tests {
             ..DeviceArgs::default()
         };
         assert_eq!(device_block(&d), "vs           = a5:2:1:a\n");
+    }
+
+    /// v3.8.4: the gun is on the cabinet's `$4016`, and on no other console.
+    #[test]
+    fn the_vs_gun_is_attached_to_a_cabinet_and_to_nothing_else() {
+        let gun = DeviceArgs {
+            vs_gun: Some((0x80, 0x70, true)),
+            ..DeviceArgs::default()
+        };
+        assert_eq!(device_error(&args(gun.clone())), None);
+        let mut pressed = args(gun.clone());
+        pressed.press_start = Some((1, 2));
+        assert!(device_error(&pressed).is_some_and(|e| e.contains("--vs-gun")));
+        let zapper = Some((0, 0, false));
+        let both = args(DeviceArgs {
+            zapper,
+            ..gun.clone()
+        });
+        assert!(device_error(&both).is_some_and(|e| e.contains("--vs-gun")));
+
+        let rom = include_bytes!("../../../../tests/roms/vs/gun.nes");
+        let mut cabinet = rustynes_cosim::Oracle::new(rom, 0).expect("the ROM loads");
+        apply_devices(&mut cabinet, &gun).expect("a cabinet takes it");
+        assert!(matches!(
+            cabinet.nes().expansion_device(0),
+            Some(rustynes_core::InputDevice::Zapper(z)) if z.is_vs()
+        ));
+        let home = include_bytes!("../../../../tests/roms/nestest/nestest.nes");
+        let mut home = rustynes_cosim::Oracle::new(home, 0).expect("the ROM loads");
+        let refused = apply_devices(&mut home, &gun).expect_err("no cabinet");
+        assert!(refused.contains("--vs-gun"), "{refused}");
     }
 
     #[test]

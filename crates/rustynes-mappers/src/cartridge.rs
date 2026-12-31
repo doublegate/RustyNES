@@ -4,6 +4,7 @@
 //! The shape of the public type follows `docs/cartridge-format.md` §Public API
 //! and `docs/mappers.md` §Interfaces.
 
+use crate::header::{ExpansionDevice, VsHardwareType};
 use alloc::{boxed::Box, string::String, vec::Vec};
 use thiserror::Error;
 
@@ -333,6 +334,13 @@ pub struct Cartridge {
     /// high nibble = Vs. hardware type 5/6). Detection only; the two-CPU/two-PPU
     /// emulation is a documented v2.0 deferral.
     pub vs_dual_system: bool,
+    /// The Vs. hardware type of NES 2.0 byte 13's high nibble, `Some` exactly when the
+    /// header is NES 2.0 and calls the console a Vs. System: which cabinet, and which
+    /// protection chip the game has beside its PPU. v3.8.4.
+    pub vs_hardware_type: Option<VsHardwareType>,
+    /// What the header says is plugged in beside or instead of the pads (NES 2.0 byte 15;
+    /// [`ExpansionDevice::Unspecified`] for iNES 1.0, which has no such field). v3.8.4.
+    pub default_expansion_device: ExpansionDevice,
     /// True when the header names the EPSM (Expansion Port Sound Module): a
     /// valid NES 2.0 header with console type 3 (extended) in byte 7 bits
     /// 0-1 and extended console type `$4` in byte 13's low nibble
@@ -386,6 +394,8 @@ impl Cartridge {
             console_type: ConsoleType::Nes,
             vs_ppu_type: VsPpuType::None,
             vs_dual_system: false,
+            vs_hardware_type: None,
+            default_expansion_device: ExpansionDevice::Unspecified,
             epsm: false,
             prg_ram_size,
             prg_nvram_size: 0,

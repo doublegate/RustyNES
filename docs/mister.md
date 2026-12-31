@@ -455,6 +455,7 @@ side. These exporter flags attach one for the whole run:
 | `--vaus POS:FIRE` | an NES (7-pin) Arkanoid controller on `$4017`: knob position (two hex digits) and fire (`0`/`1`) | `vaus = a7:1` |
 | `--zapper X:Y:TRIG` | an NES Zapper on `$4017`: aim point (two hex digits each) and trigger (`0`/`1`) | `zapper = 0a:7f:0` |
 | `--vs DIP:COIN:SERVICE:PPU` | a Vs. System cabinet's inputs: DIP switches (two hex digits, switch 1 in bit 0), coin switches (`0`-`3`, a bit each), service button (`0`/`1`), and the PPU by its NES 2.0 number or `-` for the header's | `vs = a5:2:1:a` |
+| `--vs-gun X:Y:TRIG` (v3.8.4) | the Vs. System's light gun on `$4016`, its fields as in `--zapper` | `vs_gun = 80:70:1` |
 | `--genie CODE` (repeatable) | a 6- or 8-letter Game Genie code | `genie = SXIOPO,YYKPOYZZ` |
 
 They call the emulator's existing models (`Nes::set_four_score`,
@@ -476,7 +477,8 @@ NESdev Arkanoid page: "No version is compatible with four player adapters"),
 attached device would win it), `--vs` with any of those three, with `--bios`
 or with `--nsf` (its inputs are the port bits they answer on, and neither a disk
 image nor a music file has a cabinet),
-`--vs` on an image whose header declares no Vs. System, a PPU number NES 2.0
+`--vs` or `--vs-gun` on an image whose header declares no Vs. System, `--vs-gun` with
+`--press-start` or any other device (it takes the right stick's place), a PPU number NES 2.0
 reserves, two codes patching one address (the emulator
 keeps one code per address, so the manifest would list a code that never
 applied), and an undecodable code. The parsers, the refusals, the

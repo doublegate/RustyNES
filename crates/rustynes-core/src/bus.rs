@@ -3458,15 +3458,23 @@ impl SystemBus {
         if let Some(r) = &mut self.data_recorder {
             r.write_4016(value, self.cycle);
         }
-        // Forward the strobe to any attached overlay device (only the Vaus
-        // latches on it; the Zapper ignores it). Done unconditionally — the
+        // Forward the strobe to any attached overlay device (the NES Zapper
+        // ignores it). Done unconditionally — the
         // standard controllers above are still strobed, so detaching a device
         // returns to byte-identical behavior.
-        if let Some(d) = &mut self.expansion_device[0] {
-            d.write_strobe(value);
-        }
-        if let Some(d) = &mut self.expansion_device[1] {
-            d.write_strobe(value);
+        for port in 0..2 {
+            // v3.8.4: a Vs. System's gun is read at the strobe, light and all.
+            let light = match &self.expansion_device[port] {
+                Some(crate::input_device::InputDevice::Zapper(z)) if z.is_vs() => {
+                    self.vs_gun_sees_light(*z)
+                }
+                _ => false,
+            };
+            match &mut self.expansion_device[port] {
+                Some(crate::input_device::InputDevice::Zapper(z)) => z.write_strobe(value, light),
+                Some(d) => d.write_strobe(value),
+                None => {}
+            }
         }
         if self.four_score {
             self.controllers34[0].write_strobe(value);
@@ -3495,12 +3503,49 @@ impl SystemBus {
         cont
     }
 
+    /// Whether the Vs. System's gun is on `port`.
+    const fn vs_gun_on(&self, port: usize) -> bool {
+        matches!(
+            &self.expansion_device[port],
+            Some(crate::input_device::InputDevice::Zapper(z)) if z.is_vs()
+        )
+    }
+
+    /// What the Vs. System's gun sees now, by the light model in force
+    /// ([`Self::set_zapper_temporal_light`]).
+    fn vs_gun_sees_light(&self, gun: crate::input_device::ZapperState) -> bool {
+        if !self.zapper_temporal_light {
+            return gun.light_seen;
+        }
+        // A negative scanline is one before the picture, as in `read_port`.
+        u16::try_from(self.ppu.scanline())
+            .is_ok_and(|sl| gun.light_at_scanline_by(|at| self.ppu.light_at(at), sl))
+    }
+
+    /// The D0 bit of `port`'s own shift register, clocked: the pad's, or the Vs.
+    /// System's gun, whose signals take the pad's place in it (v3.8.4). `cont` as in
+    /// [`Controller::read`].
+    //
+    // The two DMC paths below come here too: a fetch that clocks the pad clocks the gun.
+    const fn read_pad_register(&mut self, port: usize, cont: bool) -> u8 {
+        if let Some(crate::input_device::InputDevice::Zapper(z)) = &mut self.expansion_device[port]
+            && let Some(register) = &mut z.vs
+        {
+            return register.read(cont);
+        }
+        self.controllers[port].read(cont)
+    }
+
     fn read_port(&mut self, port: usize) -> u8 {
         // v1.6.0 Workstream A3 (`TAStudio` lag log): any read of $4016/$4017
         // counts as the game polling input this frame. Output-only; gated.
         #[cfg(feature = "debug-hooks")]
         {
             self.controller_polled = true;
+        }
+        if self.vs_gun_on(port) {
+            let cont = self.port_continues_run(port);
+            return self.read_pad_register(port, cont);
         }
         // A non-standard overlay device takes over the port entirely: it
         // returns its own bit-positioned byte (Vaus = bits 3/4, Zapper =
@@ -3579,6 +3624,11 @@ impl SystemBus {
 
     /// Side-effect-free companion to [`Self::read_port`] (debugger peek).
     fn peek_port(&self, port: usize) -> u8 {
+        if self.vs_gun_on(port)
+            && let Some(gun) = &self.expansion_device[port]
+        {
+            return gun.peek();
+        }
         // Mirror the temporal-Zapper branch in `read_port` so a debugger peek
         // shows the same `$4016`/`$4017` byte the CPU would receive. Without
         // this, with `zapper_temporal_light` on, `peek_port` fell through to the
@@ -4403,11 +4453,11 @@ impl SystemBus {
             }
             0x4016 => {
                 let cont = self.port_continues_run(0);
-                let _ = self.controllers[0].read(cont);
+                let _ = self.read_pad_register(0, cont);
             }
             0x4017 => {
                 let cont = self.port_continues_run(1);
-                let _ = self.controllers[1].read(cont);
+                let _ = self.read_pad_register(1, cont);
             }
             _ => {}
         }
@@ -4437,7 +4487,7 @@ impl SystemBus {
                 let cont = self.port_continues_run(0);
                 let shared = self.shared_device_read(0);
                 let v = (sample & 0xE0)
-                    | self.controllers[0].read(cont)
+                    | self.read_pad_register(0, cont)
                     | mic
                     | self.tape_bit()
                     | shared;
@@ -4447,7 +4497,7 @@ impl SystemBus {
             0x4017 => {
                 let cont = self.port_continues_run(1);
                 let shared = self.shared_device_read(1);
-                let v = (sample & 0xE0) | self.controllers[1].read(cont) | shared;
+                let v = (sample & 0xE0) | self.read_pad_register(1, cont) | shared;
                 self.open_bus = v;
                 v
             }

@@ -700,6 +700,8 @@ pub fn parse(bytes: &[u8]) -> Result<(Cartridge, Box<dyn Mapper>), RomError> {
         // From the header byte-13 high nibble; independent of the mapper-99/151
         // console-type forcing above (a non-dual Vs. cart stays false).
         vs_dual_system: h.is_vs_dual_system(),
+        vs_hardware_type: h.vs_hardware_type,
+        default_expansion_device: h.default_expansion_device,
         // `is_nes2` is redundant today (the parser sets an extended console
         // type only for NES 2.0 headers, so a mutation dropping it is
         // equivalent); it is kept so an iNES 1.0 byte 7 can never attach the

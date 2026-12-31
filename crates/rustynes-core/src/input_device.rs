@@ -58,6 +58,31 @@
 //! aim point once per completed frame (sufficient because games re-sample every
 //! frame). The Zapper has no shift register — its byte is read in parallel and
 //! is independent of the strobe.
+//!
+//! ## Vs. System light gun (v3.8.4)
+//!
+//! The same gun, wired otherwise ([`ZapperState::new_vs`]). The two lines the NES
+//! variant answers on carry DIP switches in the cabinet, so there the gun's signals
+//! go to inputs of the right stick's shift register, on `$4016`. After a strobe the
+//! eight reads give (nesdev "Zapper", section "Vs. System"; Nocash's Everynes,
+//! "VS System Lightguns", says the same):
+//!
+//! ```text
+//! read   1  2  3  4  5  6  7      8
+//!        0  0  0  0  1  0  light  trigger
+//! ```
+//!
+//! - Read 5, the stick's Up, is 1 as long as the gun's cable is whole. Everynes: a
+//!   game sounds an alarm when it is 0.
+//! - Light is **1** when the gun sees some, the inverse of the NES variant, whose
+//!   wiring has a transistor more. The trigger is 1 when pulled.
+//! - The register takes its inputs while the strobe is high, so the light is what the
+//!   gun saw at the end of the strobe, not at the seventh read. A game that waits for
+//!   the light strobes again and again.
+//! - Neither page says what follows the eighth read. It is 1, as with the pads
+//!   (`BestEffort`).
+
+use crate::controller::{Buttons, Controller};
 
 /// The Arkanoid "Vaus" paddle overlay state.
 ///
@@ -202,6 +227,8 @@ pub struct ZapperState {
     /// matters only for sub-frame timing tricks, which the supported games do
     /// not require).
     pub(crate) light_seen: bool,
+    /// `Some` for the Vs. System's gun: the shift register its signals go through.
+    pub(crate) vs: Option<Controller>,
 }
 
 /// Luminance threshold (0..255, Rec.601-ish) above which a sampled framebuffer
@@ -248,7 +275,43 @@ impl ZapperState {
             y: u16::MAX,
             trigger: false,
             light_seen: false,
+            vs: None,
         }
+    }
+
+    /// The Vs. System's gun, aimed off-screen, trigger released, no light. It belongs
+    /// on port 0 (`$4016`); see the module documentation.
+    #[must_use]
+    pub const fn new_vs() -> Self {
+        let mut gun = Self::new();
+        gun.vs = Some(Controller::new());
+        gun
+    }
+
+    /// Whether this is the Vs. System's gun, which reports in series.
+    #[must_use]
+    pub const fn is_vs(&self) -> bool {
+        self.vs.is_some()
+    }
+
+    /// `$4016` was written: the Vs. gun's shift register takes the gun's signals while
+    /// the strobe is high, the last time as it falls. `light` is what the gun sees now.
+    /// The NES variant has no register.
+    pub(crate) const fn write_strobe(&mut self, value: u8, light: bool) {
+        let Some(register) = &mut self.vs else {
+            return;
+        };
+        if register.strobe || value & 1 != 0 {
+            let mut inputs = Buttons::UP.bits();
+            if light {
+                inputs |= Buttons::LEFT.bits();
+            }
+            if self.trigger {
+                inputs |= Buttons::RIGHT.bits();
+            }
+            register.set_buttons(Buttons::from_bits_retain(inputs));
+        }
+        register.write_strobe(value);
     }
 
     /// Update the live aim point + trigger state.
@@ -418,7 +481,11 @@ impl ZapperState {
         self.light_at_scanline_by(pixels_of(framebuffer), scanline)
     }
 
-    fn light_at_scanline_by(self, pixel: impl Fn(usize) -> Option<[u8; 3]>, scanline: u16) -> bool {
+    pub(crate) fn light_at_scanline_by(
+        self,
+        pixel: impl Fn(usize) -> Option<[u8; 3]>,
+        scanline: u16,
+    ) -> bool {
         let y = self.y;
         if scanline < y {
             return false; // beam has not painted the aim row yet this frame
@@ -487,6 +554,7 @@ impl ZapperState {
             y,
             trigger,
             light_seen,
+            vs: None,
         }
     }
 
@@ -1633,7 +1701,7 @@ impl NetworkControllerState {
 /// the standard controller / Four Score serial byte.
 #[derive(Clone, Copy, Debug)]
 pub enum InputDevice {
-    /// NES Zapper light gun.
+    /// A light gun: the NES Zapper, or the Vs. System's ([`ZapperState::new_vs`]).
     Zapper(ZapperState),
     /// Arkanoid "Vaus" paddle.
     Vaus(VausState),
@@ -1668,8 +1736,9 @@ pub enum InputDevice {
 }
 
 impl InputDevice {
-    /// Forward a `$4016` strobe write to the device (only the Vaus latches on
-    /// it; the Zapper ignores it).
+    /// Forward a `$4016` strobe write to the device. The NES Zapper ignores it; the
+    /// Vs. System's gun takes the light of the last whole frame here, where the bus
+    /// gives it the light of the moment.
     pub const fn write_strobe(&mut self, value: u8) {
         match self {
             Self::Vaus(v) => v.write_strobe(value),
@@ -1680,7 +1749,7 @@ impl InputDevice {
             Self::BandaiHyperShot(b) => b.write_strobe(value),
             Self::HoriTrack(h) => h.write_strobe(value),
             Self::NetworkController(n) => n.write_strobe(value),
-            Self::Zapper(_) => {}
+            Self::Zapper(z) => z.write_strobe(value, z.light_seen),
         }
     }
 
@@ -1689,7 +1758,10 @@ impl InputDevice {
     pub const fn read(&mut self) -> u8 {
         match self {
             Self::Vaus(v) => v.read(),
-            Self::Zapper(z) => z.read(),
+            Self::Zapper(z) => match &mut z.vs {
+                Some(register) => register.read(false),
+                None => z.read(),
+            },
             Self::PowerPad(p) | Self::FamilyTrainer(p) => p.read(),
             Self::SnesMouse(m) => m.read(),
             Self::FamilyKeyboard(k) | Self::SuborKeyboard(k) => k.read(),
@@ -1705,7 +1777,10 @@ impl InputDevice {
     pub const fn peek(&self) -> u8 {
         match self {
             Self::Vaus(v) => v.peek(),
-            Self::Zapper(z) => z.read(),
+            Self::Zapper(z) => match &z.vs {
+                Some(register) => register.peek(),
+                None => z.read(),
+            },
             Self::PowerPad(p) | Self::FamilyTrainer(p) => p.peek(),
             Self::SnesMouse(m) => m.peek(),
             Self::FamilyKeyboard(k) | Self::SuborKeyboard(k) => k.peek(),
@@ -1772,6 +1847,26 @@ mod tests {
         for _ in 0..4 {
             assert_eq!((v.read() >> 4) & 1, 0);
         }
+    }
+
+    /// The Vs. gun's register takes its inputs as long as the strobe is high, so what
+    /// counts is the light at its end, and a write without a strobe takes nothing.
+    #[test]
+    fn the_vs_guns_register_holds_the_light_of_the_strobes_end() {
+        let seventh = |writes: &[(u8, bool)]| {
+            let mut gun = ZapperState::new_vs();
+            for &(value, light) in writes {
+                gun.write_strobe(value, light);
+            }
+            let mut gun = InputDevice::Zapper(gun);
+            let bits: [u8; 8] = core::array::from_fn(|_| gun.read());
+            assert_eq!(bits[..6], [0, 0, 0, 0, 1, 0]);
+            bits[6]
+        };
+        assert_eq!(seventh(&[(1, false), (0, true)]), 1);
+        assert_eq!(seventh(&[(1, true), (0, false)]), 0);
+        assert_eq!(seventh(&[(1, true), (0, true), (0, false)]), 1);
+        assert_eq!(seventh(&[(1, false), (0, false), (2, true)]), 0);
     }
 
     #[test]

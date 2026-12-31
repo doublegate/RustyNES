@@ -579,6 +579,17 @@ in the repository. This is the author's account and has not been reviewed by
 anyone outside the project; it is recorded so that a reviewer can check it,
 not as a certification.
 
+### The Vs. System's light gun (v3.8.4): its sources, as the author states them
+
+`ZapperState::new_vs` and what the bus does with it (`crates/rustynes-core/src/input_device.rs`,
+`bus.rs`) were written from two documents: the nesdev wiki's pages "Zapper" and "Vs. System",
+and Martin Korth's (Nocash's) hardware notes "Everynes", sections "VS System Lightguns" and
+"VS System Controllers" (`https://problemkaputt.de/everynes.htm`, read 2026-12-31; the
+maintainer approved it as a document source on 2026-12-29). Everynes is copyrighted: its facts
+are used here, in our own words, and no text or table of it is in the repository. No emulator
+source was read, MAME's included. This is the author's account, for a reviewer to check, and
+not a certification.
+
 ---
 
 ## 5. Incorporated permissive components

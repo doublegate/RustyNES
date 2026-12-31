@@ -81,6 +81,28 @@ supplies the correct 2C04-000x / RC2C03 permutation for games that used one (see
 below). Vs. games sit on an insert-coin attract loop until
 a coin is latched (`Nes::insert_coin`); PC10 games render directly.
 
+### Vs. System copy protections
+
+Some Vs. games have a chip beside their ROMs that they question before they start. A NES 2.0
+header names it in the high nibble of byte 13 (`Nes::vs_hardware_type`). Until v3.8.4 the type
+was read and nothing said that the chip was missing.
+
+| Type | Game | In RustyNES |
+| --- | --- | --- |
+| 1 | RBI Baseball | missing |
+| 2 | TKO Boxing | missing |
+| 3 | Super Xevious | missing |
+| 4 | Ice Climber (Japan) | missing: no source we may use describes it |
+| 6 | Raid on Bungeling Bay (two consoles) | missing |
+
+A game with a missing one runs with nothing where the chip would be, and the player is told
+so when it opens (`Nes::vs_protection_notice`): on the desktop's status line, in the browser,
+in the phone apps, and in RetroArch.
+
+An iNES 1.0 header has no such field, and no table in this repository says which dump has
+which type. To set it, use **Tools -> Cartridge Info / Header Editor** ("Vs. hardware", and
+"Expansion device code" 07 for the light gun).
+
 ### Vs. System per-game database
 
 `crates/rustynes-core/src/vs_db.rs` is an embedded, SHA-256-keyed table
@@ -336,7 +358,8 @@ This section supersedes the early "Out-of-scope" list above where they disagree
   supported. Also supported: the **Arkanoid Vaus paddle** (`Nes::set_paddle`,
   game-ROM-verified against `vaus-test`; selectable on either port), the
   **Zapper** light gun (`Nes::set_zapper`, framebuffer-luma light-detect,
-  unit-verified only), the **Power Pad / Family Fun Fitness mat**
+  unit-verified only; the Vs. System's own gun, v3.8.4, is in
+  [`input-devices.md`](input-devices.md)), the **Power Pad / Family Fun Fitness mat**
   (`Nes::set_power_pad`, the 12-button dual-shift-register serial protocol,
   unit-verified against the `NESdev` / Mesen bit layout), the **SNES-style serial
   mouse** (`Nes::set_snes_mouse`, the 32-bit MSb-first D0 report — signature

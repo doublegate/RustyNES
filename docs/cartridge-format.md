@@ -136,6 +136,10 @@ The two `Option` fields are `Some` exactly when the header is NES 2.0 and the
 console type is the matching one, so an iNES 1.0 dump's junk in byte 13 never
 becomes a hardware type.
 
+`Cartridge::vs_hardware_type` (v3.8.4) carries the type to the console. Types 1 to 4 and 6
+name a copy protection; `docs/compatibility.md` ("Vs. System copy protections") says which
+exist here and what the player is told about the others.
+
 `Cartridge::epsm` (v3.7.5) is true exactly when the header is NES 2.0, the
 console type is 3 and the extended console type is `$4`, the Expansion Port
 Sound Module. It is the only extended console type that changes emulation:
@@ -186,8 +190,9 @@ Full use of this field belongs with the v1.x expanded-input work, especially
 for Zapper, Four Score, Famicom expansion devices, and special controllers.
 Those devices have since been emulated (Zapper, Four Score, the Vaus paddle and the
 Famicom microphone before v3.0.0; the devices of v3.7.4 in
-[`input-devices.md`](input-devices.md)), but as of v3.8.0 the player still picks
-them in the settings: nothing reads byte 15 to choose one.
+[`input-devices.md`](input-devices.md)), but the player still picks them in the settings. One
+code is acted on since v3.8.4 (`Cartridge::default_expansion_device`): `$07`, the Vs.
+System's light gun, which the desktop connects by itself (`input-devices.md`).
 
 ## Public API
 
