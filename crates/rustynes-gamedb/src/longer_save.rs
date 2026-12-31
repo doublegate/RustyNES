@@ -35,7 +35,13 @@ impl core::fmt::Display for NotKept {
     }
 }
 
-impl std::error::Error for NotKept {}
+impl std::error::Error for NotKept {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Unreadable(why) | Self::NotCopied(why) => Some(why),
+        }
+    }
+}
 
 /// Keep a copy of a `.sav` of `longer` bytes, before the game reads it.
 ///
