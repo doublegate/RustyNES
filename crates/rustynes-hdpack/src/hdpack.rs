@@ -204,6 +204,31 @@ struct SpatialCtx<'a> {
     content_hashes: &'a [u32],
 }
 
+/// The distinct addresses the memory conditions look at, in the order they come.
+///
+/// The set is what keeps a pack with a condition for every address from comparing each with
+/// all the others (v3.8.4).
+fn watched_by(conditions: &[Condition]) -> Vec<u32> {
+    let mut watched: Vec<u32> = Vec::new();
+    let mut known = std::collections::HashSet::new();
+    let mut watch = |addr: u32| {
+        if known.insert(addr) {
+            watched.push(addr);
+        }
+    };
+    for c in conditions {
+        match &c.kind {
+            ConditionKind::MemoryCheckConstant { addr, .. } => watch(*addr),
+            ConditionKind::MemoryCheck { addr_a, addr_b, .. } => {
+                watch(*addr_a);
+                watch(*addr_b);
+            }
+            _ => {}
+        }
+    }
+    watched
+}
+
 /// The flat per-pixel index of an absolute screen position, or `None` off-screen.
 fn pixel_index(x: i32, y: i32) -> Option<usize> {
     let x = usize::try_from(x).ok()?;
@@ -219,8 +244,8 @@ impl SpatialCtx<'_> {
     /// are 8-aligned in practice), or `None` if it falls off-screen.
     fn nearby(self, dx: i32, dy: i32) -> Option<HdTileSource> {
         pixel_index(
-            i32::try_from(self.cell_x * TILE).ok()? + dx,
-            i32::try_from(self.cell_y * TILE).ok()? + dy,
+            i32::try_from(self.cell_x * TILE).ok()?.saturating_add(dx),
+            i32::try_from(self.cell_y * TILE).ok()?.saturating_add(dy),
         )
         .and_then(|i| self.tile_source.get(i).copied())
     }
@@ -228,8 +253,8 @@ impl SpatialCtx<'_> {
     /// The CHR-content hash of the cell `(dx, dy)` pixels away, if precomputed.
     fn nearby_content(self, dx: i32, dy: i32) -> Option<u32> {
         let i = pixel_index(
-            i32::try_from(self.cell_x * TILE).ok()? + dx,
-            i32::try_from(self.cell_y * TILE).ok()? + dy,
+            i32::try_from(self.cell_x * TILE).ok()?.saturating_add(dx),
+            i32::try_from(self.cell_y * TILE).ok()?.saturating_add(dy),
         )?;
         self.content_hashes.get(i).copied()
     }
@@ -705,25 +730,7 @@ impl HdPack {
             return None;
         }
 
-        // Collect the distinct watched addresses from memoryCheck conditions.
-        let mut watched: Vec<u32> = Vec::new();
-        for c in &parsed.conditions {
-            match &c.kind {
-                ConditionKind::MemoryCheckConstant { addr, .. } => {
-                    if !watched.contains(addr) {
-                        watched.push(*addr);
-                    }
-                }
-                ConditionKind::MemoryCheck { addr_a, addr_b, .. } => {
-                    for a in [addr_a, addr_b] {
-                        if !watched.contains(a) {
-                            watched.push(*a);
-                        }
-                    }
-                }
-                _ => {}
-            }
-        }
+        let watched = watched_by(&parsed.conditions);
 
         Some(Self {
             // Mesen allows `<scale>` up to 10.
@@ -2285,19 +2292,17 @@ impl HdCompositor {
                     additions.filter(of_this).collect::<Vec<_>>()
                 });
                 for add in of_this.iter().copied() {
-                    // Target (mirror-adjusted), bounds-checked to the crop window.
-                    let tx = x as i32
-                        + if rec.flip_h {
-                            -add.offset_x
+                    // Target (mirror-adjusted), bounds-checked to the crop window. The
+                    // offsets are the pack's, any `i32` (saturating since v3.8.4).
+                    let turned = |offset: i32, flip: bool| {
+                        if flip {
+                            offset.saturating_neg()
                         } else {
-                            add.offset_x
-                        };
-                    let ty = y as i32
-                        + if rec.flip_v {
-                            -add.offset_y
-                        } else {
-                            add.offset_y
-                        };
+                            offset
+                        }
+                    };
+                    let tx = (x as i32).saturating_add(turned(add.offset_x, rec.flip_h));
+                    let ty = (y as i32).saturating_add(turned(add.offset_y, rec.flip_v));
                     if tx < ov_left as i32
                         || tx >= (ov_left + crop_w) as i32
                         || ty < ov_top as i32
@@ -4045,6 +4050,35 @@ mod tests {
         }
     }
 
+    /// v3.8.4 — an offset is any `i32` the file has. One no picture is wide enough for looks
+    /// at nothing and draws nothing, whichever way the tile is turned.
+    #[test]
+    fn an_offset_at_the_end_of_its_range_is_off_the_picture() {
+        let (min, max) = (i32::MIN, i32::MAX);
+        for offsets in [
+            format!("{max},{max}"),
+            format!("{min},{min}"),
+            format!("{max},{min}"),
+        ] {
+            let mut comp = red_green_pack(&format!(
+                "<condition>near,tileNearby,{offsets},C,00000000\n\
+                 <condition>data,tileNearby,{offsets},{ZERO_TILE_DATA},00000000\n\
+                 [near]<tile>0,C,00000000,0,0,1,Y\n[data]<tile>0,C,00000000,0,0,1,Y\n\
+                 <tile>0,A,00000000,0,0,1,Y\n<tile>1,B,00000000,0,0,1,Y\n\
+                 <addition>A,00000000,{offsets},B,00000000,1\n"
+            ));
+            for flip in [false, true] {
+                let at = 100 * 256 + 100;
+                let (fb, mut ts) = rom_tile_scene(&[(at, 0xA), (at + 8, 0xC)]);
+                (ts[at].flip_h, ts[at].flip_v) = (flip, flip);
+                let out = comp.composite(&fb, &ts, &WatchedMemory::new(), |_| 0);
+                assert_eq!(pixel(out, at), RED, "the tile itself");
+                assert_eq!(pixel(out, at + 8), [0; 4], "no neighbour there");
+                assert!(!out.chunks(4).any(|p| p == GREEN), "{offsets}: drawn");
+            }
+        }
+    }
+
     /// v3.8.2 (S4.5) — a condition on a neighbour's CHR content counts for an
     /// added tile and in the pixel inspector as it does for the tile itself.
     #[test]
@@ -4406,23 +4440,7 @@ mod tests {
         let parsed = parse_hires(src);
         // 4 declared conditions, each with an inverted twin -> 8 entries.
         assert_eq!(parsed.conditions.len(), 8);
-        // Collect distinct watched addresses (dedup across base + twin).
-        let mut watched: Vec<u32> = Vec::new();
-        for cond in &parsed.conditions {
-            let mut add = |a: u32| {
-                if !watched.contains(&a) {
-                    watched.push(a);
-                }
-            };
-            match &cond.kind {
-                ConditionKind::MemoryCheckConstant { addr, .. } => add(*addr),
-                ConditionKind::MemoryCheck { addr_a, addr_b, .. } => {
-                    add(*addr_a);
-                    add(*addr_b);
-                }
-                _ => {}
-            }
-        }
+        let watched = watched_by(&parsed.conditions);
         // Addresses are hex: 75=0x75, 10=0x10, 11=0x11, 3F00 in PPU space.
         assert!(watched.contains(&0x0075));
         assert!(watched.contains(&0x10));

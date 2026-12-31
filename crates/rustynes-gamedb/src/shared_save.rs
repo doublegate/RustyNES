@@ -10,7 +10,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
-use rustynes_core::shared_save::{DATACH_MAIN_UNIT, changed};
+use rustynes_core::shared_save::{DATACH_MAIN_UNIT, changed_since};
 
 /// For each file, the session that opened it last and the one that wrote it last. The lock is held over each reading and writing,
 /// so no two of them meet: a game that is being left may still store on another thread.
@@ -31,6 +31,8 @@ pub struct MainUnit {
     session: u64,
     /// The last write failed, so what the file holds is not known.
     owed: bool,
+    /// There is a file: this session read it or wrote it.
+    recorded: bool,
 }
 
 impl MainUnit {
@@ -45,8 +47,9 @@ impl MainUnit {
     pub fn open(own: &Path, main: &mut [u8]) -> io::Result<Self> {
         let path = shared_path(own);
         let mut newest = NEWEST.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(held) = read(&path, main.len())? {
-            main.copy_from_slice(&held);
+        let held = read(&path, main.len())?;
+        if let Some(held) = &held {
+            main.copy_from_slice(held);
         }
         let sessions = newest.entry(path.clone()).or_default();
         sessions.opened += 1;
@@ -57,13 +60,14 @@ impl MainUnit {
             seen: main.to_vec(),
             session,
             owed: false,
+            recorded: held.is_some(),
         })
     }
 
     /// Whether `main` has to be stored: the game changed it, or the last try failed.
     #[must_use]
     pub fn due(&self, main: &[u8]) -> bool {
-        self.owed || changed(&self.seen, main)
+        self.owed || changed_since(self.recorded, &self.seen, main)
     }
 
     /// Write `main`, and report it with [`Self::stored`] (in two steps, for a host that
@@ -105,6 +109,7 @@ impl MainUnit {
         }
         if ok {
             self.seen = main.to_vec();
+            self.recorded = true;
         }
         !std::mem::replace(&mut self.owed, !ok) && !ok
     }
@@ -232,6 +237,15 @@ mod tests {
         // Erased by the game: that is what the next one finds, and not its own old save.
         save(&mut b, &[0xFF; 4]);
         assert_eq!(dir.open("a.sav", 0x33).1, [0xFF; 4]);
+        // From one blank to the other: there is a record, so it says so too (v3.8.4).
+        let (mut c, _) = dir.open("c.sav", 0);
+        for blank in [0, 0xFF, 0] {
+            save(&mut c, &[blank; 4]);
+            assert_eq!(dir.held(), Some(vec![blank; 4]));
+        }
+        let (mut d, _) = dir.open("d.sav", 0x44);
+        save(&mut d, &[0xFF; 4]);
+        assert_eq!(dir.held(), Some(vec![0xFF; 4]));
     }
 
     #[test]

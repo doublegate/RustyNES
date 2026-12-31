@@ -2252,6 +2252,12 @@ fn synthetic_disk_save(disk: &[u8]) -> std::path::PathBuf {
         .join(format!("{sha}.fds.sav"))
 }
 
+/// The save a game makes when it is played from the start.
+fn play_and_read(play: &impl Fn(u32), file: &std::path::Path) -> Vec<u8> {
+    play(70);
+    std::fs::read(file).expect("the game's own save")
+}
+
 /// v3.8.2: a disk save that no longer parses is the player's only save, and
 /// the game's next write goes to the same file. So it is copied first, an
 /// earlier copy is not written over, and with nowhere to put a copy the file
@@ -2325,6 +2331,14 @@ fn a_damaged_disk_save_is_copied_before_it_is_replaced() {
         play(70);
         assert!(holds(&copies[1], b"damaged again"));
     }
+
+    // v3.8.4: it parses, with another number of sides than the disk: not this disk's.
+    clean();
+    let whole = play_and_read(&play, &file);
+    let twice = whole.repeat(2);
+    std::fs::write(&file, &twice).expect("write");
+    play(0);
+    assert!(holds(&copies[0], &twice), "copied, not booted");
 
     // Nowhere to put a copy: the file is not written, in play or at the end.
     clean();

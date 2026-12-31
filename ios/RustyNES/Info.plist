@@ -137,7 +137,8 @@
 	</array>
 
 	<!-- The own UTI for the NES format (the app declares it since the system has
-	     no built-in type for .nes). Conforms to public.data. v2.9.7: .fds and
+	     no built-in type for .nes). Conforms to public.data. v2.9.7: .fds (and .qd,
+	     v3.8.4) and
 	     .nsf / .nsfe too, which the bridge now loads. -->
 	<key>UTImportedTypeDeclarations</key>
 	<array>
@@ -172,6 +173,7 @@
 				<key>public.filename-extension</key>
 				<array>
 					<string>fds</string>
+					<string>qd</string>
 				</array>
 			</dict>
 		</dict>

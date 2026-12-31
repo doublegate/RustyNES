@@ -30,6 +30,7 @@ deprecated at v2.7.5 and removed at v2.9.8 (ADR 0042).
 pub struct Apu { /* opaque */ }
 
 impl Apu {
+    // `sample_rate` is held to 1..=the region's CPU rate; a value outside is not an error.
     pub fn new(region: Region, sample_rate: u32) -> Self;
     pub fn reset(&mut self);
     pub fn tick(&mut self);                                  // 1 CPU cycle of APU work

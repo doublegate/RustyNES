@@ -189,6 +189,28 @@ pub fn decode_ogg_to_mono(bytes: &[u8], out_rate: u32) -> Option<Vec<f32>> {
     decode_ogg_capped(bytes, out_rate, u64::MAX, MAX_SOURCE_SAMPLES)
 }
 
+/// Whether the Ogg pages from the start of `bytes` on lead to one marked as the stream's last
+/// and all there. A file cut short, or damaged in a page's head, does not have it.
+fn has_its_last_page(bytes: &[u8]) -> bool {
+    const HEAD: usize = 27;
+    const END_OF_STREAM: u8 = 0x04;
+    let mut rest = bytes;
+    while let Some(head) = rest.get(..HEAD).filter(|head| head.starts_with(b"OggS")) {
+        let Some(lacing) = rest.get(HEAD..HEAD + usize::from(head[26])) else {
+            return false;
+        };
+        let body: usize = lacing.iter().copied().map(usize::from).sum();
+        let Some(next) = rest.get(HEAD + lacing.len() + body..) else {
+            return false;
+        };
+        if head[5] & END_OF_STREAM != 0 {
+            return true;
+        }
+        rest = next;
+    }
+    false
+}
+
 /// [`decode_ogg_to_mono`] with a ceiling of `max_out_samples` OUTPUT samples
 /// (v2.9.0, NF-05). It is converted to a source-sample ceiling at the stream's
 /// own rate, and also capped at [`MAX_TRACK_SECONDS`] and at `max_src_samples`
@@ -202,6 +224,7 @@ fn decode_ogg_capped(
     max_src_samples: u64,
 ) -> Option<Vec<f32>> {
     use lewton::inside_ogg::OggStreamReader;
+    use lewton::{OggReadError, VorbisError};
 
     let mut reader = OggStreamReader::new(std::io::Cursor::new(bytes)).ok()?;
     let src_rate = reader.ident_hdr.audio_sample_rate;
@@ -222,7 +245,21 @@ fn decode_ogg_capped(
 
     let mut mono: Vec<f32> = Vec::new();
     // Each successfully-read packet yields one `Vec<i16>` per channel.
-    while let Ok(Some(pck)) = reader.read_dec_packet() {
+    loop {
+        let pck = match reader.read_dec_packet() {
+            Ok(Some(pck)) => pck,
+            // The end of the file at the end of a page. Whether that page was the last cannot be
+            // held against the file: not every encoder marks it, and a recorded stream has no
+            // mark, so such tracks have always played.
+            Ok(None) => break,
+            // Bytes behind the last page, a tag some tools append: what was read is the track.
+            Err(VorbisError::OggError(
+                OggReadError::NoCapturePatternFound | OggReadError::ReadError(_),
+            )) if has_its_last_page(bytes) => break,
+            // Damaged inside. Until v3.8.4 the part before the damage was the track, and a
+            // tune then looped a fragment of itself.
+            Err(_) => return None,
+        };
         if pck.is_empty() {
             continue;
         }
@@ -674,6 +711,43 @@ mod tests {
         assert!(!tracks[0].pcm.is_empty(), "control");
         assert!(tracks[1].pcm.is_empty(), "FIFO");
         assert!(tracks[2].pcm.is_empty(), "over the cap");
+    }
+
+    /// A track damaged after some of its sound is inert, as a file damaged before it is; one
+    /// with bytes behind its end plays.
+    #[test]
+    fn a_track_with_a_damaged_page_is_inert() {
+        let whole = decode_ogg_to_mono(SILENCE_1S_8K, 8_000)
+            .expect("control")
+            .len();
+        // The last page again, with one byte of its sound changed: its checksum is wrong.
+        let last = SILENCE_1S_8K
+            .windows(4)
+            .rposition(|w| w == b"OggS")
+            .expect("a page");
+        let mut damaged = SILENCE_1S_8K.to_vec();
+        damaged.extend_from_slice(&SILENCE_1S_8K[last..]);
+        *damaged.last_mut().expect("not empty") ^= 0x40;
+        assert!(decode_ogg_to_mono(&damaged, 8_000).is_none());
+        let mut tagged = SILENCE_1S_8K.to_vec();
+        tagged.extend_from_slice(&[b'T'; 128]);
+        assert_eq!(
+            decode_ogg_to_mono(&tagged, 8_000).map(|t| t.len()),
+            Some(whole)
+        );
+        // Two of the fixture's sound pages, so that there is one to lose: it is cut anywhere
+        // in the last, or that one's head is damaged.
+        // (Cut before it, it ends with a whole page like a stream that marks no last one.)
+        assert!(decode_ogg_to_mono(&SILENCE_1S_8K[..last], 8_000).is_some());
+        for len in last + 1..SILENCE_1S_8K.len() {
+            assert!(
+                decode_ogg_to_mono(&SILENCE_1S_8K[..len], 8_000).is_none(),
+                "{len}"
+            );
+        }
+        let mut headless = SILENCE_1S_8K.to_vec();
+        headless[last] = b'x';
+        assert!(decode_ogg_to_mono(&headless, 8_000).is_none());
     }
 
     /// NF-05 — a file declared N times is decoded ONCE and shared, and the

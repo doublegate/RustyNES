@@ -1,6 +1,7 @@
 //! Fuzz target for mapper register writes.
 //!
-//! For every supported mapper id, synthesizes the smallest plausible iNES ROM
+//! For every mapper number, synthesizes an NES 2.0 image with chips of a plain or an
+//! odd size (v3.8.4; it was 23 mappers with one size each)
 //! and then feeds arbitrary `(addr, value)` write sequences to the mapper.
 //! Validates no panics / OOB indexing across bank-register, IRQ-counter, and
 //! audio-register write paths.
@@ -21,65 +22,59 @@
 use libfuzzer_sys::fuzz_target;
 use rustynes_mappers::{parse, Mapper};
 
-/// Build a minimal iNES 1.0 ROM with the given mapper id, 32 KiB PRG, 8 KiB CHR.
-fn synth_rom(mapper_id: u8) -> Vec<u8> {
-    let mut bytes = Vec::with_capacity(16 + 32 * 1024 + 8 * 1024);
-    // 16 byte iNES 1.0 header: magic + sizes + flags6/7 + 8 reserved bytes.
-    // flags6: mapper low nibble << 4 + horizontal mirroring (bit 0 = 0).
-    // flags7: mapper high nibble << 4 (no other bits).
-    bytes.extend_from_slice(b"NES\x1A");
-    bytes.push(2);
-    bytes.push(1);
-    bytes.push((mapper_id & 0x0F) << 4);
-    bytes.push(mapper_id & 0xF0);
-    bytes.extend_from_slice(&[0u8; 8]);
-    bytes.extend(core::iter::repeat(0u8).take(32 * 1024 + 8 * 1024));
+/// PRG-ROM and CHR-ROM sizes as NES 2.0 size bytes (`2^(b >> 2) * (2 * (b & 3) + 1)`): the
+/// plain ones first, then chips smaller than a bank and odd bank counts (v3.8.4).
+const PRG_SIZES: [u8; 8] = [15 << 2, 17 << 2, 14 << 2, 13 << 2, 14 << 2 | 1, 13 << 2 | 1, 9 << 2, 0];
+const CHR_SIZES: [u8; 8] = [13 << 2, 16 << 2, 0xFF, 12 << 2, 10 << 2, 13 << 2 | 1, 9 << 2, 0];
+
+/// The mapper numbers a board may have; an unassigned one is refused by `parse`.
+const MAPPERS: u16 = 700;
+
+const fn size_of(code: u8) -> usize {
+    if code == 0xFF {
+        0
+    } else {
+        (1 << (code >> 2)) * (2 * (code & 3) as usize + 1)
+    }
+}
+
+/// An NES 2.0 image for any mapper number, with either chip in any of the sizes above; a
+/// CHR-ROM size of `$FF` is 8 KiB of CHR-RAM.
+fn synth_rom(mapper: u16, submapper: u8, prg: u8, chr: u8) -> Vec<u8> {
+    let [lo, hi] = mapper.to_le_bytes();
+    let no_chr = chr == 0xFF;
+    let mut bytes = vec![0u8; 16 + size_of(prg) + size_of(chr)];
+    bytes[..4].copy_from_slice(b"NES\x1A");
+    bytes[4] = prg;
+    bytes[5] = if no_chr { 0 } else { chr };
+    bytes[6] = lo << 4;
+    bytes[7] = (lo & 0xF0) | 0x08;
+    bytes[8] = hi | submapper << 4;
+    bytes[9] = if no_chr { 0x0F } else { 0xFF };
+    bytes[10] = 0x07;
+    bytes[11] = if no_chr { 0x07 } else { 0 };
     bytes
 }
 
-const SUPPORTED_MAPPERS: &[u8] = &[
-    0,  // NROM
-    1,  // MMC1
-    2,  // UxROM
-    3,  // CNROM
-    4,  // MMC3
-    5,  // MMC5
-    7,  // AxROM
-    9,  // MMC2
-    10, // MMC4
-    11, // ColorDreams
-    13, // CPROM
-    19, // Namco 163
-    21, // VRC4 (alt)
-    22, // VRC2
-    23, // VRC2/4
-    24, // VRC6
-    25, // VRC2/4
-    26, // VRC6
-    34, // BNROM / NINA-001
-    66, // GxROM
-    69, // FME-7
-    71, // Camerica
-    75, // VRC1
-];
-
-fn build_mapper(mapper_id: u8) -> Option<Box<dyn Mapper>> {
-    let rom = synth_rom(mapper_id);
+fn build_mapper(head: [u8; 4]) -> Option<Box<dyn Mapper>> {
+    let mapper = u16::from_le_bytes([head[0], head[1]]) % MAPPERS;
+    let prg = PRG_SIZES[usize::from(head[2] & 7)];
+    let chr = CHR_SIZES[usize::from(head[2] >> 3 & 7)];
+    let rom = synth_rom(mapper, head[3] & 0x0F, prg, chr);
     parse(&rom).ok().map(|(_cart, m)| m)
 }
 
 fuzz_target!(|data: &[u8]| {
-    // First byte (mod len(SUPPORTED_MAPPERS)) selects which mapper.  Remaining
-    // bytes are (addr_hi, addr_lo, value) triples.
-    if data.is_empty() {
+    // Four bytes choose the board and its chips (`build_mapper`); the rest are
+    // (addr_lo, addr_hi, value) triples.
+    let Some(&head) = data.first_chunk::<4>() else {
         return;
-    }
-    let mapper_id = SUPPORTED_MAPPERS[(data[0] as usize) % SUPPORTED_MAPPERS.len()];
-    let Some(mut mapper) = build_mapper(mapper_id) else {
+    };
+    let Some(mut mapper) = build_mapper(head) else {
         return;
     };
 
-    let mut i = 1;
+    let mut i = 4;
     while i + 2 < data.len() {
         let addr = u16::from(data[i]) | (u16::from(data[i + 1]) << 8);
         let value = data[i + 2];

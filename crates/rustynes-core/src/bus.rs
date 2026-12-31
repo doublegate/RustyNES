@@ -928,17 +928,20 @@ impl SystemBus {
     /// The allowance, [`Self::RESTORED_CLOCK_SKEW_MAX`] master clocks, is ~85
     /// CPU cycles: generous against anything the machine produces, and it
     /// bounds the first catch-up at a few hundred dots.
-    pub(crate) fn check_restored_clocks(&self, master_clock: u64) -> Result<(), SnapshotError> {
+    pub(crate) fn check_restored_clocks(
+        &self,
+        master_clock: u64,
+        clock_max: u64,
+    ) -> Result<(), SnapshotError> {
         // v2.9.0 (re-audit NC-04): the skew alone is not enough; see
         // [`Self::RESTORED_CLOCK_MAX`]. Checking the larger of the two is
         // enough to bound both, since they are then also within the skew.
         let highest = master_clock.max(self.ppu_clock);
-        if highest > Self::RESTORED_CLOCK_MAX {
+        if highest > clock_max {
             return Err(SnapshotError::SectionInvalid {
                 tag: "BUS ".into(),
                 reason: format!(
-                    "master clock {highest} exceeds the {} a real machine can reach",
-                    Self::RESTORED_CLOCK_MAX
+                    "master clock {highest} exceeds the {clock_max} a real machine can reach"
                 ),
             });
         }
@@ -988,6 +991,10 @@ impl SystemBus {
     /// accepted state, so the catch-up loop's addition cannot overflow either.
     /// A power of two keeps the bound legible in a hex dump of a rejected blob.
     pub(crate) const RESTORED_CLOCK_MAX: u64 = 1 << 62;
+
+    /// The same for the console's own state, which a refused load is rolled back to: a
+    /// console that was loaded at the limit above has run past it since (v3.8.4).
+    pub(crate) const RUNNING_CLOCK_MAX: u64 = 1 << 63;
 
     /// Test seam: move the PPU clock so a snapshot carries a chosen skew.
     #[cfg(test)]
@@ -2031,28 +2038,9 @@ impl SystemBus {
                     _ => 0,
                 }
             }
-            0x4015 => {
-                let mut v = 0u8;
-                if self.apu.pulse1_out() != 0 {
-                    v |= 0x01;
-                }
-                if self.apu.pulse2_out() != 0 {
-                    v |= 0x02;
-                }
-                if self.apu.triangle_out() != 0 {
-                    v |= 0x04;
-                }
-                if self.apu.noise_out() != 0 {
-                    v |= 0x08;
-                }
-                if self.apu.frame_irq_pending() {
-                    v |= 0x40;
-                }
-                if self.apu.dmc_irq_pending() {
-                    v |= 0x80;
-                }
-                v
-            }
+            // What the CPU would get (`raw_cpu_read`). Until v3.8.4 the channels' bits
+            // followed their output at that instant, and the DMC had none.
+            0x4015 => (self.apu.peek_status() & 0xDF) | (self.internal_data_bus & 0x20),
             0x4016 => {
                 0x40 | self.peek_port(0) | (u8::from(self.famicom_mic) << 2) | self.tape_bit()
             }
@@ -2079,7 +2067,7 @@ impl SystemBus {
                 // driven byte (v3.7.4: a VRC2 latch board's `$7000-$7FFF`).
                 // `notify_floating_read` is not called: a peek is not a bus
                 // cycle.
-                if (addr < 0x8000 || self.prg_may_unmap) && self.mapper.cpu_read_unmapped(addr) {
+                if self.floats(addr) {
                     return self.open_bus;
                 }
                 let raw = self.mapper.cpu_peek(addr);
@@ -2087,6 +2075,17 @@ impl SystemBus {
                 self.apply_genie(addr, raw)
             }
         }
+    }
+
+    /// Whether a cartridge address is one the board leaves floating now.
+    pub(crate) fn floats(&self, addr: u16) -> bool {
+        if (0x6000..0x8000).contains(&addr) && self.vs_ram.is_fitted() {
+            // A cabinet's shared RAM answers one of its consoles at a time.
+            return !self.vs_ram_answers();
+        }
+        addr >= 0x4020
+            && (addr < 0x8000 || self.prg_may_unmap)
+            && self.mapper.cpu_read_unmapped(addr)
     }
 
     /// Side-effect-free PPU bus sample (`$0000-$3FFF`).
@@ -2824,6 +2823,21 @@ impl SystemBus {
     #[must_use]
     pub const fn event_breakpoints(&self) -> u16 {
         self.event_bp_mask
+    }
+
+    /// v1.4.0 Workstream D (D2) — event-breakpoint write taps. Output-only.
+    #[cfg(feature = "debug-hooks")]
+    const fn note_write_event(&mut self, addr: u16) {
+        // `$4014` starts the OAM DMA, and is an APU / I/O write as well (v3.8.4).
+        if addr == REG_OAM_DMA {
+            self.record_event_break(EventBpKind::OamDma, addr);
+        }
+        match addr {
+            0x2000..=0x3FFF => self.record_event_break(EventBpKind::PpuWrite, addr),
+            0x4000..=0x4017 => self.record_event_break(EventBpKind::ApuWrite, addr),
+            0x4020..=0xFFFF => self.record_event_break(EventBpKind::MapperWrite, addr),
+            _ => {}
+        }
     }
 
     /// Take the first event-breakpoint hit of the current frame (cleared on
@@ -3597,13 +3611,22 @@ impl SystemBus {
         if !self.four_score || self.controllers[port].strobe {
             return self.controllers[port].peek();
         }
-        let idx = self.four_score_idx[port];
+        // The next read advances the chain before it serves (v3.8.4: the peek showed the
+        // place before that, so the wrong pad after every eighth read).
+        let mut idx = self.four_score_idx[port];
+        let mut sig = self.four_score_sig[port];
+        if self.four_score_pending[port] && idx < 24 {
+            if idx >= 16 {
+                sig >>= 1;
+            }
+            idx += 1;
+        }
         if idx < 8 {
             self.controllers[port].peek()
         } else if idx < 16 {
             self.controllers34[port].peek()
         } else if idx < 24 {
-            self.four_score_sig[port] & 1
+            sig & 1
         } else {
             1
         }
@@ -3933,7 +3956,17 @@ impl SystemBus {
         let pending_audio = self.apu.take_pending_audio();
         // v3.8.3: as `Nes::restore` keeps it.
         let disk_refusal = self.disk_refusal();
-        let applied = self.restore_sections(data);
+        // The CPU's clock is not here to compare with; the PPU's alone must leave room to run
+        // (v3.8.4).
+        let applied = self.restore_sections(data).and_then(|()| {
+            if self.ppu_clock > Self::RESTORED_CLOCK_MAX {
+                return Err(SnapshotError::SectionInvalid {
+                    tag: "BUS ".into(),
+                    reason: format!("PPU clock {}", self.ppu_clock),
+                });
+            }
+            Ok(())
+        });
         if applied.is_err() {
             // The bus's own fresh snapshot always restores (the round-trip
             // invariant every save-state test pins); if it somehow did not,
@@ -3947,6 +3980,16 @@ impl SystemBus {
             self.set_disk_refusal(disk_refusal);
         }
         applied
+    }
+
+    /// A chip's section written by a console of another region (v3.8.4). The bus divides the
+    /// clock as the cartridge says, so such a chip would run in a machine that never was: PAL
+    /// lines at the NTSC rate.
+    fn of_another_region(tag: [u8; 4]) -> SnapshotError {
+        SnapshotError::SectionInvalid {
+            tag: save_state::tag_string(tag),
+            reason: "the state is of a console of another region".into(),
+        }
     }
 
     /// The body of [`Self::restore`] without the rollback: sections are
@@ -4000,6 +4043,9 @@ impl SystemBus {
                             reason: format!("{e}"),
                         }
                     })?;
+                    if self.ppu.region() != self.ppu_region() {
+                        return Err(Self::of_another_region(s.tag));
+                    }
                     saw_ppu = true;
                 }
                 save_state::tag::APU => {
@@ -4016,6 +4062,9 @@ impl SystemBus {
                             reason: format!("{e}"),
                         }
                     })?;
+                    if self.apu.region() != self.apu_region() {
+                        return Err(Self::of_another_region(s.tag));
+                    }
                     saw_apu = true;
                 }
                 save_state::tag::MAP => {
@@ -4528,6 +4577,9 @@ impl SystemBus {
                 // `OAMDMA_Aligned = false`, the emergent post-GET realign).
                 let addr = self.apu.dmc_dma_addr();
                 let byte = self.dmc_dma_read(addr, halted_addr);
+                // The category was offered from v1.4.0 and never came until v3.8.4.
+                #[cfg(feature = "debug-hooks")]
+                self.record_event_break(EventBpKind::DmcDma, addr);
                 #[cfg(feature = "irq-timing-trace")]
                 self.set_trace_dma_access(BusAccess::DmaRead, addr, byte);
                 self.apu.complete_dmc_dma(byte);
@@ -5529,10 +5581,12 @@ impl Bus for SystemBus {
         // it: a `$2002` read returning bit 6 set.
         #[cfg(feature = "debug-hooks")]
         if self.event_bp_mask != 0 {
+            // Beside the window's own category, not instead of it, and at every mirror of
+            // the register (v3.8.4).
+            if addr & 0xE007 == 0x2002 && value & 0x40 != 0 {
+                self.record_event_break(EventBpKind::Sprite0Hit, addr);
+            }
             match addr {
-                0x2002 if value & 0x40 != 0 => {
-                    self.record_event_break(EventBpKind::Sprite0Hit, addr);
-                }
                 0x2000..=0x3FFF => self.record_event_break(EventBpKind::PpuRead, addr),
                 0x4000..=0x4017 => self.record_event_break(EventBpKind::ApuRead, addr),
                 0x4020..=0xFFFF => self.record_event_break(EventBpKind::MapperRead, addr),
@@ -5595,17 +5649,9 @@ impl Bus for SystemBus {
                 });
             }
         }
-        // v1.4.0 Workstream D (D2) — event-breakpoint write taps. Output-only.
-        // `$4014` is the OAM-DMA trigger; the rest classify by window.
         #[cfg(feature = "debug-hooks")]
         if self.event_bp_mask != 0 {
-            match addr {
-                0x2000..=0x3FFF => self.record_event_break(EventBpKind::PpuWrite, addr),
-                REG_OAM_DMA => self.record_event_break(EventBpKind::OamDma, addr),
-                0x4000..=0x4017 => self.record_event_break(EventBpKind::ApuWrite, addr),
-                0x4020..=0xFFFF => self.record_event_break(EventBpKind::MapperWrite, addr),
-                _ => {}
-            }
+            self.note_write_event(addr);
         }
         match addr {
             0x0000..=0x1FFF => self.ram[(addr & 0x07FF) as usize] = value,

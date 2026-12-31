@@ -12,7 +12,7 @@ import java.io.InputStream
  *
  * Given a tree URI from `ACTION_OPEN_DOCUMENT_TREE` (with a persistable grant already
  * taken by the caller), enumerate the directory (one level, plus immediate
- * subfolders) for NES ROM files (`.nes` / `.fds` / `.unf` / `.unif` / `.zip`),
+ * subfolders) for NES ROM files (`.nes` / `.fds` / `.qd` / `.unf` / `.unif` / `.zip`),
  * register each in the [GameLibrary] keyed by its ROM identity (v2.9.9: the core's
  * `romIdentityOfFile`, the key `prepareRom` uses), and auto-link a
  * sibling box-art image (`<romname>.png` / `.jpg` / `.jpeg` / `.webp`) when present.
@@ -22,7 +22,7 @@ import java.io.InputStream
  * duplicating them. Returns the number of ROMs added/updated.
  */
 object LibraryImport {
-    private val ROM_EXTS = setOf("nes", "fds", "unf", "unif", "zip")
+    private val ROM_EXTS = setOf("nes", "fds", "qd", "unf", "unif", "zip")
     private val IMG_EXTS = setOf("png", "jpg", "jpeg", "webp")
 
     private data class Child(val uri: Uri, val name: String, val isDir: Boolean)

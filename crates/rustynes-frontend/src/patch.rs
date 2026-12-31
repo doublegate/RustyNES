@@ -148,6 +148,8 @@ pub fn bps_metadata(patch: &[u8]) -> Option<&[u8]> {
     if patch.get(..4)? != b"BPS1" {
         return None;
     }
+    // The three checksums at the end are no part of it (v3.8.4).
+    let patch = &patch[..patch.len().checked_sub(12)?];
     let mut pos = 4;
     let _source = read_vuint(patch, &mut pos)?;
     let _target = read_vuint(patch, &mut pos)?;
@@ -367,6 +369,9 @@ pub fn apply_bps(rom: &[u8], patch: &[u8]) -> Result<Vec<u8>, PatchError> {
         return Err(truncated());
     }
     let footer_start = patch.len() - 12;
+    // Every number and every byte of the actions comes from in front of the checksums
+    // (v3.8.4): a patch cut inside its last action took them for the rest of it.
+    let body = &patch[..footer_start];
     let src_crc = read_le_u32(&patch[footer_start..footer_start + 4]);
     let tgt_crc = read_le_u32(&patch[footer_start + 4..footer_start + 8]);
     let patch_crc_expected = read_le_u32(&patch[footer_start + 8..footer_start + 12]);
@@ -388,7 +393,7 @@ pub fn apply_bps(rom: &[u8], patch: &[u8]) -> Result<Vec<u8>, PatchError> {
     }
 
     let mut pos = 4usize;
-    let source_size = read_vuint(patch, &mut pos).ok_or_else(truncated)?;
+    let source_size = read_vuint(body, &mut pos).ok_or_else(truncated)?;
     // Validate the declared source size against the ROM (fast-fail on a
     // mismatched/malformed patch, on top of the source-CRC check) and cap the
     // declared target size against a huge allocation (Gemini security-high +
@@ -399,12 +404,12 @@ pub fn apply_bps(rom: &[u8], patch: &[u8]) -> Result<Vec<u8>, PatchError> {
             detail: "declared source size does not match the ROM",
         });
     }
-    let target_size = read_vuint(patch, &mut pos).ok_or_else(truncated)?;
+    let target_size = read_vuint(body, &mut pos).ok_or_else(truncated)?;
     let target_size = usize::try_from(target_size).map_err(|_| oor())?;
     if target_size > MAX_PATCH_OUTPUT {
         return Err(oor());
     }
-    let metadata_size = read_vuint(patch, &mut pos).ok_or_else(truncated)?;
+    let metadata_size = read_vuint(body, &mut pos).ok_or_else(truncated)?;
     let metadata_size = usize::try_from(metadata_size).map_err(|_| oor())?;
     // Skip metadata (typically an XML blob; we don't consume it).
     pos = pos.checked_add(metadata_size).ok_or_else(oor)?;
@@ -418,7 +423,7 @@ pub fn apply_bps(rom: &[u8], patch: &[u8]) -> Result<Vec<u8>, PatchError> {
     let mut target_rel_offset: usize = 0;
 
     while pos < footer_start {
-        let data = read_vuint(patch, &mut pos).ok_or_else(truncated)?;
+        let data = read_vuint(body, &mut pos).ok_or_else(truncated)?;
         let command = data & 0b11;
         let length = usize::try_from((data >> 2) + 1).map_err(|_| oor())?;
         // v2.9.0 NF-07 — every action writes exactly `length` bytes, so this
@@ -453,7 +458,7 @@ pub fn apply_bps(rom: &[u8], patch: &[u8]) -> Result<Vec<u8>, PatchError> {
             // SourceCopy: a signed relative offset adjusts a source cursor,
             // then `length` bytes are copied from it.
             2 => {
-                let raw = read_vuint(patch, &mut pos).ok_or_else(truncated)?;
+                let raw = read_vuint(body, &mut pos).ok_or_else(truncated)?;
                 apply_signed_offset(&mut source_rel_offset, raw)?;
                 let end = source_rel_offset.checked_add(length).ok_or_else(oor)?;
                 if end > rom.len() {
@@ -465,7 +470,7 @@ pub fn apply_bps(rom: &[u8], patch: &[u8]) -> Result<Vec<u8>, PatchError> {
             // TargetCopy: like SourceCopy but the cursor walks the output being
             // built (so it can reference bytes just written; copy one at a time).
             3 => {
-                let raw = read_vuint(patch, &mut pos).ok_or_else(truncated)?;
+                let raw = read_vuint(body, &mut pos).ok_or_else(truncated)?;
                 apply_signed_offset(&mut target_rel_offset, raw)?;
                 for _ in 0..length {
                     if target_rel_offset >= out.len() {
@@ -913,6 +918,54 @@ mod tests {
             ),
             "refused at the action, before the output outgrew the target"
         );
+    }
+
+    /// v3.8.4 — a patch whose last copy is without its offset is cut short. The checksum
+    /// behind it was read for one: with a low byte of `$80` it says "from where you are".
+    #[test]
+    fn bps_an_action_does_not_read_the_checksums() {
+        let source = (0u32..100_000)
+            .map(u32::to_le_bytes)
+            .find(|rom| crc32(rom).to_le_bytes()[0] == 0x80)
+            .expect("one in 256");
+        for command in [2u64, 3] {
+            // One byte copied from the source, or a byte written and copied.
+            let written: &[u8] = if command == 3 { &source[..1] } else { &[] };
+            let target = vec![source[0]; written.len() + 1];
+            let mut patch = b"BPS1".to_vec();
+            write_vuint(source.len() as u64, &mut patch);
+            write_vuint(target.len() as u64, &mut patch);
+            write_vuint(0, &mut patch);
+            if !written.is_empty() {
+                write_vuint(1, &mut patch);
+                patch.extend_from_slice(written);
+            }
+            write_vuint(command, &mut patch);
+            let close = |mut patch: Vec<u8>| {
+                patch.extend_from_slice(&crc32(&source).to_le_bytes());
+                patch.extend_from_slice(&crc32(&target).to_le_bytes());
+                patch.extend_from_slice(&crc32(&patch).to_le_bytes());
+                patch
+            };
+            assert!(matches!(
+                apply_bps(&source, &close(patch.clone())),
+                Err(PatchError::Truncated { .. })
+            ));
+            // With its offset it is a patch.
+            write_vuint(0, &mut patch);
+            assert_eq!(apply_bps(&source, &close(patch)).unwrap(), target);
+        }
+        // A metadata block that reaches into the checksums is none.
+        let mut patch = b"BPS1".to_vec();
+        for n in [4, 4, 5] {
+            write_vuint(n, &mut patch);
+        }
+        patch.extend_from_slice(&[0; 12]);
+        assert_eq!(bps_metadata(&patch), None);
+        // Nor has a file with no room for one.
+        for len in 0..16 {
+            assert_eq!(bps_metadata(&patch[..len]), None, "{len}");
+        }
     }
 
     #[test]

@@ -73,6 +73,12 @@ iNES 1.0 mapper numbers cover 0..=255. NES 2.0 extends to 0..=4095.
 
 **Exponent-multiplier** (MSB nibble == `$F`): the LSB byte encodes `EEEEEEMM` where E is exponent (6 bits) and MM is multiplier code; size = `2^E * (MM*2 + 1)` bytes. MM values map to multipliers 1, 3, 5, 7. Used for non-power-of-2 ROM sizes.
 
+**A ROM smaller than its window** (v3.8.4). The exponent form can state 8 KiB of PRG-ROM, 1 KiB
+of CHR-ROM or a single byte. Most boards wrap such a chip themselves. For those that would read
+past its end, `least_rom` says how much they need, and `parse` gives them the chip repeated to
+that length, as one without the upper address lines answers; `Cartridge::prg_rom` and `chr_rom`
+stay what the file has. Boards may still refuse a size.
+
 ### RAM sizing (NES 2.0)
 
 ```rust

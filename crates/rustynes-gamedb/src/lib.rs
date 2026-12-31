@@ -161,6 +161,11 @@ fn parse_row(line: &str) -> Option<GameDbEntry> {
     parse_row_from(line, true)
 }
 
+/// The highest mapper and submapper an NES 2.0 header has room for (v3.8.4).
+pub const MAX_MAPPER: u16 = 4095;
+/// See [`MAX_MAPPER`].
+pub const MAX_SUBMAPPER: u8 = 15;
+
 /// Parse one row of the **user overlay** (`game_db_user.txt`).
 ///
 /// Same format as the vendored table, with one difference: a Mapper column of
@@ -211,11 +216,16 @@ fn parse_row_from(line: &str, zero_mapper_is_unset: bool) -> Option<GameDbEntry>
     // The rule is the VENDORED table's only. The user overlay has an empty
     // marker (its writer leaves the column blank), so a `0` there is a
     // deliberate correction and is kept -- see `parse_overlay_row`.
-    let mapper = fields[2]
-        .parse::<u16>()
-        .ok()
-        .filter(|&m| !(zero_mapper_is_unset && m == 0));
-    let submapper = fields[3].parse::<u8>().ok();
+    //
+    // What is no number a header can hold is a mistake: the header would keep a part of it,
+    // and 4096 became mapper 0 (v3.8.4). The row is none then, and not one without the column,
+    // which the overlay's writer would write back in its place; it keeps a line it cannot read.
+    let number = |field: &str, max: u16| match field {
+        "" => Some(None),
+        _ => field.parse().ok().filter(|&n: &u16| n <= max).map(Some),
+    };
+    let mapper = number(fields[2], MAX_MAPPER)?.filter(|&m| !(zero_mapper_is_unset && m == 0));
+    let submapper = number(fields[3], MAX_SUBMAPPER.into())?.map(|s| s.to_le_bytes()[0]);
     let mirroring = parse_mirroring(fields[8]);
     let title = fields
         .get(9)
@@ -307,6 +317,36 @@ pub fn load_time_entry(crc: u32, header: &[u8]) -> Option<GameDbEntry> {
         entry.mapper = None;
         entry.submapper = None;
         entry.region = None;
+    }
+    Some(entry)
+}
+
+/// The entry behind the running game `nes`, for an editor to start from (v3.8.4).
+///
+/// The player's own entry is returned as it is. Of a vendored row only the columns that are in
+/// force: [`load_time_entry`] withholds some from an NES 2.0 image, and an editor that showed
+/// those would write them into the player's entry with the first edit of any other column,
+/// where they do apply. In an NES 2.0 image a column that is not what the game runs as was
+/// withheld, and a submapper goes with its mapper. An iNES 1.0 image takes the whole row, and
+/// is still one here only if nothing in it asked for more: a column that differs is then one
+/// the player's entry had replaced, which has just been taken away.
+///
+/// Left: that entry can have made the image NES 2.0 itself (a PAL region, a submapper). What
+/// it had replaced is not shown then until the game is loaded again.
+#[must_use]
+pub fn entry_in_force(nes: &rustynes_core::Nes, crc: u32) -> Option<GameDbEntry> {
+    if let Some(entry) = user_entry(crc) {
+        return Some(entry);
+    }
+    let mut entry = vendored_entry(crc)?.clone();
+    let header = rustynes_core::BoardDescription::capture(nes).format;
+    if header.is_none_or(|format| format.is_nes2) {
+        let withheld = entry.mapper.is_some_and(|m| m != nes.mapper_id());
+        entry.mapper = entry.mapper.filter(|_| !withheld);
+        entry.submapper = entry
+            .submapper
+            .filter(|&s| !withheld && s == nes.submapper());
+        entry.region = entry.region.filter(|&r| r == nes.bus().region());
     }
     Some(entry)
 }
@@ -561,6 +601,12 @@ pub fn apply_header_overrides(bytes: &mut [u8], entry: &GameDbEntry) -> bool {
     if bytes.len() < 16 || &bytes[0..4] != b"NES\x1A" {
         return false;
     }
+    // Numbers no header has room for correct nothing (v3.8.4; their low bits were written).
+    let entry = &GameDbEntry {
+        mapper: entry.mapper.filter(|&m| m <= MAX_MAPPER),
+        submapper: entry.submapper.filter(|&s| s <= MAX_SUBMAPPER),
+        ..entry.clone()
+    };
     let past_ines1 = entry.mapper.is_some_and(|m| m > 0xFF);
     let mut changed = past_ines1 && make_nes2(bytes);
     let mut is_nes2 = (bytes[7] & 0x0C) == 0x08;
@@ -1305,6 +1351,97 @@ mod tests {
         h[6] = ((mapper & 0x0F) as u8) << 4;
         h[7] = (mapper & 0xF0) as u8 | if nes2 { 0x08 } else { 0x00 };
         h
+    }
+
+    /// v3.8.4 — an editor starts from what is in force. This image's own header says mapper
+    /// 140 and the table 66, which the load withholds; shown in the editor, it went into the
+    /// player's entry with an edit of the title, and the next load ran the game as 66.
+    #[test]
+    fn an_editor_is_not_shown_what_the_load_withheld() {
+        let crc = 0x6BC6_5D7E;
+        let mut image = vec![0u8; 16 + 0x2_0000 + 0x8000];
+        image[..9].copy_from_slice(&[b'N', b'E', b'S', 0x1A, 8, 4, 0xC1, 0x88, 0]);
+        let nes = |image: &[u8]| rustynes_core::Nes::from_rom(image).unwrap();
+        let entry = entry_in_force(&nes(&image), crc).unwrap();
+        assert_eq!((entry.mapper, entry.submapper), (None, None));
+        assert_eq!(entry.region, Some(Region::Ntsc));
+        // Saved with another title, it leaves the header as it is.
+        let edited = GameDbEntry {
+            title: "mine".into(),
+            ..entry
+        };
+        let saved = parse_overlay_row(&serialize_row(&edited)).unwrap();
+        let before = image.clone();
+        apply_header_overrides(&mut image, &saved);
+        assert_eq!(image, before);
+        // An image the table did correct shows the correction.
+        image[6..8].copy_from_slice(&[0x21, 0x40]);
+        assert_eq!(entry_in_force(&nes(&image), crc).unwrap().mapper, Some(66));
+    }
+
+    /// v3.8.4 — with the player's own entry taken away, an editor shows the table's again,
+    /// though the game still runs as that entry had it.
+    #[test]
+    fn an_editor_shows_the_table_s_row_after_a_reset() {
+        // A PAL row, mapper 119, whose iNES 1.0 image the player had set to NTSC and mapper 4.
+        let crc = 0x9247_C38D;
+        let mut own = header_for(119, false).to_vec();
+        own.resize(16 + 0x2_0000 + 0x8000, 0);
+        let mut running = own.clone();
+        running[6..8].copy_from_slice(&[0x40, 0x00]);
+        let nes = rustynes_core::Nes::from_rom(&running).unwrap();
+        let entry = entry_in_force(&nes, crc).unwrap();
+        assert_eq!((entry.mapper, entry.region), (Some(119), Some(Region::Pal)));
+        // An edit of the title keeps the corrections at the next load.
+        let edited = GameDbEntry {
+            title: "mine".into(),
+            ..entry
+        };
+        let saved = parse_overlay_row(&serialize_row(&edited)).unwrap();
+        let (mut with_ours, mut with_theirs) = (own.clone(), own);
+        assert!(apply_header_overrides(&mut with_ours, &saved));
+        apply_header_overrides(&mut with_theirs, vendored_entry(crc).unwrap());
+        assert_eq!(with_ours, with_theirs);
+    }
+
+    /// v3.8.4 — a mapper or submapper no header has room for corrects nothing, and its row
+    /// stays in the file for the player to mend.
+    #[test]
+    fn numbers_past_the_header_s_room_are_refused() {
+        let row = |mapper: u32, sub: u32| format!("12345678, , {mapper}, {sub}, , , , , , \"t\"");
+        assert!(parse_overlay_row(&row(4095, 15)).is_some());
+        for (mapper, sub) in [
+            ("4096", "0"),
+            ("1", "16"),
+            ("65535", "255"),
+            // Past the type, or no number.
+            ("70000", "0"),
+            ("1", "256"),
+            ("99999999999", ""),
+            ("NROM", ""),
+            ("", "x"),
+            ("-1", ""),
+        ] {
+            let line = format!("12345678, , {mapper}, {sub}, , , , , , \"t\"");
+            assert!(parse_overlay_row(&line).is_none(), "{line}");
+            assert!(overlay_text(&[], &line).contains(&line), "kept: {line}");
+        }
+        let blank = parse_overlay_row("12345678, PAL, , , , , , , , \"t\"").unwrap();
+        assert_eq!((blank.mapper, blank.submapper), (None, None));
+        let header = [
+            b'N', b'E', b'S', 0x1A, 2, 1, 0x10, 0x08, 0, 0, 0, 0, 0, 0, 0, 0,
+        ];
+        let mut bytes = header.to_vec();
+        let entry = GameDbEntry {
+            crc: 0,
+            region: None,
+            mapper: Some(4096),
+            submapper: Some(18),
+            mirroring: None,
+            title: String::new(),
+        };
+        assert!(!apply_header_overrides(&mut bytes, &entry));
+        assert_eq!(bytes, header);
     }
 
     #[test]

@@ -1036,6 +1036,15 @@ impl Mapper for Mmc3 {
     fn sram_mut(&mut self) -> &mut [u8] {
         &mut self.prg_ram
     }
+
+    /// The MMC6's 1 KiB is at `$7000` (v3.8.4; it named `$6000`, as an MMC3's 8 KiB is).
+    fn sram_cpu_window(&self) -> (u16, usize) {
+        if self.variant == Mmc3Variant::Mmc6 {
+            (0x7000, 0x0400)
+        } else {
+            (0x6000, 0x2000)
+        }
+    }
     // v2.8.0 Phase 4 — CPU-cycle hook + IRQ source; no on-cart audio.
     fn caps(&self) -> MapperCaps {
         MapperCaps::CYCLE_IRQ

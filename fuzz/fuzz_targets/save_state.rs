@@ -16,8 +16,8 @@
 //!
 //! The base `Nes` is a synthesized minimal cartridge so a *structurally valid*
 //! fuzz case can actually reach the per-section decoders (not just bounce off
-//! the magic check). Until v2.9.0 it was always NROM; bits 1-3 of the first
-//! input byte now pick one of eight mappers (`BASES`), so the `MAP ` decoders
+//! the magic check). Until v2.9.0 it was always NROM; bits 1-4 of the first
+//! input byte now pick one of nine mappers (`BASES`), so the `MAP ` decoders
 //! are in reach as well.
 //!
 //! # Why the target runs the machine, and patches a real snapshot (v2.7.0)
@@ -77,7 +77,9 @@ use rustynes_core::{Nes, parse_header};
 /// (scanline IRQ), MMC5 (the largest state), VRC6 (expansion audio + CPU-cycle
 /// IRQ), FME-7 (CPU-cycle IRQ + 5B audio), GTROM (the NC-02 board), BS-5 (the
 /// NC-06 board). FDS is absent because it needs a BIOS image.
-const BASES: [(u16, u8, u8); 8] = [
+///
+/// v3.8.4: VRC7 (the FM synthesizer's state and an IRQ prescaler) is appended.
+const BASES: [(u16, u8, u8); 9] = [
     (0, 1, 1),
     (1, 8, 2),
     (4, 8, 8),
@@ -86,6 +88,7 @@ const BASES: [(u16, u8, u8); 8] = [
     (69, 8, 8),
     (111, 8, 0),
     (286, 8, 8),
+    (85, 8, 8),
 ];
 
 /// A minimal cartridge image for `mapper` whose program spins in an infinite
@@ -240,9 +243,9 @@ fuzz_target!(|data: &[u8]| {
     let Some((&mode, rest)) = data.split_first() else {
         return;
     };
-    // Bits 1-3 of the mode byte pick the base machine (`BASES`); both modes
+    // Bits 1-4 of the mode byte pick the base machine (`BASES`); both modes
     // restore into that machine, so raw inputs reach its mapper decoder too.
-    let base = base(usize::from(mode >> 1) % BASES.len(), mode & 0x40 != 0);
+    let base = base(usize::from((mode >> 1) & 0x0F) % BASES.len(), mode & 0x40 != 0);
     let patched;
     let state: &[u8] = if mode & 1 == 0 {
         // Patch mode: `(offset u24 LE, value)` quads over a real snapshot.

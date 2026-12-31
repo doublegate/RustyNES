@@ -106,7 +106,7 @@ macro_rules! board_behind {
         }
     )*};
 }
-board_behind!(&T, Box<T>, std::rc::Rc<T>, std::sync::Arc<T>);
+board_behind!(&T, &mut T, Box<T>, std::rc::Rc<T>, std::sync::Arc<T>);
 
 impl BoardRules for MachineBoard {
     fn board(&self) -> &Board {
@@ -785,6 +785,7 @@ mod tests {
         let url = board_url("https://h", &b.board);
         assert_eq!(board_url("https://h", &Box::new(board())), url);
         assert_eq!(board_url("https://h", &std::sync::Arc::new(board())), url);
+        assert_eq!(board_url("https://h", &&mut board()), url);
         assert_eq!(board_url("https://h", &&board()), url);
         let print = "0f".repeat(16);
         b.machine = Some(print.clone());

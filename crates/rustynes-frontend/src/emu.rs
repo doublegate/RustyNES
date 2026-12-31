@@ -2417,10 +2417,14 @@ impl EmuCore {
 
     /// v1.8.9 — peek the HD-pack HD-audio register file `$4100..=$4106`
     /// (side-effect-free) into the array `apply_registers` expects.
+    ///
+    /// A register the cartridge does not answer at is 0, "not used" (v3.8.4). It was the byte
+    /// the bus last carried, the same in all seven, which chose an album and a track.
     #[cfg(feature = "hd-pack")]
     pub fn peek_hd_audio_regs(nes: &mut Nes) -> [u8; 7] {
         core::array::from_fn(|i| {
-            nes.cpu_bus_peek(crate::hd_audio::HD_AUDIO_CONTROL + u16::try_from(i).unwrap_or(0))
+            let addr = crate::hd_audio::HD_AUDIO_CONTROL + u16::try_from(i).unwrap_or(0);
+            nes.cpu_bus_peek_driven(addr).unwrap_or(0)
         })
     }
 
@@ -7726,5 +7730,24 @@ pub(crate) mod tests {
                 "hardcore={hardcore}: {before} -> {after}"
             );
         }
+    }
+
+    /// v3.8.4: a cartridge with nothing at `$4100-$4106` has no HD-audio registers, whatever
+    /// the bus carries.
+    #[cfg(feature = "hd-pack")]
+    #[test]
+    fn a_floating_bus_is_no_hd_audio_register() {
+        let mut nes = Nes::from_rom(&synth_nrom()).unwrap();
+        nes.run_frame();
+        assert_ne!(nes.cpu_bus_peek(0x4100), 0, "the bus carries something");
+        assert_eq!(EmuCore::peek_hd_audio_regs(&mut nes), [0; 7]);
+        // Mapper 132 answers at $4100 (32 KiB of PRG-ROM, 8 KiB of CHR-ROM).
+        let mut rom = vec![0xEA; 16 + 0x8000 + 0x2000];
+        rom[..16].fill(0);
+        rom[..6].copy_from_slice(b"NES\x1A\x02\x01");
+        rom[6] = 0x40;
+        rom[7] = 0x80;
+        let mut nes = Nes::from_rom(&rom).unwrap();
+        assert!(nes.cpu_bus_peek_driven(0x4100).is_some());
     }
 }

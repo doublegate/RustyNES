@@ -133,6 +133,11 @@ impl Mapper for FongShenBang246 {
     fn sram_mut(&mut self) -> &mut [u8] {
         &mut self.prg_ram
     }
+
+    /// 2 KiB at `$6800-$6FFF` (v3.8.4; it named `$6000`).
+    fn sram_cpu_window(&self) -> (u16, usize) {
+        (0x6800, 0x0800)
+    }
     fn caps(&self) -> MapperCaps {
         MapperCaps::NONE
     }

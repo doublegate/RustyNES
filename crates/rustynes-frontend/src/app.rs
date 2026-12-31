@@ -2034,7 +2034,10 @@ impl App {
     #[cfg(not(target_arch = "wasm32"))]
     fn open_rom_dialog(&mut self) {
         let Some(path) = crate::dialogs::FileDialog::new()
-            .add_filter("NES / FDS / UNIF image", &["nes", "fds", "unf", "unif"])
+            .add_filter(
+                "NES / FDS / UNIF image",
+                &["nes", "fds", "qd", "unf", "unif"],
+            )
             // v3.5.0 (`FE-04`) — a Multi-Disk bundle opens like a ROM.
             .add_filter("Multi-Disk bundle", &[crate::bundle::BUNDLE_EXTENSION])
             .pick_file()
@@ -2075,7 +2078,10 @@ impl App {
     fn new_bundle_dialog(&mut self) {
         let Some(images) = crate::dialogs::FileDialog::new()
             .set_title("Choose the disks or cartridges, in order")
-            .add_filter("FDS disk / NES cartridge", &["fds", "nes", "unf", "unif"])
+            .add_filter(
+                "FDS disk / NES cartridge",
+                &["fds", "qd", "nes", "unf", "unif"],
+            )
             .pick_files()
         else {
             return;
@@ -3489,7 +3495,11 @@ impl App {
             ));
         }
         if let (Some(path), Some(Ok(saved))) = (path, saved) {
-            match crate::emu::boot_saved_disk(&saved, &bios, sample_rate, original_sha) {
+            // A save with fewer sides is a damaged one, though it parses (v3.8.4).
+            let boot = nes.check_disk_save(&saved).and_then(|()| {
+                crate::emu::boot_saved_disk(&saved, &bios, sample_rate, original_sha)
+            });
+            match boot {
                 Ok(n) => {
                     eprintln!("rustynes: restored FDS writable disk from save");
                     return Some(FdsBoot {
@@ -15414,7 +15424,26 @@ mod tests {
         assert!(!boot.keep_save && boot.notice.is_some());
         let mut aside = save.into_os_string();
         aside.push(".corrupt.bak");
-        assert_eq!(std::fs::read(aside).unwrap(), b"half a disk");
+        assert_eq!(std::fs::read(&aside).unwrap(), b"half a disk");
+
+        // v3.8.4: two sides cut by one byte parse as one. It is not that disk's save.
+        let mut disk = [&disk[..], &disk[16..]].concat();
+        disk[4] = 2;
+        disk[16 + 100] = 1;
+        let boot = app.build_fds_nes(&disk, 44_100).expect("boots");
+        let save = app.fds_save_path(&boot.pristine).expect("a data folder");
+        let whole = boot.nes.disk_image_bytes();
+        std::fs::write(&save, &whole[..whole.len() - 1]).unwrap();
+        let boot = app.build_fds_nes(&disk, 44_100).expect("boots");
+        assert!(!boot.keep_save && boot.notice.is_some());
+        assert_eq!(boot.nes.disk_side_count(), 2);
+        let mut aside = save.clone().into_os_string();
+        aside.push(".corrupt.bak");
+        assert_eq!(std::fs::read(&aside).unwrap(), whole[..whole.len() - 1]);
+        // The whole one is taken.
+        std::fs::write(&save, &whole).unwrap();
+        let boot = app.build_fds_nes(&disk, 44_100).expect("boots");
+        assert!(boot.notice.is_none());
     }
 
     /// Where no copy of a damaged disk save can be made, it may be the player's only

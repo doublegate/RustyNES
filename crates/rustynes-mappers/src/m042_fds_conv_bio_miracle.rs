@@ -293,10 +293,17 @@ impl Mapper for Mapper42 {
         if data[0] != SAVE_STATE_VERSION {
             return Err(MapperError::UnsupportedVersion(data[0]));
         }
+        // The counter has 15 bits; a higher one overflowed at the next cycles (v3.8.4).
+        let irq_counter = u16::from_le_bytes([data[4], data[5]]);
+        if irq_counter >= 0x8000 {
+            return Err(MapperError::Invalid(format!(
+                "mapper 42 counter {irq_counter:#06X}"
+            )));
+        }
         self.prg_ram_bank = data[1];
         self.chr_bank = data[2];
         self.mirroring = byte_to_mirroring(data[3], self.mirroring);
-        self.irq_counter = u16::from(data[4]) | (u16::from(data[5]) << 8);
+        self.irq_counter = irq_counter;
         self.irq_enabled = data[6] != 0;
         self.irq_pending = data[7] != 0;
         let mut cursor = 8;
