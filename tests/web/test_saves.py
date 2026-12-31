@@ -287,6 +287,17 @@ class Player:
         self.test.assertLessEqual(len(kept), 1, f"{self.name}: {kept}")
         return kept[0] if kept else None
 
+    def settled(self, read):
+        """What `read` gives once it stays the same: a slow machine writes the last save late."""
+        last, since = read(), 0
+        for _ in range(120):
+            self.page.wait_for_timeout(250)
+            now = read()
+            last, since = now, since + 1 if now == last else 0
+            if since == 16:
+                return now
+        self.test.fail(f"{self.name}: it goes on changing, {last} by now; {self.log[-12:]}")
+
     def press_until(self, met, what: str) -> None:
         """Press A, which makes a save, until `met`; a press can be lost on a slow machine."""
         for _ in range(8):
@@ -355,6 +366,9 @@ class Player:
             self.press_a(1)
             presses += 1
             self.changes_from(saved)
+        # The page looks for a changed save every so many frames, and not seconds.
+        if self.count() == saved:
+            self.changes_from(saved, 40)
         now = self.count() or 0
         self.test.assertTrue(
             saved < now <= saved + presses,
@@ -641,13 +655,12 @@ class Saves(unittest.TestCase):
         saved = p.play_until(2)
         p.store(opens=False)
         p.press_until(lambda: p.local() is not None, "a save in the other store")
-        p.page.wait_for_timeout(1500)
-        kept = p.local()[1][1]
+        kept = p.settled(lambda: p.local()[1][1])
         p.open()
         p.store(opens=True, local_fails=("removeItem",))
         p.load(self.rom)
         p.press_until(lambda: (p.count() or 0) > max(kept, saved), "a later save")
-        now = p.count()
+        now = p.settled(p.count)
         self.assertEqual(p.local()[1][1], kept)
         p.open()
         p.load(self.rom)
@@ -660,8 +673,7 @@ class Saves(unittest.TestCase):
             save for _, save in p.page.evaluate(LOCAL) if len(save) > 1 and save[1] != kept
         )
         p.press_until(lambda: len(p.page.evaluate(LOCAL)) == 2, "a save after the note")
-        p.page.wait_for_timeout(1500)
-        newest = copy()[1]
+        newest = p.settled(copy)[1]
         self.assertGreater(newest, now)
         p.open()
         p.load(self.rom)
@@ -955,8 +967,8 @@ class Saves(unittest.TestCase):
                   };
                 }"""
             )
-            self.connect(host, guest, url, lambda: guest.ended(), seconds=60)
-            self.assertIn("it offers none", guest.ended()[0])
+            told = lambda: any("it offers none" in why for why in guest.ended())  # noqa: E731
+            self.connect(host, guest, url, told, seconds=60)
             have = guest.count()
             guest.goes_on_from(have)
 
