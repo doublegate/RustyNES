@@ -6,4 +6,4 @@
 #   bundle lock --add-checksums --update fastlane
 source "https://rubygems.org"
 
-gem "fastlane", "2.243.0"
+gem "fastlane", "2.243.1"

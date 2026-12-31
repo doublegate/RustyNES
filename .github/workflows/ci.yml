@@ -1529,7 +1529,7 @@ jobs:
           toolchain: nightly
           apt: "false"
           cache-key: fuzz
-      - uses: taiki-e/install-action@v2.91.12
+      - uses: taiki-e/install-action@v2.91.14
         with:
           tool: cargo-fuzz
       - name: Build and run every fuzz target
@@ -1600,7 +1600,7 @@ jobs:
         with:
           components: llvm-tools-preview
           cache-key: coverage
-      - uses: taiki-e/install-action@v2.91.12
+      - uses: taiki-e/install-action@v2.91.14
         with:
           tool: cargo-llvm-cov
       - run: bash scripts/ci/isolated-home.sh python3 -B scripts/ci/coverage.py --fail-under-lines 70
@@ -1777,7 +1777,7 @@ jobs:
       - uses: ./.github/actions/rust-setup
         with:
           cache: "false"
-      - uses: taiki-e/install-action@v2.91.12
+      - uses: taiki-e/install-action@v2.91.14
         with:
           tool: cargo-semver-checks@0.52.0
       - run: python3 -B scripts/ci/api_compat.py
