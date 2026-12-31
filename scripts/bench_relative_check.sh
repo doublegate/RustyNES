@@ -627,7 +627,20 @@ mean_ns() {
     local est
     est="$(result_dir "$@")/estimates.json"
     [[ -f "${est}" ]] || { echo "MISSING"; return; }
-    python3 -c "import json,sys; print(int(json.load(open(sys.argv[1]))['mean']['point_estimate']))" "${est}"
+    # A finite number above zero, or it is no result (as in bench_regression_check.sh).
+    python3 - "${est}" <<'PY'
+import json
+import math
+import sys
+
+try:
+    with open(sys.argv[1], encoding="utf-8") as f:
+        mean = json.load(f)["mean"]["point_estimate"]
+    good = type(mean) in (int, float) and math.isfinite(mean) and mean > 0
+except (ValueError, KeyError, TypeError):
+    good = False
+print(repr(float(mean)) if good else "MISSING")
+PY
 }
 
 # Contention evidence for one saved baseline, straight from criterion's own
@@ -719,17 +732,19 @@ PY
     )"
         fi
 
-        read -r base_ms head_ms delta_pct <<<"$(python3 - "$base_ns" "$head_ns" <<'PY'
+        # `over` from the numbers, not from the two decimals that are printed.
+        read -r base_ms head_ms delta_pct over <<<"$(python3 - "$base_ns" "$head_ns" "$MAX_REGRESSION_PCT" <<'PY'
 import sys
-b, h = int(sys.argv[1]), int(sys.argv[2])
-print(f"{b/1e6:.3f} {h/1e6:.3f} {(h - b) / b * 100:+.2f}")
+from fractions import Fraction
+b, h, limit = (Fraction(x) for x in sys.argv[1:4])
+pct = (h - b) / b * 100
+print(f"{float(b/10**6):.3f} {float(h/10**6):.3f} {float(pct):+.2f} {int(pct > limit)}")
 PY
     )"
         printf '%-46s %11s %11s %8s%% %8s%% %7s%%\n' \
             "${id}" "${base_ms}" "${head_ms}" "${delta_pct}" "${out_pct}" "${noise_pct}"
 
         PCT[row]="${delta_pct}%"
-        over="$(python3 -c "print('1' if ${delta_pct} > ${MAX_REGRESSION_PCT} else '0')")"
 
         # Over the limit on a QUIET host is a regression. Over the limit on a noisy
         # one is only a regression if it is too large for that noise to explain —
@@ -883,7 +898,7 @@ import sys
 limit = float(sys.argv[1])
 if "MISSING" in sys.argv[2] + sys.argv[3]:
     sys.exit("bench_relative_check: a copy wrote no estimate")
-base, head = (sorted(int(x) for x in a.split()) for a in sys.argv[2:4])
+base, head = (sorted(float(x) for x in a.split()) for a in sys.argv[2:4])
 timed = len(base)
 if timed >= 4:
     base.pop()

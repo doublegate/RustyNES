@@ -3546,7 +3546,7 @@ The Linux x86-64 release binary (`x86_64-unknown-linux-gnu`) is built with
 64-byte boundary and every block reached only by a jump on a 32-byte one. The
 flags live in the `Build release binary` step of `release.yml`, as
 `CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS`, and in `pgo.yml`'s `pgo`
-and `bolt` jobs, so a promoted PGO binary is aligned too;
+job, so a promoted PGO binary is aligned too;
 `.github/scripts/check-release-align.sh`, run by CI's `lint` job, fails if
 the copies differ, if either workflow file mentions `RUSTFLAGS`,
 `CARGO_ENCODED_RUSTFLAGS` or `CARGO_BUILD_RUSTFLAGS` outside a comment (a
@@ -3696,8 +3696,8 @@ extending the flags or citing the 3-5% for it.
 `-C llvm-args`; rustc promises nothing about them. A toolchain bump can remove
 them (rustc then rejects the flag and the release build fails, which is loud)
 or change their effect (silent), so every bump re-measures them
-(`docs/agents/build-and-frontend.md`) and all three env entries go (one in
-`release.yml`, two in `pgo.yml`) if the gain is gone. A rejected option fails
+(`docs/agents/build-and-frontend.md`) and all three env entries go (one each in
+`release.yml`, `pgo.yml` and `ci.yml`) if the gain is gone. A rejected option fails
 CI's `lint` job on the bump's own PR, through `check-release-align.sh`. A stable `-C min-function-alignment` was proposed upstream
 (rust-lang/rust#142824); rustc 1.100.1 still rejects it as an unknown codegen
 option. When it lands it replaces `-align-all-functions`; the block alignment
@@ -7201,9 +7201,10 @@ uncapped with scripted Start-button input, ~3600 frames each) →
 `cargo pgo optimize build` of the frontend **and** the training program, with the same
 selection of packages, features **and programs** in every step. Prereqs: `cargo install
 cargo-pgo` + `rustup component add llvm-tools-preview`. The training corpus is
-the seven committed CC0/MIT ROMs (`nestest`, `flowing_palette`, `oam_stress`,
+seven committed test ROMs (`nestest`, `flowing_palette`, `oam_stress`,
 `db_apu`, `AccuracyCoin`, the MMC1/MMC3 `holy_mapperel` boards) — see the
-`COMMITTED` list in `crates/rustynes-test-harness/src/bin/pgo_trainer.rs`.
+`COMMITTED` list in `crates/rustynes-test-harness/src/bin/pgo_trainer.rs`, and
+[`tests/roms/LICENSES.md`](../tests/roms/LICENSES.md) for the licence of each: some state none.
 
 <a id="pgo-ci-gate"></a>
 
@@ -7213,8 +7214,8 @@ The recipe is gated into a **manual-/release-only** workflow (`PGO`), NOT the
 per-PR pipeline: an instrument + train + optimized-rebuild cycle compiles the
 workspace twice plus a multi-ROM sweep, far too slow for the PR gate (that's the
 fast absolute-ceiling `bench` job in `ci.yml`). The `PGO` workflow triggers on
-**`workflow_dispatch`** (Actions tab → *Run workflow*; optional `frames` and
-`run_bolt` inputs) and via **`workflow_call` from `release.yml`** on a version
+**`workflow_dispatch`** (Actions tab → *Run workflow*; optional `frames`
+input) and via **`workflow_call` from `release.yml`** on a version
 tag.
 
 > **v2.2.3 — the promoted binary now actually ships.** Until this release the
@@ -7240,8 +7241,8 @@ Its stages:
 2. **The same output** (`scripts/pgo/gate.py same`): the plain and the optimized
    training program run each committed ROM for 120 frames with the scripted buttons and
    print one 64-bit FNV-1a hash of its pictures, samples and cycle counts, and the two
-   lists must be equal. A ROM that the program refuses has a line that says so in place of
-   a hash; at least 300 have to run (today all 361 do). That is a statement about those frames of the training program,
+   lists must be equal. Both lists must hold every ROM that git tracks, once, with a hash (361
+   today; since v3.8.4 the gate asks git and not the program, whose omissions both lists share). That is a statement about those frames of the training program,
    which holds the same emulator crates as `rustynes`, built in the same command. It is
    not one about the output of `rustynes` itself, which the gate does not run.
 3. **Faster** (`gate.py speed`): both time the same frames in turn, each round on fresh
@@ -7294,9 +7295,9 @@ Its stages:
 - **The full build** — the `rustynes` that is kept must carry the mark of the build with
   every feature.
 
-A failed gate is informational — it never blocks a release. The determinism
-stage carries a **step-level** `continue-on-error`, so a divergence produces a
-`promotable=false` verdict rather than a dead job, and the asset-replacement
+A failed gate is informational — it never blocks a release. `gate.py` answers 0 for
+yes, 1 for no and 3 for a machine too busy to say, and each of them ends the step well, so
+a divergence produces a `promotable=false` verdict rather than a dead job, and the asset-replacement
 job (gated on `needs.pgo.outputs.promotable == 'true'`) is simply skipped,
 leaving the plain-release asset that `build` already attached exactly where it
 is.
@@ -7305,7 +7306,8 @@ Note that `continue-on-error` **cannot** be applied to the caller job: GitHub
 does not allow it on a reusable-workflow `uses:` job (only `name`, `uses`,
 `with`, `secrets`, `needs`, `if`, `permissions`), and `actionlint` flags it as a
 syntax error. The tolerance therefore has to live inside the called workflow.
-An *infrastructure* failure (runner died, `cargo-pgo` unavailable) still marks
+An *infrastructure* failure (runner died, `cargo-pgo` unavailable, and since v3.8.4
+a training program that crashes or prints no result: `gate.py` answers 2) marks
 the run red — deliberately, since a broken PGO pipeline should be visible — but
 the release assets are correct either way.
 
@@ -7316,11 +7318,15 @@ name (so download links do not change shape). The alternative — withholding th
 whole release until PGO finishes — was rejected: a complete, downloadable
 release an hour sooner is worth more than avoiding an in-place swap.
 
-#### BOLT (Linux post-link) — evaluated, gate DISABLED, deferred (v2.3.1)
+#### BOLT (Linux post-link) — evaluated, never measured, removed (v2.3.1, v3.8.4)
 
-**Status: BOLT builds and optimizes correctly; its promotion gate is disabled;
-BOLT itself is UNMEASURED and deferred.** This section records why, because the
-gate that used to sit here reported a number that was not real.
+**Status: the job is gone since v3.8.4 (`T-CI-BOLT-PROFILE`); what BOLT would bring is
+UNMEASURED.** Its last state was wrong once more: between `cargo pgo bolt build` and
+`cargo pgo bolt optimize` it ran `scripts/pgo/run.sh`, which builds over the
+instrumented program and runs another one, so BOLT optimized without a profile, and
+nothing said so. It was off by default, no release used its result, and both of its
+gates were disabled. The rest of this section is the record of v2.3.1, in the present
+tense of that time.
 
 A second Linux-only `bolt` job runs after the PGO stage has promoted
 (`needs.pgo.outputs.promotable == 'true'`), and **only** on an explicit
@@ -7393,19 +7399,17 @@ worse than no gate, and defect 3 shows this one could actively mislead.
 - **The cost is several ~90-minute CI iterations plus new harness code**, for a
   speculative marginal gain on top of PGO, in BOLT's weakest case.
 
-If it is ever revisited, start with the cheap half: BOLT-optimize `frame_probe`
-rather than the frontend binary, run it, and compare against a plain build. That
-answers the question without rebuilding the gate.
+If it is ever revisited, start with the cheap half: BOLT-optimize `pgo_trainer`, which
+trains, times and hashes itself since v3.8.3, let `scripts/pgo/gate.py` compare it with the
+PGO build, and fail when `target/bolt-profiles` holds no profile. For the program that ships,
+`rustynes test-rom` runs the instrumented frontend without a window.
 
 #### How to trigger
 
 ```bash
 # Manual (from a checkout with the gh CLI):
-gh workflow run PGO.yml                     # default 3600 frames/ROM, no BOLT
-# `run_bolt=true` still builds + optimizes a BOLT binary and uploads it for
-# manual evaluation, but its promotion gate is DISABLED — it produces no
-# speedup claim (see "BOLT ... deferred" above).
-gh workflow run PGO.yml -f frames=7200 -f run_bolt=true
+gh workflow run PGO.yml                     # default 3600 frames/ROM
+gh workflow run PGO.yml -f frames=7200
 # Or push a release tag — `release.yml` calls PGO and ships the promoted
 # binary as the linux-x86_64 asset when the gate passes:
 git tag v2.2.3 && git push origin v2.2.3

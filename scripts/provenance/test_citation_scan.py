@@ -500,6 +500,8 @@ class Scan(unittest.TestCase):
             "a.rs\tpuNES\t1\topen\t \n",
             "a.rs\tpuNES\topen\twhy\n",
             "a.rs\tpuNES\tx\topen\twhy\n",
+            "a.rs\tpuNES\t0\topen\twhy\n",
+            "a.rs\tpuNES\t²\topen\twhy\n",
             line + line,
         ):
             with self.assertRaises(SystemExit):

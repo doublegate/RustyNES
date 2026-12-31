@@ -144,8 +144,9 @@ jobs:
       pull-requests: read
     outputs:
       # Forced on for `schedule` / `workflow_dispatch`: see the note above.
-      # Also on for the text files that ARE code (the `compiled` filter below).
-      code: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || steps.filter-targets.outputs.compiled == 'true') && 'true' || steps.filter-code.outputs.code }}
+      # Also on for the text files that ARE code (the `compiled` filter below), and for
+      # a push whose version has no tag yet: Auto Release publishes from that very run.
+      code: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || steps.candidate.outputs.full == 'true' || steps.filter-targets.outputs.compiled == 'true') && 'true' || steps.filter-code.outputs.code }}
       accuracy: ${{ steps.filter-accuracy.outputs.accuracy }}
       libretro: ${{ steps.filter-targets.outputs.libretro }}
       nostd: ${{ steps.filter-targets.outputs.nostd }}
@@ -169,6 +170,16 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      # v3.8.4: the first green run of an untagged version is what Auto Release tags, so
+      # that run tests everything, also when the push itself changed a sentence only
+      # (the sweep of the documents after a version bump is such a push).
+      - name: Is this push a release candidate?
+        id: candidate
+        if: ${{ github.event_name == 'push' }}
+        run: |
+          # Only an answer goes into the outputs; an error is shown, and ends the job.
+          said="$(python3 -B scripts/ci/release_run.py candidate)" || { echo "$said"; exit 1; }
+          echo "$said" | tee -a "$GITHUB_OUTPUT"
       # TWO filter steps, not one, because `predicate-quantifier` is a STEP-level
       # input and the two filters need opposite settings.
       #
@@ -243,7 +254,12 @@ jobs:
             # settings, aliases, and an MSRV resolver preference whose effect
             # lands in `Cargo.lock`). Add it here if it ever gains native
             # `[build]`/`[target]` rustflags or `[profile]` settings.
+            # The workflow and what its jobs are made of (v3.8.4): a change of the
+            # battery's own job was merged without the battery having run.
             accuracy:
+              - '.github/workflows/ci.yml'
+              - '.github/actions/**'
+              - '.github/scripts/**'
               - 'Cargo.toml'
               - 'Cargo.lock'
               - 'rust-toolchain.toml'
@@ -552,6 +568,8 @@ jobs:
           python3 -B scripts/ci/test_workflow_audit.py
           python3 -B scripts/ci/workflow_audit.py
       # v3.8.3: what decides whether a profile-guided build replaces the Linux file.
+      - name: release candidate rules
+        run: python3 -B scripts/ci/test_release_run.py
       - name: profile-guided build gate tests
         run: python3 -B scripts/pgo/test_gate.py
       # v3.8.3: the absolute frame-time ceiling refuses a result it cannot read.
@@ -565,7 +583,7 @@ jobs:
       - name: coverage runner tests
         run: python3 -B scripts/ci/test_coverage.py
       # v3.8.3: what reads cargo-semver-checks takes no silence for a yes. The check
-      # itself builds for minutes and is in run_gates.sh (T-CI-API-COMPAT).
+      # itself builds for minutes: the job `api-compat`.
       - name: public API check tests
         run: python3 -B scripts/ci/test_api_compat.py
       # v3.8.2 (`T-RA-PROXY-PATH`): the example RetroAchievements proxy reaches one
@@ -1154,12 +1172,7 @@ jobs:
       - name: wasm core benchmark builds and runs
         env:
           WASM_BENCH_DIR: ${{ runner.temp }}/wasm-core-bench
-          WASM_OPT: none
-        run: |
-          bash scripts/perf/wasm_core_bench/build.sh . ci debug-hooks
-          m="$WASM_BENCH_DIR/out/ci-raw.wasm"
-          node scripts/perf/wasm_core_bench/run.mjs tests/roms/ghost/ghost_demo.nes 60 2 "$m" "$m"
-          node scripts/perf/wasm_core_bench/hashlist.mjs "$m" 60 tests/roms/ghost/ghost_demo.nes tests/roms/nestest/nestest.nes
+        run: bash scripts/perf/wasm_core_bench/check.sh
       - name: clippy (wasm-canvas — lightweight embed mode)
         run: cargo clippy -p rustynes-frontend --target wasm32-unknown-unknown --no-default-features --features wasm-canvas --lib --bins -- -D warnings
       # `browser-cheevos` (casual-mode RetroAchievements wasm scaffolding, ADR 0015)
@@ -1745,6 +1758,30 @@ jobs:
           path: ${{ runner.temp }}/mermaid-renders
           retention-days: 7
 
+  # v3.8.4 (`T-CI-API-COMPAT`): a patch or minor release takes nothing away from the public
+  # Rust API of the library crates. Until now only run_gates.sh asked, before a release,
+  # when the change was long merged. A break that is meant goes into the script's ACCEPTED.
+  # The tool is a checked prebuilt program; it documents each crate twice, today's and the
+  # last release's. No cargo cache: its builds are in a folder that rust-cache does not keep.
+  api-compat:
+    name: public Rust API against the last release
+    needs: [changes, setup]
+    if: ${{ needs.changes.outputs.code == 'true' && needs.setup.outputs.heavy == 'true' }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0  # the last release's tag, and its commit
+          persist-credentials: false
+      - uses: ./.github/actions/rust-setup
+        with:
+          cache: "false"
+      - uses: taiki-e/install-action@v2.91.12
+        with:
+          tool: cargo-semver-checks@0.52.0
+      - run: python3 -B scripts/ci/api_compat.py
+
   # v3.8.3: the tests that read our documents, for a change of documents alone. They
   # live in the test harness (`cargo test --workspace` runs them), and that runs for a
   # change of code only, so a release note with a placeholder left in it passed CI and
@@ -1857,10 +1894,23 @@ jobs:
           test "${#files[@]}" -gt 0
           npx --yes "markdownlint-cli@$ver" --config .markdownlint.json -- "${files[@]}"
 
+  # v3.8.4: what Auto Release asks for (`scripts/ci/release_run.py evidence`). It has no
+  # `if:`, on purpose: GitHub then skips it as soon as one gate it needs failed or was
+  # skipped, so its success says that every gate ran on this commit. `CI success` cannot
+  # say that: it is green for a change of documents, which runs no Rust job at all. Needs
+  # every job but `prose`, whose audits `test` runs; `workflow_audit.py` holds the list.
+  every-gate:
+    name: every gate ran
+    needs: [changes, setup, lint, test, full-build, test-roms, no_std, wasm, libretro-cross, bench, fuzz, coverage, dap-fixtures, api-compat, reuse, mermaid, markdownlint]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    steps:
+      - run: echo "Every gate ran on $GITHUB_SHA and passed."
+
   ci-success:
     name: CI success
     if: ${{ always() }}
-    needs: [changes, setup, lint, test, full-build, test-roms, no_std, wasm, libretro-cross, bench, fuzz, coverage, dap-fixtures, prose, reuse, mermaid, markdownlint]
+    needs: [changes, setup, lint, test, full-build, test-roms, no_std, wasm, libretro-cross, bench, fuzz, coverage, dap-fixtures, api-compat, prose, reuse, mermaid, markdownlint]
     runs-on: ubuntu-26.04
     # Typical: instant. Bounded so a hung job cannot hold the
     # concurrency group -- see the block comment above `concurrency`.

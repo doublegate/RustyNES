@@ -80,6 +80,7 @@ runs:
           libxkbcommon-dev libwayland-dev libxkbcommon-x11-dev libasound2-dev libudev-dev
 
     - name: Build RustyNES
+      id: build
       shell: bash
       run: bash "$GITHUB_ACTION_PATH/run.sh" build
 
@@ -95,4 +96,6 @@ runs:
         INPUT_HAZARDS: ${{ inputs.hazards }}
         INPUT_HAZARD_FRAMES: ${{ inputs.hazard-frames }}
         INPUT_OUTPUT: ${{ inputs.output }}
+        # The program that the step above built, and no other.
+        BUILT: ${{ steps.build.outputs.binary }}
       run: bash "$GITHUB_ACTION_PATH/run.sh" test

@@ -31,7 +31,10 @@ REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$REPO"
 LOG="${1:-$REPO/target/bless.log}"
 LOCK="$REPO/target/.coverage-bless.lock"
-DUMP="/tmp/rustynes-baseline-screenshots/external"
+# This checkout's own: the harness's default folder in /tmp is shared by every worktree, so
+# a run elsewhere wrote into the pictures under review, and the clean-up below took its.
+DUMP_ROOT="$REPO/target/coverage-frames"
+DUMP="$DUMP_ROOT/external"
 SNAP_DIR="crates/rustynes-test-harness/tests/snapshots"
 mkdir -p "$(dirname "$LOG")" "$REPO/target"
 
@@ -53,7 +56,7 @@ echo "[bless] full external_coverage sweep (one test; boots on RUSTYNES_COVERAGE
 # INSTA_UPDATE=auto writes a .snap.new per new/changed baseline; insta still
 # reports the run as "failed" (non-zero) by design — that is NOT an error here,
 # so the cargo exit is intentionally ignored.
-INSTA_UPDATE=auto RUSTYNES_DUMP_FRAMES=1 \
+INSTA_UPDATE=auto RUSTYNES_DUMP_FRAMES=1 RUSTYNES_DUMP_DIR="$DUMP_ROOT" \
   cargo test -p rustynes-test-harness --features commercial-roms,test-roms \
   --test external_coverage -- --test-threads=1 --nocapture > "$LOG" 2>&1 || true
 

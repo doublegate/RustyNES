@@ -380,6 +380,68 @@ fn parse_version_prefix(s: &str) -> Option<String> {
     .then(|| v.to_owned())
 }
 
+/// What a release chain's links look like: `Built on **v3.8.2` or `, on **v3.8.2`.
+const MARKER: &str = "on **v";
+const LEAD_INS: [&str; 2] = ["Built ", ", "];
+
+/// A version's three numbers, in an order in which 3.10.0 comes after 3.9.0.
+fn numbers(version: &str) -> Vec<u32> {
+    version.split('.').filter_map(|n| n.parse().ok()).collect()
+}
+
+/// The first link of each release chain in `text`: the version it names, and whether
+/// that is `previous`. A link that is right to name an older release is left out.
+fn chain_verdicts(text: &str, previous: &str) -> Vec<(String, bool)> {
+    // Each chain in the document, not merely the first: `ROADMAP.md` carries
+    // two, and the v2.6.10 drift reached BOTH. Checking one would have
+    // reported the file fixed while half of it still skipped v2.6.9.
+    // A Windows checkout ends a paragraph with `\r\n\r\n`.
+    let text = &text.replace("\r\n", "\n");
+    let mut from = 0usize;
+    let mut verdicts = Vec::new();
+    let mut first = true;
+    while let Some(i) = text[from..].find(MARKER) {
+        let start = from + i;
+        // Whether this paragraph, up to here, says that it is about the current release.
+        let paragraph = text[..start].rfind("\n\n").map_or(0, |end| end + 2);
+        let in_lead = text[paragraph..start].contains("urrent release");
+        let at = start + MARKER.len();
+        // Only a real chain link, not any prose that happens to read
+        // "... on **v2.5.0 was ...". Checked on the text BEFORE the marker
+        // so the two spellings share one parse.
+        if !LEAD_INS.iter().any(|lead| text[..start].ends_with(lead)) {
+            from = at;
+            continue;
+        }
+        let Some(found) = parse_version_prefix(&text[at..]) else {
+            // Not a version after all -- prose, not a chain link.
+            from = at;
+            continue;
+        };
+        // Only the FIRST link of each chain is a claim about ordering. The
+        // rest are history and are allowed to abbreviate.
+        let right = found == previous;
+        if right || first || in_lead || numbers(&found) > numbers(previous) {
+            // A first link naming something OTHER than the previous release
+            // is the defect, in the document's first chain and in every
+            // paragraph that says it is about the current release. Elsewhere
+            // only a link that is too new is one: older chains are history.
+            verdicts.push((found.clone(), right));
+        }
+        first = false;
+        from = at + found.len();
+        // One verdict per chain: skip to the next lead rather than walking
+        // the whole tail, which is prior history and not this test's subject.
+        // Either spelling: `ROADMAP.md`'s second chain is led by "The current
+        // release is", and was never reached until v3.8.4.
+        let Some(next) = text[from..].find("urrent release") else {
+            break;
+        };
+        from += next;
+    }
+    verdicts
+}
+
 /// Every version stated at `marker` in `text`, with the byte offset of each.
 ///
 /// Panics when the marker is absent. That is the fail-closed contract: a
@@ -1016,6 +1078,32 @@ fn chain_docs() -> Vec<&'static str> {
     out
 }
 
+#[test]
+fn every_chain_of_a_document_is_read_and_versions_are_numbers() {
+    let verdicts = |text: &str, previous| {
+        chain_verdicts(text, previous)
+            .into_iter()
+            .map(|(found, right)| format!("{found} {right}"))
+            .collect::<Vec<_>>()
+    };
+    let two = "Current release: v3.10.1. Built on **v3.10.0** and, on **v3.9.0**.\n\n\
+               The current release is v3.10.1. Built on **v3.9.0**.\n\n\
+               Before that: Built on **v3.8.0**.\n";
+    assert_eq!(verdicts(two, "3.10.0"), ["3.10.0 true", "3.9.0 false"]);
+    let windows = two.replace('\n', "\r\n");
+    assert_eq!(verdicts(&windows, "3.10.0"), ["3.10.0 true", "3.9.0 false"]);
+    let late = "Built on **v3.9.0**.\n\nThe current release\n\nBuilt on **v3.10.0**.";
+    assert_eq!(verdicts(late, "3.9.0"), ["3.9.0 true", "3.10.0 false"]);
+    // A paragraph between that names the release and holds no chain.
+    let between = "Built on **v3.10.0**.\n\nThe current release is good.\n\n\
+                   The current release is v3.10.1. Built on **v3.9.0**.";
+    assert_eq!(verdicts(between, "3.10.0"), ["3.10.0 true", "3.9.0 false"]);
+    let history = "Built on **v3.10.0**.\n\nThe current release\n\nBuilt on **v3.9.0**.";
+    assert_eq!(verdicts(history, "3.10.0"), ["3.10.0 true"]);
+    let windows = history.replace('\n', "\r\n");
+    assert_eq!(verdicts(&windows, "3.10.0"), ["3.10.0 true"]);
+}
+
 /// A release-line chain must not SKIP a release.
 ///
 /// This is the drift the rest of this file cannot see, and it went out in
@@ -1037,9 +1125,6 @@ fn a_release_line_chain_does_not_skip_a_release() {
     // a "bare"/"dash" anchor as `Built on **vX.Y.Z` and a "paren" one as
     // `..., on **vX.Y.Z` -- 22 occurrences of the second form in `AGENTS.md`
     // alone. Both are accepted; anything else spelling `on **v` is not.
-    const MARKER: &str = "on **v";
-    const LEAD_INS: [&str; 2] = ["Built ", ", "];
-
     let released = changelog_released_versions();
     let version = workspace_package_field("version");
     let current = version_core(&version).to_owned();
@@ -1067,53 +1152,20 @@ fn a_release_line_chain_does_not_skip_a_release() {
 
     for doc in chain_docs() {
         let text = read(doc);
-        // Each chain in the document, not merely the first: `ROADMAP.md` carries
-        // two, and the v2.6.10 drift reached BOTH. Checking one would have
-        // reported the file fixed while half of it still skipped v2.6.9.
-        let mut from = 0usize;
-        let mut chains = 0usize;
-        while let Some(i) = text[from..].find(MARKER) {
-            let start = from + i;
-            let at = start + MARKER.len();
-            // Only a real chain link, not any prose that happens to read
-            // "... on **v2.5.0 was ...". Checked on the text BEFORE the marker
-            // so the two spellings share one parse.
-            if !LEAD_INS.iter().any(|lead| text[..start].ends_with(lead)) {
-                from = at;
-                continue;
-            }
-            let Some(found) = parse_version_prefix(&text[at..]) else {
-                // Not a version after all -- prose, not a chain link.
-                from = at;
-                continue;
-            };
-            // Only the FIRST link of each chain is a claim about ordering. The
-            // rest are history and are allowed to abbreviate.
-            if found == *previous {
-                checked += 1;
-            } else if chains == 0 || found > *previous {
-                // A first link naming something OTHER than the previous release
-                // is the defect. `found > previous` catches a second chain in
-                // the same file whose head is also too new.
+        let chains = chain_verdicts(&text, previous);
+        for (found, right) in &chains {
+            checked += usize::from(*right);
+            if !right {
                 wrong.push(format!(
                     "  {doc} -- a chain's first link names v{found}, but \
                      v{previous} is the release before v{current}"
                 ));
             }
-            chains += 1;
-            from = at + found.len();
-            // One verdict per chain: skip to the next lead rather than walking
-            // the whole tail, which is prior history and not this test's subject.
-            if let Some(next) = text[from..].find("Current release") {
-                from += next;
-            } else {
-                break;
-            }
         }
         // A document with no chain is legitimate -- several anchors state a
         // version and nothing else. The corpus-level `checked > 0` below is
         // what keeps this from going inert.
-        docs_with_chains += usize::from(chains > 0);
+        docs_with_chains += usize::from(!chains.is_empty());
     }
 
     assert!(

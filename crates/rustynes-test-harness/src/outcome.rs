@@ -72,8 +72,8 @@ pub enum Step {
 /// frames, the CPU-only bus counts CPU cycles.
 #[derive(Debug)]
 pub struct Protocol {
-    /// Ticks between the ROM's request for a reset (`$81`) and the reset. The
-    /// protocol asks for at least 100 ms.
+    /// Ticks between the look that found the ROM's request for a reset (`$81`) and
+    /// the reset. The protocol asks for at least 100 ms.
     reset_delay: u64,
     /// Ticks for which a result must stand. A ROM ends in an endless loop, so its
     /// result stays; the 0 that a RAM clear leaves at `$6000` just before it
@@ -105,8 +105,19 @@ impl Protocol {
         }
     }
 
-    /// Look at `$6000-$6003` at time `now`.
-    pub fn observe(&mut self, now: u64, [status, signature @ ..]: [u8; 4]) -> Step {
+    /// Look at the machine at time `now`: at `$6000-$6003`, and at whether the CPU
+    /// has jammed since the last look.
+    ///
+    /// A jam comes first. A reset ends it, so a runner that pressed Reset before it
+    /// asked lost a jam that came just before the reset was due (until v3.8.4).
+    pub fn look(&mut self, now: u64, status: [u8; 4], jammed: bool) -> Step {
+        if jammed {
+            return Step::Done(Outcome::Jammed);
+        }
+        self.observe(now, status)
+    }
+
+    fn observe(&mut self, now: u64, [status, signature @ ..]: [u8; 4]) -> Step {
         if signature != SIGNATURE {
             self.asked_at = None;
             self.result = None;

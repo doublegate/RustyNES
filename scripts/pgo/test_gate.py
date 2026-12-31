@@ -91,7 +91,7 @@ class Speed(unittest.TestCase):
         self.assertEqual(gate.parse_times(good), {"nestest": 5, "flowing_palette": 6})
         for bad in ("", "nestest 5\n", good + "nestest 5\n", "nestest 0\nflowing_palette 6\n",
                     good + "oops\n", "nestest -5\nflowing_palette 6\n"):
-            with self.assertRaises(ValueError, msg=repr(bad)):
+            with self.assertRaises(gate.Broken, msg=repr(bad)):
                 gate.parse_times(bad)
 
     def run_speed(self, plain_ns: int, pgo_ns: int) -> tuple[int, str]:
@@ -115,16 +115,54 @@ class Speed(unittest.TestCase):
 
 
 class Same(unittest.TestCase):
+    ROMS = sorted(gate.committed_roms())
+
+    def digest(self) -> str:
+        return "".join(f"{rom} {i:016x}\n" for i, rom in enumerate(self.ROMS))
+
+    def answer(self, plain: str, pgo: str) -> tuple[int, str]:
+        """The command's, for two programs that print these texts."""
+        with tempfile.TemporaryDirectory() as tmp:
+            for name, text in (("plain", plain), ("pgo", pgo)):
+                (Path(tmp) / f"{name}.txt").write_text(text)
+                (Path(tmp) / name).write_text(f"#!/bin/sh\nexec cat {tmp}/{name}.txt\n")
+                (Path(tmp) / name).chmod(0o755)
+            done = subprocess.run(
+                [sys.executable, "-B", GATE, "same", "--plain", f"{tmp}/plain", "--pgo", f"{tmp}/pgo"],
+                capture_output=True, text=True,
+            )  # fmt: skip
+            return done.returncode, done.stdout + done.stderr
+
     def test_a_difference_names_the_rom(self) -> None:
-        a = "".join(f"rom{i} {i:016x}\n" for i in range(361))
-        self.assertEqual(gate.judge_same(a, a), [])
-        found = gate.judge_same(a, a.replace("rom7 0000000000000007", "rom7 0000000000000008"))
-        self.assertEqual(len(found), 1)
-        self.assertIn("rom7", found[0])
-        self.assertTrue(gate.judge_same(a, a[:200]))
-        self.assertTrue(gate.judge_same("", ""), "nothing was run")
-        refused = "\n".join(f"rom{i} refused no such mapper" for i in range(361))
-        self.assertTrue(gate.judge_same(refused, refused), "nothing was run")
+        good = self.digest()
+        self.assertEqual(self.answer(good, good), (0, f"{len(self.ROMS)} ROMs, byte for byte the same\n"))
+        code, said = self.answer(good, good.replace(f"{7:016x}", f"{8:016x}"))
+        self.assertEqual((code, said.count("differs")), (1, 1))
+        self.assertIn(self.ROMS[7], said)
+        self.assertEqual(self.answer(good, good + f"tests/roms/mine/x.nes {1:016x}\n")[0], 1)
+
+    def test_two_programs_that_agree_on_nonsense_are_no_match(self) -> None:
+        good = self.digest()
+        lines = good.splitlines(keepends=True)
+        for name, nonsense in {
+            "nothing": "",
+            "the same omissions": "".join(lines[:300]),
+            "one ROM 361 times": lines[0] * 361,
+            "a ROM twice": good + lines[0],
+            "a hash that is none": good.replace(f"{7:016x}", "7"),
+            "messages": "loading the corpus\n" * 361,
+            "refusals": "".join(f"{rom} refused no such mapper\n" for rom in self.ROMS),
+        }.items():
+            self.assertEqual(self.answer(nonsense, nonsense)[0], 2, name)
+
+    def test_a_program_that_crashes_is_not_a_no(self) -> None:
+        for mode in ("same", "speed"):
+            for program in ("/bin/false", "/nowhere/trainer"):
+                done = subprocess.run(
+                    [sys.executable, "-B", GATE, mode, "--plain", program, "--pgo", program],
+                    capture_output=True, text=True,
+                )  # fmt: skip
+                self.assertEqual(done.returncode, 2, (mode, program, done.stderr))
 
 
 class Profile(unittest.TestCase):

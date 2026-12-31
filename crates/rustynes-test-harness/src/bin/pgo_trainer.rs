@@ -10,7 +10,8 @@
 //! cycle — a common title-skip trick — plus a rotating d-pad/A mix so movement
 //! and collision code paths get profiled too).
 //!
-//! Corpus: a committed CC0/MIT/zlib spread covering the hot configurations
+//! Corpus: a committed spread (each ROM's licence, or that it states none, is in
+//! `tests/roms/LICENSES.md`) covering the hot configurations
 //! (NROM static + render-heavy, MMC1, MMC3, APU/DMC, sprite-eval stress,
 //! the `AccuracyCoin` gauntlet), plus every `.nes` the user drops into
 //! `tests/roms/external/PGOGames/` (never committed) for a profile that
@@ -36,10 +37,13 @@ use std::time::Instant;
 
 use rustynes_core::{Buttons, Nes};
 
+const NESTEST: &str = "tests/roms/nestest/nestest.nes";
+const FLOWING_PALETTE: &str = "tests/roms/assorted/flowing_palette.nes";
+
 /// Committed training corpus, workspace-relative.
 const COMMITTED: &[&str] = &[
-    "tests/roms/nestest/nestest.nes",
-    "tests/roms/assorted/flowing_palette.nes",
+    NESTEST,
+    FLOWING_PALETTE,
     "tests/roms/assorted/oam_stress.nes",
     "tests/roms/audio-tests/db_apu.nes",
     "tests/roms/accuracycoin/AccuracyCoin.nes",
@@ -74,16 +78,22 @@ fn console(bytes: &[u8]) -> Result<Nes, String> {
 }
 
 /// `--time`: nanoseconds for a frame of the two ROMs of the `full_frame` bench.
+///
+/// The sound is taken away after every frame, as every program does: left there, it grows
+/// over the run, and the time was in part that of the growing (until v3.8.4).
 fn time(root: &Path, frames: u32) {
-    for (row, rom) in [("nestest", COMMITTED[0]), ("flowing_palette", COMMITTED[1])] {
+    let mut audio = vec![0.0f32; 8192];
+    for (row, rom) in [("nestest", NESTEST), ("flowing_palette", FLOWING_PALETTE)] {
         let bytes = std::fs::read(root.join(rom)).expect("a committed ROM");
         let mut nes = console(&bytes).expect("a committed ROM parses");
         for _ in 0..60 {
             nes.run_frame();
+            let _ = nes.drain_audio_into(&mut audio);
         }
         let start = Instant::now();
         for _ in 0..frames {
             std::hint::black_box(nes.run_frame().len());
+            std::hint::black_box(nes.drain_audio_into(&mut audio));
         }
         println!("{row} {}", start.elapsed().as_nanos() / u128::from(frames));
     }
@@ -153,6 +163,10 @@ fn main() {
             std::process::exit(2);
         }
     };
+    if let Some(more) = args.next() {
+        eprintln!("pgo_trainer: unknown argument {more}");
+        std::process::exit(2);
+    }
 
     let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let root = manifest
@@ -173,6 +187,7 @@ fn main() {
 
 fn train(root: &Path, frames: u32) {
     let mut roms: Vec<PathBuf> = COMMITTED.iter().map(|r| root.join(r)).collect();
+    let committed = roms.len();
     let user_dir = root.join("tests/roms/external/PGOGames");
     if let Ok(entries) = std::fs::read_dir(&user_dir) {
         let mut user: Vec<PathBuf> = entries
@@ -187,16 +202,18 @@ fn train(root: &Path, frames: u32) {
 
     let mut total_frames: u64 = 0;
     let mut audio = vec![0.0f32; 8192];
-    for rom in &roms {
-        let bytes = match std::fs::read(rom) {
-            Ok(b) => b,
-            Err(e) => {
-                eprintln!("skip {}: {e}", rom.display());
-                continue;
+    for (at, rom) in roms.iter().enumerate() {
+        let start = std::fs::read(rom)
+            .map_err(|e| e.to_string())
+            .and_then(|bytes| console(&bytes));
+        let mut nes = match start {
+            Ok(nes) => nes,
+            // Without one of ours the profile is of less than it says; a dump of the
+            // player's own may be one that the emulator refuses.
+            Err(e) if at < committed => {
+                eprintln!("pgo_trainer: {}: {e}", rom.display());
+                std::process::exit(1);
             }
-        };
-        let mut nes = match console(&bytes) {
-            Ok(n) => n,
             Err(e) => {
                 eprintln!("skip {}: {e}", rom.display());
                 continue;

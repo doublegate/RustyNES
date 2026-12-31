@@ -99,6 +99,24 @@ jobs:
           fi
           echo "tag=${tag}" >> "$GITHUB_OUTPUT"
           echo "Resolved tag: ${tag}"
+      # v3.8.4: the archives and the macOS bundle are named after the tag, and the program
+      # inside says the version of Cargo.toml. A tag on the wrong commit is refused here,
+      # before there is a release. The script of the workflow's own commit, the manifest of
+      # the tag's: a re-build of an old tag has no such script.
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: The tag names the version of its commit
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          tag: ${{ steps.tag.outputs.tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          manifest="$RUNNER_TEMP/tagged-Cargo.toml"
+          gh api --method GET -H "Accept: application/vnd.github.raw+json" \
+            "repos/${GITHUB_REPOSITORY}/contents/Cargo.toml" -f "ref=refs/tags/${tag}" > "$manifest"
+          python3 -B scripts/ci/release_run.py tag --manifest "$manifest" -- "$tag"
       - name: Create the release if this tag has none
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -326,10 +344,11 @@ jobs:
   # lives inside pgo.yml instead):
   #
   #   * A GATE verdict (slower than the 3% bar, or a different output) is not
-  #     a failure at all. pgo.yml's two gate steps carry a step-level
-  #     `continue-on-error`, so the gate simply reports promotable=false, this
+  #     a failure at all. pgo.yml's two gate steps take a "no" for an answer,
+  #     so the gate simply reports promotable=false, this
   #     job stays green, and `pgo-linux-asset` below is skipped.
-  #   * An INFRASTRUCTURE failure (runner died, cargo-pgo unavailable) does mark
+  #   * An INFRASTRUCTURE failure (runner died, cargo-pgo unavailable, a training
+  #     program that crashed: v3.8.4) does mark
   #     this job — and therefore the run — red. That is deliberate: a broken PGO
   #     pipeline should be visible, not swallowed. The RELEASE is still correct
   #     either way: `build` has already attached the plain assets for all three

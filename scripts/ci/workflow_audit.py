@@ -11,12 +11,21 @@ itself would show it before a release:
                       substitutes it before the shell parses the line, so quoting does
                       not help. Bind it in `env:` and read a shell variable.
   * bare-tag          A checkout of a tag by its short name. A branch of that name wins.
-  * download          A tool fetched without a pinned version, or without a checksum.
+  * download          A tool fetched without a pinned version, or without a checksum of the
+                      very file. Also in .github/scripts/, and by `trunk build`, which
+                      fetches two tools itself.
+  * moving-action     An action taken from a branch.
+  * deploy-ref        A job with an environment that a run by hand starts from any branch.
+  * trigger-path      A workflow that runs for some paths only, and whose paths lack a script
+                      or an action it runs: a change of that one is merged untried.
   * compiled-input    A text file that the Rust sources compile in, or that their tests
                       read, and that `ci.yml`'s `code` filter calls documentation: a
                       change of it alone skipped every Rust job.
   * gate-parity       A check that `ci.yml` runs and `run_gates.sh` does not, or runs
                       differently. `GATES_ELSEWHERE` names the ones left out, and why.
+
+  * release-evidence  `every gate ran`, the job that Auto Release asks for, has to need every
+                      other gate, or a release can be published without one of them.
 
   * lost-failure      A self-test whose `check` is the end of a pipe. It runs in a subshell
                       there, so the failure it notes is gone and the self-test passes.
@@ -30,6 +39,7 @@ by actionlint. A shape that is not recognised is an error, never "nothing found"
 
 from __future__ import annotations
 
+import itertools
 import os
 import posixpath
 import re
@@ -37,6 +47,9 @@ import shlex
 import subprocess
 import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import release_run  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -124,12 +137,33 @@ def shell_expressions(name: str, text: str) -> list[str]:
 # ---- bare-tag ----------------------------------------------------------------
 
 
+def names_a_bare_tag(ref: str) -> bool:
+    """Whether a tag's name is left when every qualified use of one is taken out."""
+    for qualified in (
+        r"refs/tags/\$\{\{[^}]*\}\}",
+        r"format\('refs/tags/\{0\}', [\w.]+\)",
+        r"startsWith\(([\w.]+), 'refs/tags/'\) && \1(?![\w.])",
+        r"![\w.]+ && ",
+        r"[\w.]+ && ",
+        r"refs/tags/[\w./-]+",
+    ):
+        ref = re.sub(qualified, "", ref)
+    return bool(re.search(r"\btag(_name)?\b|\bref_name\b", ref))
+
+
 def bare_tags(name: str, text: str) -> list[str]:
     """Checkouts whose `ref:` names a tag without `refs/tags/`."""
     found = []
-    for number, line in enumerate(text.split("\n"), 1):
-        m = re.match(r"^\s*ref:\s*(.*\btag\b.*)$", line)
-        if m and "refs/tags/" not in m[1]:
+    lines = text.split("\n")
+    for number, line in enumerate(lines, 1):
+        # A value folded over several lines (`ref: >-`) is read as one.
+        if head := re.match(r"^(\s*)ref:\s*[>|][+-]?\s*$", line):
+            rest = itertools.takewhile(
+                lambda x: not x.strip() or len(x) - len(x.lstrip()) > len(head[1]), lines[number:]
+            )
+            line = "ref: " + " ".join(x.strip() for x in rest)
+        m = re.match(r"^\s*ref:\s*(.*)$", line)
+        if m and names_a_bare_tag(m[1]):
             found.append(
                 f"bare-tag: {name}:{number}: `ref: {m[1]}` takes a branch of the same "
                 "name before the tag; qualify it as refs/tags/..."
@@ -140,35 +174,132 @@ def bare_tags(name: str, text: str) -> list[str]:
 # ---- download ----------------------------------------------------------------
 
 
-def downloads(name: str, text: str) -> list[str]:
-    found = []
+def fetched_file(line: str) -> str | None:
+    """The file that a curl or wget line writes, as the line spells it."""
+    m = re.search(r"(?:\s-(?:-output|[a-zA-Z]*o)|\s-O|>)\s+(\"[^\"]+\"|[^\s\"]+)", line)
+    return m[1].strip('"') if m else None
 
-    def bad(line: int, why: str) -> None:
-        found.append(f"download: {name}:{line}: {why}")
 
-    for number, script in run_blocks(text):
-        lines = joined_lines(script)
-        whole = "\n".join(lines)
-        # One check for each download. A list of sums can hold several, but none of ours does.
-        fetched = sum(bool(re.search(r"\b(curl|wget)\b", line)) for line in lines)
-        checked = len(re.findall(r"\b(?:sha256sum|shasum -a 256) -c\b", whole))
-        for line in lines:
+def checked_file(line: str) -> str | None:
+    """The file whose sum this line compares, if a wrong sum ends the step.
+
+    That is one command, which says `SUM  NAME` itself. Behind `if`, `!` or a pipe, or before
+    `||`, `&&`, `;` or `&`, the shell goes on after a wrong sum; what a file of sums holds is
+    not seen here.
+    """
+    tool = r"(?:sha256sum|shasum -a 256) -c"
+    m = re.fullmatch(rf"""(?:echo|printf) (["'])([^"']+)\1[^|;&]*\| {tool}(?: -)?""", line) or re.fullmatch(
+        rf"""{tool} - <<< ?(["'])([^"']+)\1""", line
+    )
+    # `joined_lines` leaves one of the two spaces between the sum and the name.
+    named = m and re.fullmatch(r"\S+ \*?([^\s*].*?)(?:\\n)?", m[2])
+    return named[1] if named else None
+
+
+MESSAGE = re.compile(r"""echo ("([^"`$\\]|\\.|\$(?!\())*"|'[^']*')( >&2)?""")
+
+
+def downloads_in(blocks: list[tuple[int, str]]) -> list[tuple[int, str]]:
+    """What the scripts of one machine fetch and do not check: (line, why)."""
+    found: list[tuple[int, str]] = []
+    trunk_tools = False
+    for number, script in blocks:
+
+        def bad(why: str, line: str, at: int = number) -> None:
+            found.append((at, f"{why}: `{line}`"))
+
+        # A message may name any command.
+        lines = [x for x in joined_lines(script) if not MESSAGE.fullmatch(x)]
+        lines = [re.sub(r"\$\{(\w+)\}", r"$\1", x) for x in lines]
+        for at, line in enumerate(lines):
+            trunk_tools |= bool(re.fullmatch(r"bash \.github/scripts/install-trunk-tools\.sh", line))
+            if re.search(r"\btrunk\b[^|;&]*\s(build|serve|watch)\b", line) and not trunk_tools:
+                bad("trunk fetches two tools; run install-trunk-tools.sh before it, in this job", line)
             if re.search(r"\b(curl|wget)\b", line):
+                file = fetched_file(line)
                 if re.search(r"\|\s*(sudo\s+)?(tar|bash|zsh|sh|python3?|perl|ruby|node|gunzip|unzip|xz)\b", line):
-                    bad(number, f"unpacked or run as it arrives, unchecked: `{line}`")
-                elif checked < fetched:
-                    bad(number, f"{checked} checksums for {fetched} downloads in this step: `{line}`")
+                    bad("unpacked or run as it arrives, unchecked", line)
+                elif not file or "set +e" in lines[:at]:
+                    bad("no checksum of the file it writes", line)
+                else:
+                    # The next line that names the file has to be its check.
+                    named = re.compile(rf"(?<![\w./$-]){re.escape(file)}(?![\w./-])")
+                    use = next((x for x in lines[at + 1 :] if named.search(x) or checked_file(x) == file), "")
+                    if checked_file(use) != file or "set +e" in lines[at:]:
+                        bad("no checksum of the file it writes, before the file is used", line)
+            for pattern, why in FETCHERS:
+                if re.search(pattern, line):
+                    bad(why, line)
             if re.search(r"\bpip3? install\b", line) and "--require-hashes" not in line:
-                bad(number, f"pip without --require-hashes: `{line}`")
-            if re.search(r"\bgem install\b", line):
-                bad(number, f"gem resolves the dependencies anew each time: `{line}`")
+                bad("pip without --require-hashes", line)
             if re.search(r"\bcargo (\+\S+ )?install\b", line) and not (
                 "--locked" in line and re.search(r"(--version[ =]|@)=?\d", line)
             ):
-                bad(number, f"cargo install without a version and --locked: `{line}`")
-            if re.search(r"\bbrew install\b", line):
-                bad(number, f"brew installs whatever is newest: `{line}`")
+                bad("cargo install without a version and --locked", line)
     return found
+
+
+# Other ways to bring a program in that say nowhere what it has to be.
+FETCHERS = (
+    (r"\bgem install\b", "gem resolves the dependencies anew each time"),
+    (r"\bbrew install\b", "brew installs whatever is newest"),
+    (r"\bgh release download\b", "a release's file without a checksum"),
+    (r"\bgit clone\b", "a clone of whatever is newest; fetch a commit"),
+    (r"\bnpm (i|install|add)\b", "npm resolves anew; `npm ci` takes the lock"),
+    (r"\bnpx (?!(--?\S+ )*[\"']?@?[\w./-]+@(\d|\$))", "npx takes the newest; name a version"),
+    (r"\b(cargo binstall|go install)\b", "a program without a checksum"),
+    (r"\bdocker pull (?!.*@sha256:|.*\"\$image\")", "an image by its tag; name its digest"),
+    (r"\burllib\.request\b", "a download that no checksum follows"),
+)
+
+
+def units(text: str) -> list[list[tuple[int, str]]]:
+    """The scripts of a workflow by job, because each job has a machine of its own; an action
+    is one unit."""
+    heads = [n for n, line in enumerate(text.split("\n"), 1) if re.match(r"^  [\w-]+:\s*(#.*)?$", line)]
+    if "\njobs:" not in f"\n{text}":
+        heads = []
+    jobs: dict[int, list[tuple[int, str]]] = {}
+    for number, script in run_blocks(text):
+        jobs.setdefault(max((h for h in heads if h < number), default=0), []).append((number, script))
+    return list(jobs.values())
+
+
+def downloads(name: str, text: str) -> list[str]:
+    return [f"download: {name}:{line}: {why}" for unit in units(text) for line, why in downloads_in(unit)]
+
+
+# ---- deploy-ref --------------------------------------------------------------
+
+
+def deploy_refs(name: str, text: str) -> list[str]:
+    """Jobs with an `environment:` in a workflow that can be started on any branch by hand.
+    The environment may refuse the branch, and then the run is red for no fault of the code."""
+    if not re.search(r"^  workflow_dispatch:", text, re.M):
+        return []
+    return [
+        f"deploy-ref: {name}: `{where}` deploys from whatever branch it is started on; say "
+        "github.ref == 'refs/heads/main' in its `if:`"
+        for where in sorted(job_names(text))
+        if re.search(r"^    environment:", job(text, where), re.M)
+        and not re.search(
+            r"^    if: (>-\s+)?.*github\.ref == ('refs/heads/main'"
+            r"|format\('refs/heads/\{0\}', github\.event\.repository\.default_branch\))",
+            job(text, where), re.M,
+        )  # fmt: skip
+    ]
+
+
+# ---- moving-action -----------------------------------------------------------
+
+
+def moving_actions(name: str, text: str) -> list[str]:
+    """Actions taken from a branch. A version's tag is this repository's choice for the rest."""
+    return [
+        f"moving-action: {name}: `{m[1]}` follows a branch; name a version or a commit"
+        for m in re.finditer(r"^\s*(?:- )?uses:\s*[\"']?([\w./-]+@([\w./-]+))", text, re.M)
+        if not re.fullmatch(r"v\d+(\.\d+)*|[0-9a-f]{40}", m[2])
+    ]
 
 
 # ---- compiled-input ----------------------------------------------------------
@@ -192,11 +323,13 @@ def glob_regex(pattern: str) -> re.Pattern[str]:
 
 
 def filter_list(text: str, key: str) -> list[str]:
-    """The patterns under `key:` in one of ci.yml's paths-filter lists."""
-    m = re.search(rf"^( +){re.escape(key)}:[ ]*\n((?:\1 +[^\n]*\n)+)", text, re.M)
+    """The patterns under `key:` in one of ci.yml's paths-filter lists, `*shared`'s with them."""
+    m = re.search(rf"^( +){re.escape(key)}:[ ]*(?:&\w+)?\n((?:\1 +[^\n]*\n)+)", text, re.M)
     if not m:
         raise ValueError(f"no filter list `{key}:`")
     patterns = re.findall(r"^\s*- '([^']+)'\s*$", m[2], re.M)
+    for alias in re.findall(r"^\s*- \*(\w+)\s*$", m[2], re.M):
+        patterns += filter_list(text, alias)
     if not patterns:
         raise ValueError(f"filter list `{key}:` is empty")
     return patterns
@@ -325,7 +458,7 @@ def prose_tests(root: Path, ci: str) -> list[str]:
 
 # Jobs of ci.yml that check the code, and so belong in the local run as well. `prose` is not
 # one of them: `cargo test --workspace` runs its tests too.
-GATE_JOBS = ("lint", "test", "test-roms", "no_std", "wasm", "reuse")
+GATE_JOBS = ("lint", "test", "test-roms", "no_std", "wasm", "api-compat", "reuse")
 # A command of those jobs that `run_gates.sh` leaves out, as a regex, and why.
 GATES_ELSEWHERE = {
     r"--no-run\b": "the build half of a step whose run half is compared",
@@ -334,8 +467,12 @@ GATES_ELSEWHERE = {
 CHECK = re.compile(
     r"^(bash scripts/ci/isolated-home\.sh |bash |env )*"
     r"(cargo (fmt|clippy|test|doc|build|check|deny) |python3 -\w+ \S+\.py\b"
-    r"|(\./)?\.github/scripts/\S+\.sh|(\./)?scripts/\S+\.(sh|py))"
+    r"|(\./)?\.github/scripts/\S+\.sh|(\./)?scripts/\S+\.(sh|py)|node \S)"
 )
+
+
+# One in a form that CHECK does not read. It equals no gate, and so is reported.
+CHECK_SOMEWHERE = re.compile(r"\bcargo (\+\S+ )?(fmt|clippy|test|doc|build|check|deny|hack)\b")
 
 
 def job(text: str, name: str) -> str:
@@ -346,20 +483,30 @@ def job(text: str, name: str) -> str:
 
 
 # Settings that decide what a check finds, by the commands they matter to.
-STRICTNESS = {"RUSTDOCFLAGS": "cargo doc", "WASM_OPT": "wasm_core_bench"}
+STRICTNESS = {"RUSTDOCFLAGS": "cargo doc", "RUSTYNES_REQUIRE_GPU": "frame_colours"}
 
 
-def strictness(jobs: str, line: int) -> str:
-    """The settings that the `env:` of a job and of its step at this line give a command."""
-    lines = jobs.split("\n")
+def env_of(lines: list[str], indent: int) -> dict[str, str]:
+    """The strict settings under each `env:` at this indentation; no line of a script is one."""
+    found, inside = {}, False
+    for text in lines:
+        own = len(text) - len(text.lstrip())
+        if not text.strip() or text.lstrip().startswith("#"):
+            continue
+        if own <= indent:
+            inside = bool(re.match(rf"^ {{{indent}}}env:\s*$", text.replace("- env:", "  env:", 1)))
+        elif inside and (m := re.match(rf"^ {{{indent + 2}}}({'|'.join(STRICTNESS)}):\s*(.+)$", text)):
+            found[m[1]] = plain_scalar(m[2])
+    return found
+
+
+def strictness(ci: str, name: str, line: int) -> str:
+    """The settings that the workflow, the job and its step at this line give a command."""
+    lines = job(ci, name).split("\n")
     steps = [n for n, text in enumerate(lines) if re.match(r"^      - ", text)] + [len(lines)]
     first = max((n for n in steps if n < line), default=0)
-    own = range(first, min(n for n in steps if n > first))
-    found = {}
-    for n, text in enumerate(lines):
-        m = re.match(rf"^( +)({'|'.join(STRICTNESS)}):\s*(.+)$", text)
-        if m and (len(m[1]) == 6 or n in own):
-            found[m[2]] = plain_scalar(m[3])
+    step = lines[first : min(n for n in steps if n > first)]
+    found = env_of(ci.partition("\njobs:")[0].split("\n"), 0) | env_of(lines, 4) | env_of(step, 8)
     return "".join(f"{name}={shlex.quote(value)} " for name, value in found.items())
 
 
@@ -400,8 +547,9 @@ def ci_checks(ci: str) -> dict[str, str]:
     for name in GATE_JOBS:
         for number, script in run_blocks(job(ci, name)):
             for line in joined_lines(script):
-                if CHECK.match(line) and not any(re.search(p, line) for p in GATES_ELSEWHERE):
-                    checks.setdefault(canonical(strictness(job(ci, name), number) + line), name)
+                known = CHECK.match(line) or CHECK_SOMEWHERE.search(line)
+                if known and not any(re.search(p, line) for p in GATES_ELSEWHERE):
+                    checks.setdefault(canonical(strictness(ci, name, number) + line), name)
     return checks
 
 
@@ -438,19 +586,166 @@ def gate_parity(ci: str, gates: str) -> list[str]:
     ]
 
 
+# ---- trigger-path ------------------------------------------------------------
+
+
+def path_lists(text: str) -> list[list[str]]:
+    """The `paths:` lists of a workflow's events (one that is an alias is the other's)."""
+    events = text.partition("\njobs:")[0]
+    if re.search(r"^ +paths-ignore:", events, re.M):
+        raise ValueError("`paths-ignore:` is not read here; name the paths")
+    lists = []
+    for m in re.finditer(r"^( +)paths:[ ]*(&\S+)?[ ]*\n((?:\1 +[^\n]*\n|[ ]*#[^\n]*\n|\n)+)", events, re.M):
+        lists.append(re.findall(r"""^\s*- ["']([^"']+)["']\s*$""", m[3], re.M))
+    if len(lists) + len(re.findall(r"^ +paths: \*\S+$", events, re.M)) != len(
+        re.findall(r"^ +paths:", events, re.M)
+    ) or not all(lists):
+        raise ValueError("a `paths:` list in a form not read here")
+    return lists
+
+
+def used_files(text: str, root: Path = ROOT) -> set[str]:
+    """The actions and scripts of this repository that a workflow's jobs run."""
+    actions = re.findall(r"^\s*(?:- )?uses: \./(\.github/actions/[\w-]+)\s*$", text, re.M)
+    scripts = (
+        path
+        for _, script in run_blocks(text)
+        for path in re.findall(r"(?<![\w./-])(?:\.\.?/)*([\w.-]+/[\w./-]+\.(?:sh|py|mjs|cjs|js|txt))\b", without_comments(script))
+        if (root / path).is_file()
+    )
+    return {f"{a}/action.yml" for a in actions} | set(scripts)
+
+
+def trigger_paths(name: str, text: str, root: Path = ROOT) -> list[str]:
+    return [
+        f"trigger-path: {name} runs {path}, and a change of it alone does not start {name}"
+        for patterns in path_lists(text)
+        for path in sorted(used_files(text, root))
+        if not any(glob_regex(p).match(path) for p in patterns)
+    ]
+
+
+# What the jobs of ci.yml are made of.
+PLUMBING = (".github/workflows/ci.yml", ".github/actions/rust-setup/action.yml", ".github/scripts/x.sh")
+
+
+def filtered_jobs(ci: str) -> list[str]:
+    """Each list by which ci.yml leaves a job out has to hold ci.yml itself. `code` and
+    `compiled` are not such lists: they say what is no document."""
+    outputs = re.findall(r"^      \w+: \$\{\{ steps\.[\w-]+\.outputs\.(\w+) \}\}$", job(ci, "changes"), re.M)
+    if len(outputs) < 4:
+        raise ValueError(f"only {outputs} read from the outputs of `changes`")
+    return [
+        f"trigger-path: ci.yml's `{output}` filter lacks {path}"
+        for output in outputs
+        for path in PLUMBING
+        if not any(glob_regex(p).match(path) for p in filter_list(ci, output))
+    ]
+
+
+# ---- release-evidence --------------------------------------------------------
+
+EVIDENCE_JOB = "every-gate"
+# Runs for a change of documents alone, when nothing else does; `test` runs its audits.
+NOT_IN_A_FULL_RUN = {"prose"}
+
+
+def job_names(text: str) -> set[str]:
+    return set(re.findall(r"^  ([\w-]+):[ ]*$", text[text.index("\njobs:") :], re.M))
+
+
+def needs(ci: str, name: str) -> set[str]:
+    m = re.search(r"^    needs: \[([^\]]*)\]$", job(ci, name), re.M)
+    if not m:
+        raise ValueError(f"ci.yml's `{name}` has no one-line list of needs")
+    return {x.strip() for x in m[1].split(",")}
+
+
+# What a push to main says of a version without a tag, when it changes documents only.
+CANDIDATE = {"changes": {"code": "true"}, "setup": {"full": "true", "heavy": "true"}}
+
+
+def answer(expression: str, values: dict[str, str]) -> bool | str:
+    """The value of a workflow's expression made of names, texts, comparisons, `&&` and `||`,
+    which give one of their two sides in Python as they do there."""
+    words = re.findall(r"'[^']*'|[\w.-]+|&&|\|\||[!=]=|[()]|\S", re.sub(r"^\$\{\{|\}\}$", "", expression.strip()))
+    python = []
+    for word in words:
+        if word in ("&&", "||", "true", "false"):
+            word = {"&&": "and", "||": "or"}.get(word, word.title())
+        elif word not in ("(", ")", "==", "!=") and not word.startswith("'"):
+            if word not in values:
+                raise ValueError(f"`{word}` in a condition is not read here")
+            word = repr(values[word])
+        python.append(word)
+    return eval(" ".join(python), {"__builtins__": {}})  # noqa: S307 (texts and operators only)
+
+
+def skipped_on_a_candidate(ci: str) -> dict[str, str]:
+    """The gates that such a push leaves out, with the reason. One is enough: `every-gate` is
+    skipped with it, and the release waits for a run that never comes."""
+    changes = job(ci, "changes")
+    values = {f"needs.changes.outputs.{x}": "false" for x in re.findall(r"^      (\w+): \$\{\{", changes, re.M)}
+    values |= {f"needs.{where}.outputs.{x}": v for where, said in CANDIDATE.items() for x, v in said.items()}
+    gates, found = needs(ci, EVIDENCE_JOB), {}
+    code = re.search(r"^      code: (.*)$", changes, re.M)
+    steps = {x: "false" for x in re.findall(r"steps\.[\w-]+\.outputs\.\w+", changes)}
+    steps |= {"steps.candidate.outputs.full": "true", "github.event_name": "push"}
+    if not code or answer(code[1], steps) != "true":
+        found["changes"] = "`code` is not true"
+    for gate in sorted(gates):
+        text = job(ci, gate)
+        condition = re.search(r"^    if:((?:.*)(?:\n      .*)*)", text, re.M)
+        if condition and not answer(re.sub(r"^\s*>-", "", condition[1]), values):
+            found[gate] = " ".join(condition[1].split())
+        first = re.search(r"^    needs: \[?([^\]\n]*)", text, re.M)
+        if first and (other := {x.strip() for x in first[1].split(",")} - gates):
+            found[gate] = f"it waits for {', '.join(sorted(other))}"
+    return found
+
+
+def release_evidence(ci: str, auto: str, name: str) -> list[str]:
+    """`name` is what release_run.py looks for among the names of the run's jobs."""
+    found = []
+    gates = job_names(ci) - {"ci-success", EVIDENCE_JOB}
+    for where, wanted in (("ci-success", gates), (EVIDENCE_JOB, gates - NOT_IN_A_FULL_RUN)):
+        if wrong := needs(ci, where) ^ wanted:
+            found.append(f"`{where}` needs every gate; to add or take out: {', '.join(sorted(wrong))}")
+    evidence = job(ci, EVIDENCE_JOB)
+    if re.search(r"^    (if|continue-on-error):", evidence, re.M):
+        found.append(f"`{EVIDENCE_JOB}` has a condition of its own, so a skipped gate no longer skips it")
+    if not re.search(rf"^    name: {re.escape(name)}$", evidence, re.M):
+        found.append(f"`{EVIDENCE_JOB}` is not named `{name}`, which release_run.py looks for")
+    for gate in sorted(gates):
+        if re.search(r"^ +(- )?continue-on-error:", job(ci, gate), re.M):
+            found.append(f"`{gate}` may fail and still count (continue-on-error)")
+    for gate, why in skipped_on_a_candidate(ci).items():
+        found.append(f"`{gate}` is left out when documents alone are pushed for a version without a tag: {why}")
+    # The step's own line, its condition, and nothing behind it that hears the answer.
+    steps = re.split(r"(?m)^      - ", re.sub(r"(?m)^\s*#.*\n", "", job(auto, "prepare")))
+    ask = 'python3 -B scripts/ci/release_run.py evidence "$jobs" --sha "$CI_SHA"'
+    asked = [n for n, s in enumerate(steps) if re.search(rf"(?m)^ +{re.escape(ask)}$", s)]
+    made = [n for n, s in enumerate(steps) if "gh release create " in s]
+    condition = [re.findall(r"(?m)^        (?:if|continue-on-error): .*$", steps[n]) for n in asked[:1] + made]
+    if not (asked and made and asked[0] < min(made)) or any(c != condition[0] for c in condition) or len(condition[0]) != 1:
+        found.append("release-auto.yml creates a release without asking for the evidence first")
+    return [f"release-evidence: {line}" for line in found]
+
+
 # ---- main --------------------------------------------------------------------
 
 
 def lost_failures(name: str, text: str) -> list[str]:
-    """`... | check NAME` in a self-test that counts its failures in a variable."""
-    if not re.search(r"(?m)^ *check\(\)", text):
+    """`... | check NAME` in a self-test that counts its failures in a variable, or `expect`."""
+    counting = re.findall(r"(?m)^ *(check|expect)\(\)", text)
+    if not counting:
         return []
     return [
-        f"lost-failure: {name}: `{line.strip()[:60]}` runs `check` in a subshell; give it its "
+        f"lost-failure: {name}: `{line.strip()[:60]}` counts in a subshell; give it its "
         "input with `< <(...)`"
         for line in joined_lines(text)
         # One `|`, or `|&`. What follows `||` runs in the same shell.
-        if re.search(r"(?<!\|)\|&?\s*check\s", line)
+        if re.search(rf"(?<!\|)\|&?\s*({'|'.join(counting)})\s", line)
     ]
 
 
@@ -462,11 +757,22 @@ def audit(root: Path) -> list[str]:
         return ["no workflow found"]
     for path in [*workflows, *actions]:
         text, name = path.read_text(encoding="utf-8"), str(path.relative_to(root))
-        found += shell_expressions(name, text) + bare_tags(name, text) + downloads(name, text)
+        found += shell_expressions(name, text) + bare_tags(name, text)
+        found += downloads(name, text) + moving_actions(name, text)
+        if path in workflows:
+            found += trigger_paths(name, text, root) + deploy_refs(name, text)
+    # And the scripts they run, one level deep.
+    run = set().union(*(used_files(p.read_text(encoding="utf-8"), root) for p in [*workflows, *actions]))
+    for path in sorted({*(root / ".github").glob("scripts/*.sh"), *(root / f for f in run if f.endswith(".sh"))}):
+        script, name = path.read_text(encoding="utf-8"), str(path.relative_to(root))
+        found += [f"download: {name}: {why}" for _, why in downloads_in([(1, script)])]
     for path in sorted([*root.glob("scripts/**/*selftest*.sh"), *root.glob(".github/**/*selftest*.sh")]):
         found += lost_failures(str(path.relative_to(root)), path.read_text(encoding="utf-8"))
     ci = (root / ".github/workflows/ci.yml").read_text(encoding="utf-8")
     gates = (root / "scripts/release-automation/run_gates.sh").read_text(encoding="utf-8")
+    auto = (root / ".github/workflows/release-auto.yml").read_text(encoding="utf-8")
+    found += release_evidence(ci, auto, release_run.EVIDENCE)
+    found += filtered_jobs(ci)
     return found + compiled_inputs(root, ci) + prose_tests(root, ci) + gate_parity(ci, gates)
 
 

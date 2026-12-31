@@ -43,7 +43,7 @@ crates/
 └── rustynes-cosim/              # HDL co-simulation oracle (outside the workspace)
 crates/*/benches/           # criterion benches (seven crates)
 tests/                      # third-party test ROMs (tests/roms/) and the test plan
-fuzz/                       # 11 cargo-fuzz targets (their own workspace, nightly)
+fuzz/                       # 12 cargo-fuzz targets (their own workspace, nightly)
 ```
 
 A bare `cargo build` from the root builds only `rustynes-libretro`
@@ -127,7 +127,7 @@ CI enforces `clippy --all-targets -- -D warnings`. Local development: developers
 
 ## Formatting
 
-`rustfmt` with default settings; `rustfmt.toml` sets only `edition = "2021"` and `newline_style = "Unix"`. (This line named `imports_granularity = "Crate"` until v3.8.0; that is a nightly-only option, and the file does not set it.)
+`rustfmt` with default settings; `rustfmt.toml` sets only `edition = "2024"` and `newline_style = "Unix"`. (This line named `imports_granularity = "Crate"` until v3.8.0; that is a nightly-only option, and the file does not set it.)
 
 ## Profiles
 
@@ -271,7 +271,9 @@ python3 -m http.server -d site 8000   # http://localhost:8000/ (the footer links
 `docs/` into GitHub URLs and turns each light/dark `<picture>` into the theme's `#only-light` /
 `#only-dark` images (two steps Zensical, which runs no MkDocs hooks, cannot do itself), then runs
 `zensical build --strict`: a broken link or a missing image fails the build. CI runs the same
-script in `web.yml`.
+script in `web.yml`. It empties and replaces the two folders it is given (`--stage-dir`,
+`--site-dir`), so it takes only a new one, an empty one, one with the mark it leaves in its own,
+or its two defaults.
 
 ### Figure viewer
 

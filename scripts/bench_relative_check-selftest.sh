@@ -238,6 +238,17 @@ check retry_off_fails_on_first_run 1 4500000 4000000 10 \
 # A missing estimate is a broken harness: it fails at once, with no rerun.
 check missing_estimate_fails_without_rerun 1 MISSING 4000000 2 \
     "criterion estimates missing" 1 0 "benching both commits once more"
+# Nor is a mean that no program can have. Read as a time, each but NaN was a
+# speed-up of a hundred per cent (v3.8.4), and the copies are read the same way.
+for mean in 0 -5000000 true NaN '"4000000"'; do
+    check "a_mean_of_${mean//\"/}_is_no_result" 1 "${mean}" 4000000 2 \
+        "criterion estimates missing" 1 0 "gate passed"
+done
+STUB_COPIES="4000000 4000000 0 4000000" check a_copy_without_a_time_stops_the_gate 1 5000000 5000000 8 \
+    "a copy wrote no estimate"
+# A limit is compared with what was measured, not with what is printed: +10.004 %.
+check just_over_the_limit_is_over 1 4400160 4400160 12 "Relative frame-time gate FAILED"
+check the_limit_itself_is_not 0 4400000 4000000 2 "Relative frame-time gate passed"
 # A rerun on a noisy host neither passes nor clears the quiet first failure.
 check contended_rerun_keeps_the_first_failure 1 4500000 4500000 12 \
     "the rerun of both commits was too noisy to overturn it" 1 1 \

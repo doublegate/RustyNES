@@ -47,6 +47,9 @@ on:
       - 'crates/rustynes-frontend/src/genie_database*.tsv'
       - 'android/**'
       - '.github/workflows/android.yml'
+      # What its jobs run besides (v3.8.4).
+      - '.github/actions/**'
+      - 'scripts/check-uniffi-kotlin-java8.sh'
       - 'Cargo.toml'
       - 'Cargo.lock'
       - 'rust-toolchain.toml'
