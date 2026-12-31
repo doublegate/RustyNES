@@ -83,6 +83,8 @@ threads=$(gh api graphql --paginate -F pr="$pr" -F owner="${repo%/*}" -F name="$
     repository(owner: $owner, name: $name) { pullRequest(number: $pr) {
       reviewThreads(first: 100, after: $endCursor) { pageInfo { hasNextPage endCursor } nodes {
         isResolved comments(first: 1) { nodes { databaseId path body } } } } } } }') || no_answer "with the threads"
+# jq has nothing to say to an empty answer, and ends with 0.
+[[ $threads == *[![:space:]]* ]] || no_answer "with the threads"
 jq -r '.data.repository.pullRequest.reviewThreads.nodes[]
           | select(.isResolved | not) | .comments.nodes[0] | select(. != null)
           | [(.body // "") | split("\n")[] | sub("\r$"; "")] as $lines
