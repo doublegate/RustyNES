@@ -25,7 +25,7 @@ epoch branch, which lands with emulation epoch 17; the others are on the main br
 | `CX-CO-09`: a jammed console fills the rewind history with one state | medium | real | A jammed console that stood still adds nothing | no |
 | `CX-CO-10`: the co-simulation's instruction step leaves out stalled cycles | low | real | They are counted; the sibling sees it at its next re-pin | no |
 | `CX-CO-11`: TAS history inserts decompress the same frames again | low | not measured | Left: a performance change needs a measurement first. Ticket proposed | no |
-| `AG-CO-01`: a small movie file of another emulator allocates hundreds of MiB | high | real | More than 4,194,304 frames are refused in all five importers | no |
+| `AG-CO-01`: a small movie file of another emulator allocates hundreds of MiB | high | real | More than 4,194,304 frames are refused in all five importers, before a frame is built | no |
 | `AG-CO-02`: a damaged VRC7 state overflows the synthesizer | high | real | The level is bounded | no |
 | `AG-CO-03`: a read halted by the DMC passes over the PPU's mirrors and the Four Score | medium | real | Mirrors repeat as the register, and the adapter moves with the pad. Devices that have a port to themselves are not clocked, as before: the halted read is one long read to them (`AG`'s proposal to clock every device was refuted by the cross-check) | yes |
 | `AG-CO-04`: a rewind step leaves event breakpoints armed | low | real | Fixed | no |
@@ -45,7 +45,7 @@ epoch branch, which lands with emulation epoch 17; the others are on the main br
 
 | Finding | Severity | Verdict | What became of it | Moves output |
 | --- | --- | --- | --- | --- |
-| `AG-BO-01`: small NES 2.0 ROMs panic in 30 mappers | high | real | A ROM smaller than a board's window is repeated to fill it, as a chip with fewer address lines is, once in `parse`. A sweep builds and runs every mapper number with odd sizes: 449 panics before, none now | no (they did not run) |
+| `AG-BO-01`: small NES 2.0 ROMs panic in 30 mappers | high | real | The 25 mapper numbers that panicked get such a chip repeated to the length they need (`least_rom`), and no other board does: filled up for all, chips of three banks came out in another order on more than 60 numbers (review of #869). Compared with v3.8.3 over the sweep's 8,532 images that ran, every byte read is the same. The sweep builds and runs every mapper number with odd sizes: 449 panics before, none now | no (they did not run) |
 | `CX-BO-01`, `AG+ boards 2`: a disk save with a side missing replaces the disk | high | real | Refused as damaged and kept aside, on the desktop, in the libretro core and on the phones | no |
 | `CX-BO-02`, `AG+ boards 1`: a VRC7 state can bring sound of another timeline | medium | real | The synthesizer is rebuilt from the registers where the state has no tail for it | no |
 | `CX-BO-03`, `CX-BO-11`, `CX+ boards 4`: the game database editor writes back a wrong mapper, and cuts numbers off | medium | real | It starts from what is in force, and says that a number is out of range | no |
@@ -59,7 +59,7 @@ epoch branch, which lands with emulation epoch 17; the others are on the main br
 | `CX-BO-12`: collecting an HD pack's watched addresses is quadratic | low | real | A set | no |
 | `CX-BO-13`, `AG-BO-10`: a BPS patch reads into its checksums | medium | real | The body ends before them | no |
 | `CX-BO-14`, `CX-UN-06`, `AG-UN-04`, `AG+ boards 5`, `T-X1005-RAM-ENABLE`: the X1-005's RAM enable, and what it reads below `$8000` | medium | real | One register at its four addresses, on mappers 80 and 207; open bus elsewhere. States keep their layout | yes |
-| `CX-BO-15`: a damaged OGG file loops a fragment | low | real | It is silent | no |
+| `CX-BO-15`: a damaged OGG file loops a fragment | low | real | It is silent, and one cut short too (review of #869) | no |
 | `AG-BO-04`: UNIF boards built as others | medium | real | TR1ROM, TVROM, HKROM, SEROM and its kin, BF9097, IREM-HOLYDIVER, JF-16 | yes, those files only |
 | `AG-BO-05`: Quick Disk images cannot be picked | medium | real | They can on the desktop, in the browser, in archives, on the phones and in the libretro core's list | no |
 | `AG-BO-06`: mapper 35 has no work RAM | medium | real | It has, and 90, 209 and 211 where an NES 2.0 header says so | yes |
@@ -82,6 +82,17 @@ epoch branch, which lands with emulation epoch 17; the others are on the main br
 | `CX-UN-12`, a part of `T-DEBUG-REVIEW-774` | The ripper prefers a driver that comes again to the setup code | no |
 | `T-N163-CHR-RAM-CIRAM` | Settled by the wiki's page: values `$E0` and up reach CIRAM beside CHR-RAM as beside CHR-ROM. No cartridge of the kind is known | yes, such images only |
 | `#864`'s last review, two suggestions | Taken | no |
+
+## The review of #869
+
+| Point | Verdict | What became of it |
+| --- | --- | --- |
+| A VRC7 state cut in the synthesizer's part panics | refuted | The whole length is compared with the sum of the parts first. A test cuts a state at every byte; the leftover check that misled is gone |
+| A user row with a number that cannot be read loses it at the next save | real | The row is kept as it is and corrects nothing |
+| The `.fcm` importer builds most of a movie it then refuses | real | The stream's length is added up first: 704 MiB at the peak before, 78 bytes now, and the text formats count their lines |
+| A small chip filled up for every board changes images that ran | real | Above, `AG-BO-01` |
+| Sprite evaluation's byte index has to agree with the copy's place | refuted | A copy ends by the place, and with OAMADDR off a multiple of four every pair occurs. A test runs a line from each state that loads |
+| 1 to 7 bytes behind mandatory NSF2 metadata | real | Refused |
 
 ## What was found on the way
 

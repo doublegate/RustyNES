@@ -962,6 +962,10 @@ mod tests {
         }
         patch.extend_from_slice(&[0; 12]);
         assert_eq!(bps_metadata(&patch), None);
+        // Nor has a file with no room for one.
+        for len in 0..16 {
+            assert_eq!(bps_metadata(&patch[..len]), None, "{len}");
+        }
     }
 
     #[test]

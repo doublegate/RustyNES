@@ -898,7 +898,9 @@ impl Mapper for Waixing253 {
             return Err(MapperError::UnsupportedVersion(data[0]));
         }
         // It counts to 113 and starts again; a higher one overflowed later (v3.8.4).
-        let irq_scaler = u16::from_le_bytes([data[23], data[24]]);
+        // Behind the version, the banks, and the flag, reload, counter and enable.
+        let scaler_at = 1 + 2 + 8 + 8 + 4;
+        let irq_scaler = u16::from_le_bytes([data[scaler_at], data[scaler_at + 1]]);
         if irq_scaler >= 114 {
             return Err(MapperError::Invalid(format!("IRQ scaler {irq_scaler}")));
         }

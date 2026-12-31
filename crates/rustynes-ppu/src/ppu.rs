@@ -7373,7 +7373,7 @@ impl Ppu {
     /// alternating read/write semantics of dots 65..=256 when eval has
     /// not yet exhausted primary OAM or set overflow.
     #[allow(clippy::too_many_lines)] // Phase 3a feature-gated branches expand the line count beyond the threshold; refactoring into sub-helpers would require sharing 5+ mutable fields by reference, hurting readability.
-    fn tick_sprite_eval_active_dot(&mut self, next_line: i16, sprite_height: i16) {
+    pub(crate) fn tick_sprite_eval_active_dot(&mut self, next_line: i16, sprite_height: i16) {
         if (self.dot & 1) == 1 {
             // Odd dot: read.
             // Per nesdev wiki "PPU sprite evaluation": during dots 65-256,

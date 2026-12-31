@@ -963,7 +963,9 @@ impl Ppu {
         self.sprite_eval_done = r.u8()? != 0;
         // Four bytes for each sprite found, and a copy under way is inside the last one's
         // (v3.8.4). Each field by itself was in range before, and a copy that stood at the
-        // end of the memory stepped past it, into a state this decoder refuses.
+        // end of the memory stepped past it, into a state this decoder refuses. `m` is not
+        // compared: a copy ends by the place in secondary OAM, and with OAMADDR off a multiple
+        // of four it runs from any `m` across two sprites, so each pair is a real one.
         let (at, end) = (self.sprite_eval_sec_idx, self.sprite_eval_found * 4);
         let fits = if self.sprite_eval_copying {
             at < end && at + 4 > end
@@ -1809,6 +1811,46 @@ mod tests {
                 "{name} did not survive snapshot/restore"
             );
         }
+    }
+
+    /// v3.8.4 — from every state the decoder takes, whatever `m` is, evaluation stays inside
+    /// secondary OAM to the end of the line, and what it leaves is taken again.
+    #[test]
+    fn evaluation_goes_on_from_every_state_that_loads() {
+        let mut taken = 0;
+        for bits in 0..9 * 32_u16 {
+            let bit =
+                |shift: u16, count: u16| (bits >> shift).to_le_bytes()[0] % count.to_le_bytes()[0];
+            let (found, place, m) = (bit(5, 16), bit(3, 4), bit(1, 4));
+            let mut p = Ppu::new(PpuRegion::Ntsc);
+            // Every byte is in the line's range, as Y and as X: each sprite is copied.
+            p.oam.fill(10);
+            p.sprite_eval_found = found;
+            p.sprite_eval_sec_idx = found * 4 - if found == 0 { 0 } else { place };
+            p.sprite_eval_copying = place != 0;
+            p.sprite_eval_overflow_search = bits % 2 == 1;
+            p.sprite_eval_m = m;
+            let mut q = Ppu::new(PpuRegion::Ntsc);
+            if q.restore(&p.snapshot_slim()).is_err() {
+                assert!(found == 0 && place != 0, "{found}, {place}");
+                continue;
+            }
+            taken += 1;
+            for dot in 65..=256 {
+                q.dot = dot;
+                if !q.sprite_eval_done {
+                    q.tick_sprite_eval_active_dot(12, 8);
+                }
+                assert!(q.sprite_eval_sec_idx <= 32, "{found}, {place}, {m}: {dot}");
+                if dot % 16 < 2 {
+                    let blob = q.snapshot_slim();
+                    Ppu::new(PpuRegion::Ntsc)
+                        .restore(&blob)
+                        .expect("its own state");
+                }
+            }
+        }
+        assert_eq!(taken, 9 * 32 - 3 * 8);
     }
 
     #[test]

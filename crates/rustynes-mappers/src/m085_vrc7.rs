@@ -875,29 +875,13 @@ impl Mapper for Vrc7 {
         #[cfg(feature = "mapper-audio")]
         let staged_fm = if has_audio_tail {
             let mut fm = self.fm.clone();
-            // Bounded to the synthesizer's own bytes: the RAM follows them.
+            // Bounded to the synthesizer's own bytes: the RAM follows them. They are all there,
+            // since the length was compared with the sum of the parts above, on every build.
             fm.read_state(&data[core_expected..core_expected + VRC7_V2_TAIL_LEN])?;
             fm
         } else {
             self.fm.rebuilt_from(&data[27..91])
         };
-        // A no-audio build has no synthesizer to stage into, but must still
-        // reject a truncated tail identically -- the same blob has to be
-        // accepted or refused the same way on every build.
-        #[cfg(not(feature = "mapper-audio"))]
-        // Written as an addition rather than `data.len() - core_expected < ..`:
-        // the subtraction cannot underflow TODAY (the length guard at the top of
-        // this function already proved `data.len() >= core_expected`), but it is
-        // one moved guard away from being able to, and an underflow here would
-        // wrap to a huge value and silently ACCEPT a truncated blob rather than
-        // panicking. Not worth leaving a correctness proof spread across two
-        // distant statements to save an addition.
-        if has_audio_tail && data.len() < core_expected + VRC7_V2_TAIL_LEN {
-            return Err(MapperError::WrongLength {
-                expected: core_expected + VRC7_V2_TAIL_LEN,
-                got: data.len(),
-            });
-        }
 
         self.prg_0 = data[1];
         self.prg_1 = data[2];
@@ -1699,6 +1683,30 @@ mod tests {
             pristine,
             "a rejected load mutated the mapper"
         );
+    }
+
+    /// A state cut anywhere, in the synthesizer's part or before or behind it, is refused on
+    /// every build, and the board is left as it was.
+    #[test]
+    fn vrc7_a_state_cut_anywhere_is_refused() {
+        let mut source = vrc7_default();
+        source.cpu_write(0x8000, 5);
+        let mut blob = source.save_state();
+        if blob[0] == 5 {
+            // As a build with the synthesizer writes it.
+            let at = 91 + source.vram.len();
+            blob[0] = 6;
+            blob.splice(at..at, [0; VRC7_V2_TAIL_LEN]);
+        }
+        let mut target = vrc7_default();
+        target.cpu_write(0x8000, 3);
+        let before = target.save_state();
+        for len in 0..blob.len() {
+            assert!(target.load_state(&blob[..len]).is_err(), "{len} bytes");
+        }
+        blob.push(0);
+        assert!(target.load_state(&blob).is_err(), "a byte more");
+        assert_eq!(target.save_state(), before);
     }
 
     /// v3.8.4: a state whose IRQ prescaler or mirroring no console can hold is refused, and
