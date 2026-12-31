@@ -130,7 +130,8 @@ impl GameDbPanelState {
     /// Load the edit buffers from the effective DB entry for `crc` (or blank
     /// defaults if the ROM is not listed).
     fn load_from_db(&mut self, nes: &Nes, crc: u32) {
-        let entry = game_db::entry_for_crc(crc);
+        // What the load withheld is not shown either (v3.8.4, `entry_in_force`).
+        let entry = game_db::entry_in_force(nes, crc);
         // A mirroring the table lists and this board does not take is not shown as
         // a setting: saving another field would turn it into the player's choice
         // (v3.8.0).
@@ -160,16 +161,28 @@ impl GameDbPanelState {
         self.per_game_status = None;
     }
 
-    /// Build a [`GameDbEntry`] from the current edit buffers.
-    fn to_entry(&self, crc: u32) -> GameDbEntry {
-        GameDbEntry {
+    /// Build a [`GameDbEntry`] from the current edit buffers, or say which field holds what
+    /// no header can (v3.8.4; it was saved as no override, or as the number's low bits).
+    fn to_entry(&self, crc: u32) -> Result<GameDbEntry, String> {
+        fn number(text: &str, what: &str, max: u16) -> Result<Option<u16>, String> {
+            match text.trim() {
+                "" => Ok(None),
+                text => match text.parse::<u16>() {
+                    Ok(n) if n <= max => Ok(Some(n)),
+                    _ => Err(format!("Not saved: {what} is a number from 0 to {max}.")),
+                },
+            }
+        }
+        let max = u16::from(game_db::MAX_SUBMAPPER);
+        Ok(GameDbEntry {
             crc,
             region: self.region,
-            mapper: self.mapper.trim().parse::<u16>().ok(),
-            submapper: self.submapper.trim().parse::<u8>().ok(),
+            mapper: number(&self.mapper, "the mapper", game_db::MAX_MAPPER)?,
+            submapper: number(&self.submapper, "the submapper", max)?
+                .and_then(|n| u8::try_from(n).ok()),
             mirroring: self.mirroring,
             title: self.title.trim().to_string(),
-        }
+        })
     }
 }
 
@@ -309,7 +322,10 @@ pub fn show(
             let mut edit = None;
             ui.horizontal(|ui| {
                 if ui.button("Save & Apply").clicked() {
-                    edit = Some(TableEdit::Save(state.to_entry(crc)));
+                    match state.to_entry(crc) {
+                        Ok(entry) => edit = Some(TableEdit::Save(entry)),
+                        Err(why) => state.status = Some(why),
+                    }
                 }
                 if ui.button("Reset to Default").clicked() {
                     edit = Some(TableEdit::Reset(crc));
@@ -462,7 +478,7 @@ mod tests {
             panels.after_the_pass(None);
             let mut nes = PanelStates::game(0xEA);
             panels.game_db.mirroring = Some(Mirroring::Vertical);
-            let row = panels.game_db.to_entry(7);
+            let row = panels.game_db.to_entry(7).unwrap();
             {
                 let _pass = crate::after_ui::UiPass::enter();
                 edit_table(&nes, TableEdit::Save(row), write);
@@ -486,6 +502,26 @@ mod tests {
         let (now, said) = run(|_| Err(std::io::Error::other("disk full")), true);
         assert_eq!(now, None);
         assert_eq!(said.as_deref(), Some("Save failed: disk full"));
+    }
+
+    /// v3.8.4 — a field with what no header can hold is named, and nothing is saved.
+    #[test]
+    fn a_number_out_of_range_is_not_saved() {
+        let entry = |mapper: &str, submapper: &str| {
+            GameDbPanelState {
+                mapper: mapper.into(),
+                submapper: submapper.into(),
+                ..Default::default()
+            }
+            .to_entry(7)
+        };
+        let good = entry(" 4095 ", "15").unwrap();
+        assert_eq!((good.mapper, good.submapper), (Some(4095), Some(15)));
+        let none = entry("", " ").unwrap();
+        assert_eq!((none.mapper, none.submapper), (None, None));
+        for (mapper, submapper) in [("4096", ""), ("x", ""), ("70000", ""), ("1", "16")] {
+            assert!(entry(mapper, submapper).is_err(), "{mapper}/{submapper}");
+        }
     }
 
     /// Saving another field keeps what the game drew on the other two screens; a

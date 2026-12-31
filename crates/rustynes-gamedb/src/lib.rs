@@ -161,6 +161,11 @@ fn parse_row(line: &str) -> Option<GameDbEntry> {
     parse_row_from(line, true)
 }
 
+/// The highest mapper and submapper an NES 2.0 header has room for (v3.8.4).
+pub const MAX_MAPPER: u16 = 4095;
+/// See [`MAX_MAPPER`].
+pub const MAX_SUBMAPPER: u8 = 15;
+
 /// Parse one row of the **user overlay** (`game_db_user.txt`).
 ///
 /// Same format as the vendored table, with one difference: a Mapper column of
@@ -216,6 +221,11 @@ fn parse_row_from(line: &str, zero_mapper_is_unset: bool) -> Option<GameDbEntry>
         .ok()
         .filter(|&m| !(zero_mapper_is_unset && m == 0));
     let submapper = fields[3].parse::<u8>().ok();
+    // A number no header can hold is a mistake, and the header would keep a part of it: 4096
+    // became mapper 0 (v3.8.4). The overlay's writer keeps the line, as any it cannot read.
+    if mapper.is_some_and(|m| m > MAX_MAPPER) || submapper.is_some_and(|s| s > MAX_SUBMAPPER) {
+        return None;
+    }
     let mirroring = parse_mirroring(fields[8]);
     let title = fields
         .get(9)
@@ -308,6 +318,25 @@ pub fn load_time_entry(crc: u32, header: &[u8]) -> Option<GameDbEntry> {
         entry.submapper = None;
         entry.region = None;
     }
+    Some(entry)
+}
+
+/// The entry behind the running game `nes`, for an editor to start from (v3.8.4).
+///
+/// The player's own entry is returned as it is. Of a vendored row only the columns that are in
+/// force: [`load_time_entry`] withholds some from an NES 2.0 image, and an editor that showed
+/// those would write them into the player's entry with the first edit of any other column,
+/// where they do apply. A column that is not what the game runs as was withheld (or could not
+/// be applied).
+#[must_use]
+pub fn entry_in_force(nes: &rustynes_core::Nes, crc: u32) -> Option<GameDbEntry> {
+    if let Some(entry) = user_entry(crc) {
+        return Some(entry);
+    }
+    let mut entry = vendored_entry(crc)?.clone();
+    entry.mapper = entry.mapper.filter(|&m| m == nes.mapper_id());
+    entry.submapper = entry.submapper.filter(|&s| s == nes.submapper());
+    entry.region = entry.region.filter(|&r| r == nes.bus().region());
     Some(entry)
 }
 
@@ -561,6 +590,12 @@ pub fn apply_header_overrides(bytes: &mut [u8], entry: &GameDbEntry) -> bool {
     if bytes.len() < 16 || &bytes[0..4] != b"NES\x1A" {
         return false;
     }
+    // Numbers no header has room for correct nothing (v3.8.4; their low bits were written).
+    let entry = &GameDbEntry {
+        mapper: entry.mapper.filter(|&m| m <= MAX_MAPPER),
+        submapper: entry.submapper.filter(|&s| s <= MAX_SUBMAPPER),
+        ..entry.clone()
+    };
     let past_ines1 = entry.mapper.is_some_and(|m| m > 0xFF);
     let mut changed = past_ines1 && make_nes2(bytes);
     let mut is_nes2 = (bytes[7] & 0x0C) == 0x08;
@@ -1305,6 +1340,59 @@ mod tests {
         h[6] = ((mapper & 0x0F) as u8) << 4;
         h[7] = (mapper & 0xF0) as u8 | if nes2 { 0x08 } else { 0x00 };
         h
+    }
+
+    /// v3.8.4 — an editor starts from what is in force. This image's own header says mapper
+    /// 140 and the table 66, which the load withholds; shown in the editor, it went into the
+    /// player's entry with an edit of the title, and the next load ran the game as 66.
+    #[test]
+    fn an_editor_is_not_shown_what_the_load_withheld() {
+        let crc = 0x6BC6_5D7E;
+        let mut image = vec![0u8; 16 + 0x2_0000 + 0x8000];
+        image[..9].copy_from_slice(&[b'N', b'E', b'S', 0x1A, 8, 4, 0xC1, 0x88, 0]);
+        let nes = |image: &[u8]| rustynes_core::Nes::from_rom(image).unwrap();
+        let entry = entry_in_force(&nes(&image), crc).unwrap();
+        assert_eq!((entry.mapper, entry.submapper), (None, Some(0)));
+        assert_eq!(entry.region, Some(Region::Ntsc));
+        // Saved with another title, it leaves the header as it is.
+        let edited = GameDbEntry {
+            title: "mine".into(),
+            ..entry
+        };
+        let saved = parse_overlay_row(&serialize_row(&edited)).unwrap();
+        let before = image.clone();
+        apply_header_overrides(&mut image, &saved);
+        assert_eq!(image, before);
+        // An image the table did correct shows the correction.
+        image[6..8].copy_from_slice(&[0x21, 0x40]);
+        assert_eq!(entry_in_force(&nes(&image), crc).unwrap().mapper, Some(66));
+    }
+
+    /// v3.8.4 — a mapper or submapper no header has room for corrects nothing, and its row
+    /// stays in the file for the player to mend.
+    #[test]
+    fn numbers_past_the_header_s_room_are_refused() {
+        let row = |mapper: u32, sub: u32| format!("12345678, , {mapper}, {sub}, , , , , , \"t\"");
+        assert!(parse_overlay_row(&row(4095, 15)).is_some());
+        for (mapper, sub) in [(4096, 0), (1, 16), (65_535, 255)] {
+            let line = row(mapper, sub);
+            assert!(parse_overlay_row(&line).is_none(), "{line}");
+            assert!(overlay_text(&[], &line).contains(&line), "kept");
+        }
+        let header = [
+            b'N', b'E', b'S', 0x1A, 2, 1, 0x10, 0x08, 0, 0, 0, 0, 0, 0, 0, 0,
+        ];
+        let mut bytes = header.to_vec();
+        let entry = GameDbEntry {
+            crc: 0,
+            region: None,
+            mapper: Some(4096),
+            submapper: Some(18),
+            mirroring: None,
+            title: String::new(),
+        };
+        assert!(!apply_header_overrides(&mut bytes, &entry));
+        assert_eq!(bytes, header);
     }
 
     #[test]
