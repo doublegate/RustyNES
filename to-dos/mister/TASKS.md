@@ -480,7 +480,7 @@ something as blocked, check the blocker applies to the WHOLE item.**
       A SuperStation One is in hand as of v2.6.21, so box 19 is actionable for
       the first time. **The tally quoted here was stale by two**: it said 19
       ticked / 11 unticked from the v2.6.14 audit, and the live list is
-      **21 ticked / 9 unticked** — `.srf` ticked at v2.6.19 and the release
+      **21 ticked / 11 unticked** — `.srf` ticked at v2.6.19 and the release
       artifact at v2.6.15. Re-measure it rather than quoting this line; every
       unticked box carries a named verdict and a gate
       (`contribution_checklist_audit.rs`) keeps it that way.
@@ -699,7 +699,7 @@ sibling's `CHANGELOG.md` `[3.7.4]` has the detail.
       (`T-MISTER-NMI-VBL-EDGE` closed).
 - [x] **AM-4** the FDS DRAM-refresh watchdog (sibling #84;
       `T-MISTER-FDS-WATCHDOG`).
-- [~] **KI-1** mitigation (sibling #84,
+- [x] **KI-1** mitigation (sibling #84,
       `T-MISTER-SAVE-XFER-ACROSS-LOAD`'s simulation half): from the next
       cartridge's mount, `save_ctl` requests no further block of a battery
       transfer, withdraws a request the HPS has not taken, lets a block in
@@ -707,7 +707,7 @@ sibling's `CHANGELOG.md` `[3.7.4]` has the detail.
       write-back as well as a load, where the plan's KI-1 row proposed letting
       a write-back finish. **Maintainer decision (2026-12-14):** v3.7.4
       ships this cancel-both behaviour as a known issue, and the fix comes
-      with the next sibling RTL change (below). Confirming the ordering with
+      with the next sibling RTL change (below: closed 2026-12-20, it would do harm). Confirming the ordering with
       `Main_MiSTer` on a board stays hardware-blocked.
 - [x] **Wave 4 integration** (sibling #88): pin `80d0862e`, 303 stems /
       1,404 artifacts, ladders 361 / 0 / 4 and 438 / 0 / 11, seed 4 staged;

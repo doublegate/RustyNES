@@ -396,8 +396,10 @@ FE-11, which the v3.1 → v4.0 line plan does not schedule:
   (`crates/rustynes-gamedb`, vendored from TetaNES) is CRC32-keyed, while the
   Vs. System database (`crates/rustynes-core/src/vs_db.rs`) and save-state
   naming key on SHA-256;
-- the **region override is still open**: no desktop, mobile or libretro
-  frontend overrides the region the header declares.
+- the **region override exists on the desktop, and only there**: the ROM Database
+  window saves a region for a game, and a `<rom>.json` beside the ROM can name one;
+  either rewrites the header at the next load. Still open is a setting that is easy to
+  find, with the warning below. No mobile or libretro frontend overrides the region.
 
 - **CRC32 vs. SHA-256 for ROM identification.** We use SHA-256 for save state directory naming (lower collision risk). For ROM compatibility databases, CRC32 is the community standard; we may add it as a secondary key.
 - **Region override.** Some users want to play PAL versions of NTSC games at NTSC speed. Plan: expose a region override in the settings UI; warn that this may break timing-sensitive ROMs.

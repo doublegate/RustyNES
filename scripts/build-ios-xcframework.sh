@@ -61,7 +61,7 @@ mkdir -p "${BUILD_DIR}"
 SIM_LIB="${BUILD_DIR}/${LIB}"
 lipo -create "${SIM_ARM_LIB}" "${SIM_X86_LIB}" -output "${SIM_LIB}"
 
-echo "==> Generating Swift bindings from the device archive (UniFFI 0.31)"
+echo "==> Generating Swift bindings from the device archive"
 # UniFFI's library mode reads the metadata baked into the staticlib and emits the
 # Swift surface + the FFI C header + the modulemap. Generated from the device .a;
 # the surface is ABI-identical across slices.

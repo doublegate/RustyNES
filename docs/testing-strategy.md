@@ -61,7 +61,7 @@ A ROM that reports on the screen has a runner of its own (`run_nes_screen`, `run
 
 | Category | ROMs | Pass target |
 |----------|------|-------------|
-| CPU instruction | `instr_test_v5/*` (16 sub-ROMs) | All |
+| CPU instruction | `instr_test_v5/*` (16 sub-ROMs, and two images that hold them all or the official ones) | All |
 | CPU reset/power | `cpu_reset` (2) | Both, with the reset they ask for (v3.8.3); the power-on register dump besides |
 | CPU timing | `cpu_timing_test6`, `instr_timing` (2) | **`instr_timing` closed (Phase 7 T-71-003):** both sub-ROMs strict-pass on the full `Nes` |
 | CPU branches | `branch_timing_tests/*` (3) | All |
@@ -69,7 +69,7 @@ A ROM that reports on the screen has a runner of its own (`run_nes_screen`, `run
 | CPU dummy reads/writes | `cpu_dummy_reads`, `cpu_dummy_writes_*`, `instr_misc` (5) | **`instr_misc` closed (Phase 7 T-71-003):** all 5 strict-pass on the full `Nes` (incl. `04-dummy_reads_apu`) |
 | PPU VBL/NMI | `ppu_vbl_nmi/*` (10) | All |
 | PPU open bus | `ppu_open_bus` | Pass |
-| PPU sprite | `sprite_overflow_tests/*` (5), `sprite_hit_tests_2005.10.05/*` (10), `ppu_sprite_hit/*`, `oam_read`, `oam_stress` | All |
+| PPU sprite | `sprite_overflow_tests/*` (5), `sprite_hit_tests_2005.10.05/*` (11), `ppu_sprite_hit/*`, `oam_read`, `oam_stress` | All |
 | APU | `apu_test/*` (8), `apu_mixer/*` (4) | All |
 | APU PAL (v2.1.5) | `pal_apu_tests/*` (10, forced PAL, on-screen verdict via `run_nes_screen`) | 10/10 strict-pass: `01`/`02`/`03` (region-independent length/table/IRQ-flag) + `04`-`08` (PAL frame-counter-timing, passing since the v2.1.5 region-gated PAL step positions) + `10`/`11` (length halt/reload timing, passing since the v2.1.5 deferred halt/reload write-ordering fix in `length.rs`). Corrects a prior `$6000` false oracle (these NROM ROMs have no PRG-RAM). NTSC byte-identity preserved. Documented in `docs/apu-2a03.md` + `docs/accuracy-ledger.md` |
 | APU NTSC (v2.6.2) | `blargg_apu_2005.07.30/*` (11, on-screen **numeric result code** via `run_nes_result_code`) | 11/11 strict-pass. **The verdict was read wrongly twice before this.** (1) The suite asserted `$6000 == 0` through `run_nes_blargg`; these NROM ROMs have no PRG-RAM, so `$6000` reads `0` forever and `0` is blargg's *success* code — eleven vacuous assertions, the same false oracle corrected for the PAL half in v2.1.5 and never migrated here. (2) `run_nes_screen` is also wrong for this corpus: these ROMs never print `PASSED`/`FAILED`, so it gives no verdict for any of the eleven while the screen reads `$01`. Their `tests.txt` states the convention — *"a result code of 1 always indicates that all tests were passed"*. Demonstrated to fail: half-frame 14913→14914 caught by 2 ROMs, frame IRQ 29828→29827 by 7; the quarter clock is **not** caught and `tests.txt` says why (the corpus does not test envelope, sweep or linear-counter clocking). `the_6000_runner_refuses_this_corpus` pins reason (1) executably |
@@ -264,7 +264,9 @@ fails if any job it aggregates failed):
   `full`, `rustynes-core` and `rustynes-ppu` with `debug-hooks,hd-pack`,
   `rustynes-apu` with `debug-hooks`, `rustynes-script` with
   `script-ipc,script-sqlite`.
-- **Test ROMs:** `cargo test --workspace --features test-roms` in release mode.
+- **Test ROMs:** the two packages that have the feature, in release mode: `cargo test --release
+  -p rustynes-test-harness -p rustynes-mappers --features
+  rustynes-test-harness/test-roms,rustynes-mappers/test-roms`.
 - **Fuzz:** see Layer 5.
 - **Coverage (since v2.9.4):** `python3 scripts/ci/coverage.py --fail-under-lines 70`,
   which measures what `cargo llvm-cov --workspace --lib` does. The scope is the workspace's **lib tests only**; the
@@ -325,7 +327,7 @@ coverage checklist rather than the current repository contents. Gap status
 (Phase 7 / v1.5.0):
 
 - `instr_misc` (5) and `instr_timing` (2) — **CLOSED (T-71-003):** vendored
-  (blargg PD) and strict-passing on the full `Nes`.
+  (no licence stated, see `tests/roms/LICENSES.md`) and strict-passing on the full `Nes`.
 - `cpu_reset` (2) — **CLOSED (T-71-002, v3.8.3):** both pass their full protocol.
 - `vrc24test` — **REPLACED (T-71-005):** the original forum attachment link is
   permanently rotted (auth-walled; no mirror). Replaced by in-tree VRC2/VRC4
