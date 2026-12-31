@@ -2149,6 +2149,11 @@ the default (no-device) input path stays byte-identical:
   `app.rs` key-event hunk that feeds `family_keyboard_positions` into the
   matrix, and the panel's rendering (manual check: rebind a keyboard position
   with Family BASIC selected and type the key in BASIC).
+- **The Vs. System's light gun (v3.8.4).** In a Vs. System game "Zapper" means the cabinet's
+  own gun, and a game whose header asks for it gets it without a choice (`emu::device_for`);
+  the mouse aims, the left button shoots, and the status line says so (`app::vs_notice`). It
+  shares everything below with the Zapper; its report is in
+  [`input-devices.md`](input-devices.md#the-vs-systems-light-gun-v384).
 - **Zapper light-timing.** The photodiode now integrates a **3×3 aperture**
   (field-of-view) around the aim point rather than a single pixel, asserting
   light only when ≥2 pixels cross the luma threshold (`ZAPPER_APERTURE_*`). This
