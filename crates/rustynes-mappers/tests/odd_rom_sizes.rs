@@ -7,10 +7,11 @@
 //! runs off the end of such a chip: a panic in the first frame (v3.8.4; 30 mapper and size
 //! pairs did it, the reset vector among the reads).
 //!
-//! The rule is made in one place, [`rustynes_mappers::parse`] (`fit_rom_to_bus`), and this
-//! sweep is what holds it: every mapper number, with many sizes of both chips, driven through
-//! register writes and reads over the whole of both buses. A board may refuse an image; it
-//! may not panic, and a chip it accepts has to be mirrored, not padded.
+//! [`rustynes_mappers::parse`] fills the chip up for the boards that need it (`least_rom`), and
+//! this sweep is what finds one that is missing there: every mapper number, with many sizes of
+//! both chips, driven through register writes and reads over the whole of both buses. A board
+//! may refuse an image; it may not panic. That the others are left alone is in
+//! `small_rom_banks.rs`.
 
 // Byte and address patterns: keeping the low bits is the intent.
 #![allow(clippy::cast_possible_truncation)]
@@ -205,7 +206,10 @@ fn no_board_reads_past_a_small_rom() {
                     i % 7,
                     size_of(p),
                     size_of(c),
-                    e.downcast_ref::<String>().map_or("", String::as_str)
+                    e.downcast_ref::<String>()
+                        .map(String::as_str)
+                        .or_else(|| e.downcast_ref::<&str>().copied())
+                        .unwrap_or("")
                 )),
             }
         }

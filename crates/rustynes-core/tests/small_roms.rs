@@ -48,7 +48,7 @@ fn a_console_runs_a_rom_smaller_than_its_bank() {
             ran += 1;
         }
     }
-    assert!(ran > 300, "the images must run: {ran}");
+    assert!(ran > 200, "the images must run: {ran}");
 }
 
 /// The chip answers over the whole window: 8 KiB of PRG-ROM is the same at `$8000`, `$A000`,

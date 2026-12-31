@@ -1382,8 +1382,7 @@ mod tests {
             assert_eq!(m.ppu_read(0x0FFF), 0x77, "mapper {mapper}");
             assert_eq!(m.ppu_read(0x1FFF), 0x77, "mapper {mapper}");
             assert_eq!(m.ppu_peek(0x1FFF), 0x77, "mapper {mapper}");
-            // `parse` fills the 8 KiB window with the chip (v3.8.4): the second copy.
-            assert_eq!(m.chr_phys(0x1FFF), Some(0x1FFF), "mapper {mapper}");
+            assert_eq!(m.chr_phys(0x1FFF), Some(0x0FFF), "mapper {mapper}");
         }
     }
 }
