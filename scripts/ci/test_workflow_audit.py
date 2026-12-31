@@ -142,6 +142,38 @@ class Downloads(unittest.TestCase):
                      f"tar -xf a\n{check}", f"chmod +x a && ./a\n{check}"):  # fmt: skip
             self.assertEqual(self.found(fetch + deaf), 1, deaf)
 
+    def test_every_way_to_go_on_after_an_error(self) -> None:
+        fetch, check = "curl -o a https://x/a\n", 'echo "$SUM  a" | sha256sum -c -'
+        for off in ("set +e", "set +eu", "set +ue", "set -u +e", "set +o errexit", "set +e; true", "cd x && set +ex"):
+            self.assertEqual(self.found(f"{off}\n{fetch}{check}"), 1, off)
+            self.assertEqual(self.found(f"{fetch}{off}\n{check}"), 1, off)
+        for on in ("set -e", "set +x", "set +u", "set +o pipefail", "set -euo pipefail", "offset +e"):
+            self.assertEqual(self.found(f"{on}\n{fetch}{check}"), 0, on)
+
+    def test_a_line_of_several_commands(self) -> None:
+        fetch, check = "curl -o {0} https://x/{0}", 'echo "$SUM  {0}" | sha256sum -c -'
+        a, b = fetch.format("a"), fetch.format("b")
+        for line, want in (
+            (f"{a} && tar -xf a\n{check.format('a')}", 1),
+            (f"{a}; tar -xf a\n{check.format('a')}", 1),
+            (f"{a} && {check.format('a')}\ntar -xf a", 0),
+            (f"{a} && {check.format('a')} || true", 1),
+            (f"{a} && {b}\n{check.format('a')}", 1),
+            (f"{a} && {b}\n{check.format('a')}\n{check.format('b')}", 0),
+            (f"curl -H 'x: 1; y && z' -o a https://x/a\n{check.format('a')}", 0),
+            (f"{a} || {{ echo no; exit 1; }}\n{check.format('a')}", 0),
+        ):
+            self.assertEqual(self.found(line), want, line)
+
+    def test_the_helpers_of_an_action_are_read(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            helper = Path(tmp) / ".github/actions/x/lib/fetch.sh"
+            helper.parent.mkdir(parents=True)
+            helper.write_text("curl -o a https://x/a\n")
+            found = audit.script_downloads(Path(tmp), set())
+            self.assertEqual(len(found), 1)
+            self.assertIn("actions/x/lib/fetch.sh", found[0])
+
     def test_a_variable_has_two_spellings(self) -> None:
         fetch, check = 'curl -o "$f" https://x/a\n', 'echo "$SUM  {0}" | sha256sum -c -'
         self.assertEqual(self.found(fetch + 'tar -xf "${f}"\n' + check.format("$f")), 1)
@@ -526,6 +558,15 @@ class RunGates(unittest.TestCase):
         saw = self.run_gates("test-frame-colours")
         self.assertIn("RUSTYNES_REQUIRE_GPU=1\n", saw)
         self.assertRegex(saw, r"(?m)^HOME=.*rustynes-test-home\.")
+
+
+class FilterLists(unittest.TestCase):
+    def test_an_alias_names_an_anchor_and_no_key(self) -> None:
+        text = "      one: &two\n        - 'a'\n      two:\n        - 'b'\n      three:\n        - *two\n        - 'c'\n"
+        self.assertEqual(audit.filter_list(text, "three"), ["c", "a"])
+        self.assertEqual(audit.filter_list(text, "two"), ["b"])
+        with self.assertRaises(ValueError):
+            audit.filter_list(text.replace("*two", "*one"), "three")
 
 
 class Tree(unittest.TestCase):

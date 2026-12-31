@@ -199,6 +199,20 @@ def checked_file(line: str) -> str | None:
 MESSAGE = re.compile(r"""echo ("([^"`$\\]|\\.|\$(?!\())*"|'[^']*')( >&2)?""")
 
 
+# `set +e` in any spelling: the shell goes on after a command that failed.
+GOES_ON = re.compile(r"(?<![\w-])set (?:[^;&|]* )?\+(?:[a-z]*e[a-z]*|o errexit)(?!\w)")
+
+
+def commands(line: str) -> list[tuple[str, str]]:
+    """The commands of a line that `&&`, `||` or `;` divide, each with all that follows it."""
+    found, rest = [], line
+    while rest:
+        m = re.match(r"""((?:"(?:[^"\\]|\\.)*"|'[^']*'|\\.|(?!&&|\|\||;).)*)(?:&&|\|\||;)?""", rest)
+        rest = rest[m.end() :].strip()
+        found.append((m[1].strip(), rest))
+    return found
+
+
 def downloads_in(blocks: list[tuple[int, str]]) -> list[tuple[int, str]]:
     """What the scripts of one machine fetch and do not check: (line, why)."""
     found: list[tuple[int, str]] = []
@@ -215,17 +229,19 @@ def downloads_in(blocks: list[tuple[int, str]]) -> list[tuple[int, str]]:
             trunk_tools |= bool(re.fullmatch(r"bash \.github/scripts/install-trunk-tools\.sh", line))
             if re.search(r"\btrunk\b[^|;&]*\s(build|serve|watch)\b", line) and not trunk_tools:
                 bad("trunk fetches two tools; run install-trunk-tools.sh before it, in this job", line)
-            if re.search(r"\b(curl|wget)\b", line):
-                file = fetched_file(line)
-                if re.search(r"\|\s*(sudo\s+)?(tar|bash|zsh|sh|python3?|perl|ruby|node|gunzip|unzip|xz)\b", line):
+            for command, rest in commands(line):
+                if not re.search(r"\b(curl|wget)\b", command):
+                    continue
+                file = fetched_file(command)
+                if re.search(r"\|\s*(sudo\s+)?(tar|bash|zsh|sh|python3?|perl|ruby|node|gunzip|unzip|xz)\b", command):
                     bad("unpacked or run as it arrives, unchecked", line)
-                elif not file or "set +e" in lines[:at]:
+                elif not file or any(map(GOES_ON.search, lines[:at])):
                     bad("no checksum of the file it writes", line)
                 else:
                     # The next line that names the file has to be its check.
                     named = re.compile(rf"(?<![\w./$-]){re.escape(file)}(?![\w./-])")
-                    use = next((x for x in lines[at + 1 :] if named.search(x) or checked_file(x) == file), "")
-                    if checked_file(use) != file or "set +e" in lines[at:]:
+                    use = next((x for x in [rest, *lines[at + 1 :]] if named.search(x) or checked_file(x) == file), "")
+                    if checked_file(use) != file or any(map(GOES_ON.search, lines[at:])):
                         bad("no checksum of the file it writes, before the file is used", line)
             for pattern, why in FETCHERS:
                 if re.search(pattern, line):
@@ -324,14 +340,19 @@ def glob_regex(pattern: str) -> re.Pattern[str]:
 
 def filter_list(text: str, key: str) -> list[str]:
     """The patterns under `key:` in one of ci.yml's paths-filter lists, `*shared`'s with them."""
-    m = re.search(rf"^( +){re.escape(key)}:[ ]*(?:&\w+)?\n((?:\1 +[^\n]*\n)+)", text, re.M)
+    return patterns_at(text, rf"{re.escape(key)}:[ ]*(?:&\w+)?", key)
+
+
+def patterns_at(text: str, head: str, key: str) -> list[str]:
+    """The patterns under the line `head`, and under the anchors that they name."""
+    m = re.search(rf"^( +){head}[ ]*\n((?:\1 +[^\n]*\n)+)", text, re.M)
     if not m:
-        raise ValueError(f"no filter list `{key}:`")
+        raise ValueError(f"no filter list `{key}`")
     patterns = re.findall(r"^\s*- '([^']+)'\s*$", m[2], re.M)
     for alias in re.findall(r"^\s*- \*(\w+)\s*$", m[2], re.M):
-        patterns += filter_list(text, alias)
+        patterns += patterns_at(text, rf"[\w-]+:[ ]*&{alias}", f"&{alias}")
     if not patterns:
-        raise ValueError(f"filter list `{key}:` is empty")
+        raise ValueError(f"filter list `{key}` is empty")
     return patterns
 
 
@@ -749,6 +770,17 @@ def lost_failures(name: str, text: str) -> list[str]:
     ]
 
 
+def script_downloads(root: Path, run: set[str]) -> list[str]:
+    """What the shell scripts fetch: those of .github, an action's helpers with them, and
+    those that a workflow or an action runs, one level deep."""
+    own = (root / ".github").glob
+    found = []
+    for path in sorted({*own("scripts/*.sh"), *own("actions/**/*.sh"), *(root / f for f in run if f.endswith(".sh"))}):
+        script, name = path.read_text(encoding="utf-8"), str(path.relative_to(root))
+        found += [f"download: {name}: {why}" for _, why in downloads_in([(1, script)])]
+    return found
+
+
 def audit(root: Path) -> list[str]:
     found: list[str] = []
     workflows = sorted((root / ".github").glob("workflows/*.yml"))
@@ -761,11 +793,8 @@ def audit(root: Path) -> list[str]:
         found += downloads(name, text) + moving_actions(name, text)
         if path in workflows:
             found += trigger_paths(name, text, root) + deploy_refs(name, text)
-    # And the scripts they run, one level deep.
     run = set().union(*(used_files(p.read_text(encoding="utf-8"), root) for p in [*workflows, *actions]))
-    for path in sorted({*(root / ".github").glob("scripts/*.sh"), *(root / f for f in run if f.endswith(".sh"))}):
-        script, name = path.read_text(encoding="utf-8"), str(path.relative_to(root))
-        found += [f"download: {name}: {why}" for _, why in downloads_in([(1, script)])]
+    found += script_downloads(root, run)
     for path in sorted([*root.glob("scripts/**/*selftest*.sh"), *root.glob(".github/**/*selftest*.sh")]):
         found += lost_failures(str(path.relative_to(root)), path.read_text(encoding="utf-8"))
     ci = (root / ".github/workflows/ci.yml").read_text(encoding="utf-8")
