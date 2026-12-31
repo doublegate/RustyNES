@@ -432,6 +432,15 @@ class FetchTest(unittest.TestCase):
         with self.assertRaisesRegex(dl.StopFetching, "redirects to an address"):
             dl.fetch(self.URL)
 
+    def test_another_fault_of_an_answer_is_not_called_a_redirect(self) -> None:
+        class Opener:
+            @staticmethod
+            def open(req, timeout):  # noqa: ANN001, ANN205
+                raise ValueError("a header that cannot be read")
+
+        dl._opener = Opener
+        self.assertEqual(dl.fetch(self.URL), (0, b""))
+
     def test_only_page_addresses_are_requested(self) -> None:
         base = dl.NESDEV_BASE
         for url in (

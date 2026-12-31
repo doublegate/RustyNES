@@ -109,8 +109,11 @@ pub fn dump_frame_if_requested(corpus: &str, rom_label: &str, frame_label: &str,
     if std::env::var_os("RUSTYNES_DUMP_FRAMES").is_none() {
         return;
     }
-    let root = std::env::var("RUSTYNES_DUMP_DIR").map_or_else(
-        |_| std::env::temp_dir().join("rustynes-baseline-screenshots"),
+    let named = std::env::var("RUSTYNES_DUMP_DIR")
+        .ok()
+        .filter(|dir| !dir.is_empty());
+    let root = named.map_or_else(
+        || std::env::temp_dir().join("rustynes-baseline-screenshots"),
         Into::into,
     );
     let dir = root.join(corpus);

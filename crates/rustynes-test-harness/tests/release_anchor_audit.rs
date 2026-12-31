@@ -395,6 +395,8 @@ fn chain_verdicts(text: &str, previous: &str) -> Vec<(String, bool)> {
     // Each chain in the document, not merely the first: `ROADMAP.md` carries
     // two, and the v2.6.10 drift reached BOTH. Checking one would have
     // reported the file fixed while half of it still skipped v2.6.9.
+    // A Windows checkout ends a paragraph with `\r\n\r\n`.
+    let text = &text.replace("\r\n", "\n");
     let mut from = 0usize;
     let mut verdicts = Vec::new();
     let mut first = true;
@@ -1089,10 +1091,14 @@ fn every_chain_of_a_document_is_read_and_versions_are_numbers() {
                The current release is v3.10.1. Built on **v3.9.0**.\n\n\
                Before that: Built on **v3.8.0**.\n";
     assert_eq!(verdicts(two, "3.10.0"), ["3.10.0 true", "3.9.0 false"]);
+    let windows = two.replace('\n', "\r\n");
+    assert_eq!(verdicts(&windows, "3.10.0"), ["3.10.0 true", "3.9.0 false"]);
     let late = "Built on **v3.9.0**.\n\nThe current release\n\nBuilt on **v3.10.0**.";
     assert_eq!(verdicts(late, "3.9.0"), ["3.9.0 true", "3.10.0 false"]);
     let history = "Built on **v3.10.0**.\n\nThe current release\n\nBuilt on **v3.9.0**.";
     assert_eq!(verdicts(history, "3.10.0"), ["3.10.0 true"]);
+    let windows = history.replace('\n', "\r\n");
+    assert_eq!(verdicts(&windows, "3.10.0"), ["3.10.0 true"]);
 }
 
 /// A release-line chain must not SKIP a release.

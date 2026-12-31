@@ -68,14 +68,19 @@ cat >"$tmp/stub/cargo" <<'STUB'
 #!/usr/bin/env bash
 [[ " $* " == *" --locked "* && " $* " == *" --message-format=json"* ]] || exit 2
 echo '{"reason":"compiler-artifact","target":{"name":"rustynes","kind":["lib"]},"executable":null,"fresh":false}'
+# Another program of the same build, after ours, is not the one.
 [[ -z ${STUB_BINARY:-} ]] ||
-  echo '{"reason":"compiler-artifact","target":{"name":"rustynes","kind":["bin"]},"executable":"'"$STUB_BINARY"'","fresh":false}'
+  echo '{"reason":"compiler-artifact","target":{"name":"rustynes","kind":["bin"]},"executable":"'"${STUB_BINARY//\\/\\\\}"'","fresh":false}'
+echo '{"reason":"compiler-artifact","target":{"name":"other","kind":["bin"]},"executable":"/bin/false","fresh":false}'
 echo '{"reason":"build-finished","success":true}'
 STUB
 chmod +x "$tmp/stub/cargo"
 : >"$tmp/output"
 expect "the build says where the program is" 0 "built $tmp/rustynes" build \
   PATH="$tmp/stub:$PATH" GITHUB_OUTPUT="$tmp/output" STUB_BINARY="$tmp/rustynes" RUSTYNES_BIN=/bin/false
+ln -s rustynes "$tmp/a\\b"
+expect "a path that JSON writes another way" 0 "built $tmp/a\\b" build \
+  PATH="$tmp/stub:$PATH" GITHUB_OUTPUT=/dev/null STUB_BINARY="$tmp/a\\b"
 expect "a build without a program" 1 "named no program" build \
   PATH="$tmp/stub:$PATH" GITHUB_OUTPUT=/dev/null
 [[ $(cat "$tmp/output") == "binary=$tmp/rustynes" ]] || {

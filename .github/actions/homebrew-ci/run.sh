@@ -124,7 +124,8 @@ build() {
   local said binary
   said=$(cargo build --release --locked -p rustynes-frontend --features scripting --bin rustynes \
     --message-format=json-render-diagnostics)
-  binary=$(sed -n 's/^{"reason":"compiler-artifact".*"executable":"\([^"\\]*\)".*/\1/p' <<<"$said" | tail -n 1)
+  binary=$(jq -r 'select(.reason == "compiler-artifact" and .target.name == "rustynes"
+    and .target.kind == ["bin"]) | .executable // empty' <<<"$said") || fail "cargo's report cannot be read (jq)"
   [[ -n $binary && -x $binary ]] || fail "cargo named no program it built"
   echo "binary=$binary" >>"${GITHUB_OUTPUT:?}"
   echo "built $binary"

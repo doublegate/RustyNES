@@ -138,7 +138,7 @@ def newest_tag() -> str:
     """The newest release before HEAD. HEAD itself can be one: the check is run again after
     a release, and until v3.8.4 it then compared the release with itself."""
     match = ("--match", "v[0-9]*", "--exclude", "*-*")
-    at_head = git("tag", "--points-at", "HEAD", "--list", "v[0-9]*").split()
+    at_head = [t for t in git("tag", "--points-at", "HEAD", "--list", "v[0-9]*").split() if "-" not in t]
     try:
         return git("describe", "--tags", "--abbrev=0", *match, "HEAD^" if at_head else "HEAD").strip()
     except NotCompared as e:

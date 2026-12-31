@@ -30,6 +30,7 @@ if [[ "${1:-}" == --used ]]; then
   echo "trunk used the two checked tools and fetched none"
   exit 0
 fi
+[[ $# -eq 0 ]] || { echo "usage: install-trunk-tools.sh [--used]" >&2; exit 2; }
 
 pinned() {
   sed -n "s/^$1 = \"\\([^\"]*\\)\"\$/\\1/p" "$root/crates/rustynes-frontend/web/Trunk.toml"

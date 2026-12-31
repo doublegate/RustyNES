@@ -410,6 +410,11 @@ def _has_class(html: str, name: str) -> bool:
     return finder.found
 
 
+def _files(folder: Path, pattern: str) -> list[Path]:
+    """The files under it with such a name; a folder can have one too."""
+    return sorted(p for p in folder.rglob(pattern) if p.is_file())
+
+
 def third_party_assets(site: Path) -> list[str]:
     """Every asset a built page would fetch from another host, as ``page: host``.
 
@@ -420,22 +425,22 @@ def third_party_assets(site: Path) -> list[str]:
     `<a href>` to another site is a link, not an asset, and is not reported.
     """
     found = []
-    for page in sorted(site.rglob("*.html")):
+    for page in _files(site, "*.html"):
         finder = _AssetFinder()
         finder.feed(page.read_text(encoding="utf-8", errors="replace"))
         finder.close()
         found += [f"{page.relative_to(site).as_posix()}: {host}" for host in finder.hosts]
-    for sheet in sorted(site.rglob("*.css")):
+    for sheet in _files(site, "*.css"):
         hosts = _css_hosts(sheet.read_text(encoding="utf-8", errors="replace"))
         found += [f"{sheet.relative_to(site).as_posix()}: {host}" for host in hosts]
-    scripts = (site / "assets" / "javascripts").rglob("*")
-    for script in sorted(p for p in scripts if p.suffix in (".js", ".mjs") and p.is_file()):
+    scripts = _files(site / "assets" / "javascripts", "*")
+    for script in (p for p in scripts if p.suffix in (".js", ".mjs")):
         if _REMOTE_MERMAID.search(script.read_text(encoding="utf-8", errors="replace")):
             found.append(f"{script.relative_to(site).as_posix()}: Mermaid not self-hosted")
-    bundles = sorted((site / "assets" / "javascripts").glob("bundle.*.js"))
+    bundles = [p for p in scripts if re.fullmatch(r"bundle\..*\.js", p.name)]
     if not bundles and any(
         'class="mermaid"' in p.read_text(encoding="utf-8", errors="replace")
-        for p in site.rglob("*.html")
+        for p in _files(site, "*.html")
     ):
         found.append("assets/javascripts: no theme bundle found to check Mermaid in")
     # The theme bundle also loads GLightbox from unpkg.com at run time, on any
@@ -445,7 +450,7 @@ def third_party_assets(site: Path) -> list[str]:
     # was switched on, and the fetch would not show in any page's HTML.
     lightbox = [
         p.relative_to(site).as_posix()
-        for p in sorted(site.rglob("*.html"))
+        for p in _files(site, "*.html")
         if _has_class(p.read_text(encoding="utf-8", errors="replace"), "glightbox")
     ]
     for bundle in bundles:

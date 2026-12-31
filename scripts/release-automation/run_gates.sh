@@ -70,7 +70,7 @@ while IFS= read -r name; do
   case "$name" in RUSTYNES_COVERAGE_JOBS|RUSTYNES_FDS_BIOS|RUSTYNES_DAP_FIXTURES) continue ;; esac
   echo "run_gates.sh: $name is set, and is left out of the gates"
   unset "$name"
-done < <(compgen -e | grep -E '^(RUSTYNES|INSTA|PROPTEST|WASM_OPT|WASM_BENCH)' || true)
+done < <(compgen -e | grep -E '^(RUSTYNES|INSTA|PROPTEST|WASM)' || true)
 export INSTA_UPDATE=no
 
 failed=0
@@ -81,7 +81,7 @@ gate() {
   local t0=$SECONDS
   # `cargo test`, also behind `env NAME=VALUE...`, whose settings go in with it.
   local words=("$@")
-  while [ "${words[0]:-}" = env ] || [[ "${words[0]:-}" =~ ^[A-Z_]+= ]]; do words=("${words[@]:1}"); done
+  while [ "${words[0]:-}" = env ] || [[ "${words[0]:-}" =~ ^[A-Za-z_][A-Za-z0-9_]*= ]]; do words=("${words[@]:1}"); done
   if [ "${words[0]:-} ${words[1]:-}" = "cargo test" ]; then
     set -- env "RUNNER_TEMP=$log_dir" bash scripts/ci/isolated-home.sh "$@"
   fi

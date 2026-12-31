@@ -132,6 +132,10 @@ class ApiCompat(unittest.TestCase):
                 if tag == "v1.0.0":
                     with self.assertRaises(api.NotCompared):
                         api.newest_tag()
+                if tag == "v1.0.1-rc1":  # a candidate is no release, so HEAD itself is asked
+                    with mock.patch.object(api, "git", wraps=api.git) as asked:
+                        self.assertEqual(api.newest_tag(), "v1.0.0")
+                    self.assertEqual(asked.call_args.args[-1], "HEAD")
                 if tag == "v1.0.1":
                     self.assertEqual(api.newest_tag(), "v1.0.0")
             self.assertEqual(api.newest_tag(), "v1.0.1")
