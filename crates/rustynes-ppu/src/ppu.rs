@@ -3263,6 +3263,12 @@ impl Ppu {
         self.scanline
     }
 
+    /// The region this PPU was built for, or that its last loaded state is of (v3.8.4).
+    #[must_use]
+    pub const fn region(&self) -> PpuRegion {
+        self.region
+    }
+
     /// Current frame counter.
     #[must_use]
     pub const fn frame(&self) -> u64 {

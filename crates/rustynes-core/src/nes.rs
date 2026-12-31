@@ -3338,7 +3338,7 @@ impl Nes {
         // Nor what the debugger knows of the picture being drawn (v3.8.3).
         #[cfg(feature = "debug-hooks")]
         let marks = self.bus.ppu.drawing_marks();
-        let applied = self.apply_snapshot(data);
+        let applied = self.apply_snapshot(data, SystemBus::RESTORED_CLOCK_MAX);
         if applied.is_err() {
             // Our own fresh snapshot always restores (the round-trip
             // invariant every save-state test pins); if it somehow did not,
@@ -3352,7 +3352,7 @@ impl Nes {
             // overflowed to NaN, after which this backup's own APU section was
             // refused part-way through the rollback. The validator now bounds
             // that state, so the backup is again a state the core produced.
-            let rolled_back = self.apply_snapshot(&backup);
+            let rolled_back = self.apply_snapshot(&backup, SystemBus::RUNNING_CLOCK_MAX);
             debug_assert!(
                 rolled_back.is_ok(),
                 "rolling back to this core's own snapshot failed: {rolled_back:?}"
@@ -3528,8 +3528,8 @@ impl Nes {
     /// The mutating stages of a restore: the bus sections, then the CPU
     /// section, then the cross-section clock check. Not atomic by itself; see
     /// the backup in [`Self::restore_inner`], which both public restore paths
-    /// go through.
-    fn apply_snapshot(&mut self, data: &[u8]) -> Result<(), SnapshotError> {
+    /// go through. `clock_max` is the highest master clock taken.
+    fn apply_snapshot(&mut self, data: &[u8], clock_max: u64) -> Result<(), SnapshotError> {
         // Restore bus first — it consumes BUS / PPU / APU / MAP sections.
         // `restore_sections`, not the transactional `SystemBus::restore`:
         // `restore_inner` already backs up and rolls back the whole machine.
@@ -3562,7 +3562,8 @@ impl Nes {
         // v2.7.0 -- the one cross-section invariant: the CPU's master clock and
         // the bus's PPU clock must be close enough that the next catch-up
         // terminates (see `SystemBus::check_restored_clocks`).
-        self.bus.check_restored_clocks(self.cpu.master_clock())?;
+        self.bus
+            .check_restored_clocks(self.cpu.master_clock(), clock_max)?;
         Ok(())
     }
 
@@ -4886,6 +4887,11 @@ mod tests {
                 fresh.run_frame();
                 fresh.run_frame();
                 assert!(fresh.frame() > f, "{label}: the PPU stopped");
+                // And a refused load after that leaves it as it was (v3.8.4: from the
+                // ceiling the machine's own state was refused too).
+                let before = fresh.snapshot();
+                assert!(fresh.restore(&blob[..blob.len() - 9]).is_err());
+                assert!(fresh.snapshot() == before, "{label}: changed");
             }
         }
     }

@@ -203,3 +203,88 @@ fn a_cabinet_s_step_back_brings_the_colour_indices_too() {
     assert!(dual.rewind_step_back() && dual.rewind_step_back());
     assert_eq!(pictures(&dual), then);
 }
+
+/// v3.8.4: a state taken anywhere in a line whose sprites are being looked for loads again:
+/// the decoder's check of the evaluation's place knows every one a console stands at.
+#[test]
+fn a_state_inside_the_sprite_evaluation_loads() {
+    let mut image = rom();
+    // LDA #$1E / STA $2001 / JMP $C000: rendering on; OAM is zeros, so lines 1-8 are full.
+    image[16..24].copy_from_slice(&[0xA9, 0x1E, 0x8D, 0x01, 0x20, 0x4C, 0x00, 0xC0]);
+    let mut nes = Nes::from_rom(&image).expect("the image parses");
+    for _ in 0..4 {
+        nes.run_frame();
+    }
+    let mut states = 0;
+    for _ in 0..3 {
+        while nes.bus().ppu().scanline() != 0 {
+            nes.step_instruction();
+        }
+        while nes.bus().ppu().scanline() < 12 {
+            let state = nes.snapshot();
+            nes.restore(&state).expect("its own state");
+            states += 1;
+            nes.step_instruction();
+        }
+    }
+    assert!(states > 1_000, "{states}");
+}
+
+/// v3.8.4: a chip of another region does not go into this machine, whose clock divider stays
+/// the cartridge's.
+#[test]
+fn a_state_of_another_region_is_refused() {
+    let mut pal = rom();
+    pal[7] = 0x08;
+    pal[12] = 1;
+    let mut pal = Nes::from_rom(&pal).expect("the image parses");
+    pal.run_frame();
+    let mut nes = console();
+    refused(&mut nes, &pal.snapshot(), "a PAL console's state");
+    refused(&mut pal, &nes.snapshot(), "an NTSC console's state");
+}
+
+/// v3.8.4: a host's nonsense sample rate is held to what the APU can make, so the console
+/// can load its own state, before and after a power cycle.
+#[test]
+fn any_sample_rate_makes_a_console_that_loads_its_own_state() {
+    for region in 0..=3 {
+        let mut image = rom();
+        image[7] = 0x08;
+        image[12] = region;
+        for rate in [0, 1, 1_662_607, 1_773_448, 1_789_774, u32::MAX] {
+            let mut nes = Nes::from_rom_with_sample_rate(&image, rate).expect("parses");
+            for _ in 0..2 {
+                nes.run_frame();
+                let state = nes.snapshot();
+                nes.restore(&state).expect("its own state");
+                nes.power_cycle();
+            }
+        }
+    }
+}
+
+/// v3.8.4: the bus's own restore, public beside the console's, checks the PPU's clock too.
+#[test]
+fn the_bus_refuses_a_clock_without_room() {
+    let mut nes = console();
+    let good = nes.snapshot();
+    // Where the clock stands is not known here: every eight bytes in turn, but for the RAM's.
+    let at = body(&good, "BUS ");
+    let mut refused = 0;
+    for i in (at..at + 0x20).chain(at + 0x7F8..at + 0x880) {
+        let mut bad = good.clone();
+        bad[i..i + 8].copy_from_slice(&(u64::MAX - 8).to_le_bytes());
+        if nes.bus_mut().restore(&bad).is_err() {
+            refused += 1;
+        } else {
+            // Whatever it was, the PPU still runs.
+            let dots = nes.bus().ppu().frame();
+            nes.run_frame();
+            nes.run_frame();
+            assert!(nes.bus().ppu().frame() > dots, "byte {i}");
+        }
+        nes.restore(&good).expect("its own state");
+    }
+    assert!(refused > 0);
+}

@@ -3454,6 +3454,10 @@ v1.0.0 added a `[ui]` section and a few top-level keys:
   state whose controller differs). Pinned by
   `crates/rustynes-core/tests/save_state_input_device.rs`.
 
+Since v3.8.4 a state of a console of another region (PAL on an NTSC cartridge, or the other
+way round) is refused: the clock dividers come from the cartridge, so its chips would run in a
+machine that never was.
+
 ## Battery saves (`.sav`, native, v2.7.3)
 
 A cartridge's battery-backed RAM — the in-game save — is kept in

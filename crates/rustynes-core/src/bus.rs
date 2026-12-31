@@ -928,17 +928,20 @@ impl SystemBus {
     /// The allowance, [`Self::RESTORED_CLOCK_SKEW_MAX`] master clocks, is ~85
     /// CPU cycles: generous against anything the machine produces, and it
     /// bounds the first catch-up at a few hundred dots.
-    pub(crate) fn check_restored_clocks(&self, master_clock: u64) -> Result<(), SnapshotError> {
+    pub(crate) fn check_restored_clocks(
+        &self,
+        master_clock: u64,
+        clock_max: u64,
+    ) -> Result<(), SnapshotError> {
         // v2.9.0 (re-audit NC-04): the skew alone is not enough; see
         // [`Self::RESTORED_CLOCK_MAX`]. Checking the larger of the two is
         // enough to bound both, since they are then also within the skew.
         let highest = master_clock.max(self.ppu_clock);
-        if highest > Self::RESTORED_CLOCK_MAX {
+        if highest > clock_max {
             return Err(SnapshotError::SectionInvalid {
                 tag: "BUS ".into(),
                 reason: format!(
-                    "master clock {highest} exceeds the {} a real machine can reach",
-                    Self::RESTORED_CLOCK_MAX
+                    "master clock {highest} exceeds the {clock_max} a real machine can reach"
                 ),
             });
         }
@@ -988,6 +991,10 @@ impl SystemBus {
     /// accepted state, so the catch-up loop's addition cannot overflow either.
     /// A power of two keeps the bound legible in a hex dump of a rejected blob.
     pub(crate) const RESTORED_CLOCK_MAX: u64 = 1 << 62;
+
+    /// The same for the console's own state, which a refused load is rolled back to: a
+    /// console that was loaded at the limit above has run past it since (v3.8.4).
+    pub(crate) const RUNNING_CLOCK_MAX: u64 = 1 << 63;
 
     /// Test seam: move the PPU clock so a snapshot carries a chosen skew.
     #[cfg(test)]
@@ -3938,7 +3945,17 @@ impl SystemBus {
         let pending_audio = self.apu.take_pending_audio();
         // v3.8.3: as `Nes::restore` keeps it.
         let disk_refusal = self.disk_refusal();
-        let applied = self.restore_sections(data);
+        // The CPU's clock is not here to compare with; the PPU's alone must leave room to run
+        // (v3.8.4).
+        let applied = self.restore_sections(data).and_then(|()| {
+            if self.ppu_clock > Self::RESTORED_CLOCK_MAX {
+                return Err(SnapshotError::SectionInvalid {
+                    tag: "BUS ".into(),
+                    reason: format!("PPU clock {}", self.ppu_clock),
+                });
+            }
+            Ok(())
+        });
         if applied.is_err() {
             // The bus's own fresh snapshot always restores (the round-trip
             // invariant every save-state test pins); if it somehow did not,
@@ -3952,6 +3969,16 @@ impl SystemBus {
             self.set_disk_refusal(disk_refusal);
         }
         applied
+    }
+
+    /// A chip's section written by a console of another region (v3.8.4). The bus divides the
+    /// clock as the cartridge says, so such a chip would run in a machine that never was: PAL
+    /// lines at the NTSC rate.
+    fn of_another_region(tag: [u8; 4]) -> SnapshotError {
+        SnapshotError::SectionInvalid {
+            tag: save_state::tag_string(tag),
+            reason: "the state is of a console of another region".into(),
+        }
     }
 
     /// The body of [`Self::restore`] without the rollback: sections are
@@ -4005,6 +4032,9 @@ impl SystemBus {
                             reason: format!("{e}"),
                         }
                     })?;
+                    if self.ppu.region() != self.ppu_region() {
+                        return Err(Self::of_another_region(s.tag));
+                    }
                     saw_ppu = true;
                 }
                 save_state::tag::APU => {
@@ -4021,6 +4051,9 @@ impl SystemBus {
                             reason: format!("{e}"),
                         }
                     })?;
+                    if self.apu.region() != self.apu_region() {
+                        return Err(Self::of_another_region(s.tag));
+                    }
                     saw_apu = true;
                 }
                 save_state::tag::MAP => {
