@@ -138,7 +138,11 @@ impl NesController {
             return None;
         }
         let battery = Self::held_battery(&g).unwrap_or_default();
-        let battery = rustynes_core::shared_save::image(&g.own_head, &battery);
+        let battery = if g.own_head.is_empty() {
+            battery
+        } else {
+            rustynes_core::shared_save::image(&g.own_head, &battery)
+        };
         let state = with_cabinet(&mut g, |cab| cab.snapshot()).unwrap_or_else(|| g.nes.snapshot());
         drop(g);
         Some(AutoState { state, battery })
@@ -157,9 +161,21 @@ impl NesController {
         state: Vec<u8>,
         save_on_file: bool,
     ) -> Result<ResumeOutcome, MobileError> {
-        load(self, &state, &|own, brought| {
+        // What the game's own file has of the Datach's memory. A state of v3.8.2 has the
+        // memory as it was then, and nothing compares it (`save_in`); where no game has
+        // written the shared file yet, it is this that the game is to find (v3.8.4).
+        let main = {
+            let g = self.lock();
+            let len = g.nes.shared_save_len();
+            g.nes.save_data()[..len].to_vec()
+        };
+        let went = load(self, &state, &|own, brought| {
             !save_on_file || brought == own
-        })
+        })?;
+        if save_on_file && went == ResumeOutcome::Resumed && !main.is_empty() {
+            self.lock().nes.save_data_mut()[..main.len()].copy_from_slice(&main);
+        }
+        Ok(went)
     }
 }
 

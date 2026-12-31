@@ -1149,6 +1149,10 @@ struct Inner {
     /// Why a save of an earlier version, longer than this one writes, could not be copied
     /// (v3.8.3). It is not loaded then.
     longer_not_kept: Option<String>,
+    /// v3.8.4 — whether the player has the four-player adapter plugged in, while a match
+    /// has it as it needs ([`settle_player`]). Without this it stayed as the match had it,
+    /// and the next match was refused for "different emulation settings".
+    four_score_held: Option<bool>,
     /// v3.8.2 — the same for an FDS game, whose save is its disk: what
     /// [`NesController::disk_image_bytes`], `disk_is_dirty` and
     /// `clear_disk_dirty` answer from while a session has the console. Until
@@ -1498,6 +1502,7 @@ impl NesController {
         }
         enforce_hardcore(g);
         pre_tick_movie(g);
+        let playing = g.playback.is_some();
         // v3.4.0 — a recording re-applies the Game Genie codes it captured in
         // the hook above, so hardcore removes them again here, after it and
         // before the frame (CodeRabbit on #613).
@@ -1505,6 +1510,9 @@ impl NesController {
         #[cfg(test)]
         injected_frame_fault();
         let _ = g.nes.run_frame();
+        if playing {
+            end_playback_if_over(g);
+        }
         post_frame_script(g);
         post_frame_ra(g);
     }
@@ -1593,6 +1601,7 @@ impl NesController {
                 battery_held: None,
                 main_unit: None,
                 longer_not_kept: None,
+                four_score_held: None,
                 disk_held: None,
                 audio_kept: Vec::new(),
                 hd_pack: None,
@@ -1660,6 +1669,8 @@ impl NesController {
         g.battery_held = None;
         g.own_head = g.nes.save_data()[..g.nes.shared_save_len()].to_vec();
         g.main_unit = None;
+        // Of the last cartridge's save (v3.8.4).
+        g.longer_not_kept = None;
         g.disk_held = None;
         g.audio_kept.clear();
         g.hd_pack = None;
@@ -1806,8 +1817,15 @@ impl NesController {
 
     /// Enable/disable the Four Score adapter (4-controller multiplexer).
     pub fn set_four_score(&self, enabled: bool) {
-        // v2.9.9 (NF-22) — both consoles of a cabinet.
-        for_each_console(&mut self.lock(), |nes| nes.set_four_score(enabled));
+        let mut g = self.lock();
+        // A match has the adapter as its number of players asks (v3.8.4); this is for
+        // after it.
+        if let Some(players_own) = g.four_score_held.as_mut() {
+            *players_own = enabled;
+        } else {
+            // v2.9.9 (NF-22) — both consoles of a cabinet.
+            for_each_console(&mut g, |nes| nes.set_four_score(enabled));
+        }
     }
 
     /// Soft-reset (the front-panel Reset button); preserves power-on alignment.
@@ -1945,7 +1963,12 @@ impl NesController {
             .clone()
             .or_else(|| Self::held_battery(&g))
             .unwrap_or_default();
-        let out = rustynes_core::shared_save::image(&g.own_head, &out);
+        // Asked every second: a second copy only where it is another one.
+        let out = if g.own_head.is_empty() {
+            out
+        } else {
+            rustynes_core::shared_save::image(&g.own_head, &out)
+        };
         drop(g);
         out
     }
@@ -2857,6 +2880,10 @@ impl NesController {
                 reason: format!("ra sha256 must be 32 bytes, got {}", sha256.len()),
             })?;
         let pending = (!sidecar.is_empty()).then_some(sidecar);
+        // The game in the archive is what the server knows, and not the archive (v3.8.4):
+        // the hosts hand over the file as it is.
+        check_rom_size(&rom)?;
+        let rom = decompress_rom(rom);
         let mut g = self.lock();
         // Seed `false` (softcore default); see `ra_login_password` for the
         // rationale. An existing session keeps its hardcore flag.
@@ -3365,7 +3392,12 @@ impl NesController {
                 phase: NpPhase::InGame,
                 is_host: *is_host,
                 num_players: session.num_players(),
-                ping_ms: None,
+                // Measured by the sealed transports (v3.8.3). `None` before the first
+                // answer, and when none has come for a while.
+                ping_ms: session
+                    .transport()
+                    .round_trip()
+                    .map(|trip| u32::try_from(trip.as_millis()).unwrap_or(u32::MAX)),
                 current_frame: u64::from(session.current_frame()),
                 confirmed_frame: session.last_confirmed_frame().map(u64::from),
                 stalled: g.netplay_last_stalled,
@@ -3872,12 +3904,9 @@ fn pre_tick_movie(g: &mut Inner) {
         }
         fi.apply_to(&mut g.nes);
     }
-    // Stop playback once the movie is exhausted.
-    if g.playback
-        .as_ref()
-        .is_some_and(|(m, i)| *i >= m.frames.len())
-    {
-        end_playback(g);
+    if pb.is_none() {
+        // One without a frame.
+        end_playback_if_over(g);
     }
     // Recording: hold the recording's options (v2.9.8), then capture the
     // inputs the upcoming frame will consume.
@@ -3885,6 +3914,17 @@ fn pre_tick_movie(g: &mut Inner) {
         let held = rec.options().apply_live(&mut g.nes);
         debug_assert!(held.is_ok(), "captured options re-apply");
         rec.capture(&g.nes);
+    }
+}
+
+/// Stop playback once the movie is exhausted.
+///
+/// After its last frame has run (v3.8.4): that frame is the movie's, and was run with the
+/// player's options until then.
+fn end_playback_if_over(g: &mut Inner) {
+    let over = |(m, i): &(rustynes_core::Movie, usize)| *i >= m.frames.len();
+    if g.playback.as_ref().is_some_and(over) {
+        end_playback(g);
     }
 }
 
@@ -4076,9 +4116,7 @@ fn np_tick_connecting(g: &mut Inner, mut conn: NetplayConnection, is_host: bool)
                     "peer is running a different ROM".to_string()
                 }
                 Some(DisconnectReason::ConfigMismatch) => {
-                    "peer runs this ROM with different emulation settings; match them and \
-                     reconnect"
-                        .to_string()
+                    rustynes_netplay::CONFIG_MISMATCH_TEXT.to_string()
                 }
                 Some(DisconnectReason::EmulatorMismatch { ours, theirs }) => {
                     rustynes_netplay::emulator_mismatch_text(ours, theirs)
@@ -4108,6 +4146,9 @@ fn enter_game(g: &mut Inner, transport: SessionTransport, num_players: u8, local
     // player's save held, so the session's RAM never reaches the host's
     // `.sav` (`Inner::battery_held`).
     NesController::hold_saves(g);
+    // The session sets the adapter by its number of players, before every frame.
+    let players_own = g.nes.four_score();
+    g.four_score_held.get_or_insert(players_own);
     rustynes_core::power_on_for_movie(&mut g.nes);
     let config = SessionConfig {
         num_players,
@@ -4133,9 +4174,7 @@ fn mesh_failure(e: &MeshError, host_answered: Option<bool>) -> String {
         (MeshError::Timeout, Some(false)) => "handshake timed out (no peer answered)".into(),
         (MeshError::Timeout, None) => "the other players did not all join in time".into(),
         (MeshError::RomMismatch, _) => "peer is running a different ROM".into(),
-        (MeshError::ConfigMismatch, _) => {
-            "peer runs this ROM with different emulation settings; match them and reconnect".into()
-        }
+        (MeshError::ConfigMismatch, _) => rustynes_netplay::CONFIG_MISMATCH_TEXT.into(),
         (MeshError::EmulatorMismatch { .. }, _) => e.to_string(),
     }
 }
@@ -4344,6 +4383,11 @@ fn settle_player(g: &mut Inner) {
     extras::sync_idle_corrections(g);
     extras::sync_idle_chips(g);
     settle_codes(g);
+    if !netplay_owns_timeline(g)
+        && let Some(enabled) = g.four_score_held.take()
+    {
+        for_each_console(g, |nes| nes.set_four_score(enabled));
+    }
 }
 
 /// Make way for a new netplay session, and say who we are in it. The previous one is
@@ -4953,6 +4997,17 @@ mod tests {
         for name in names {
             let _ = std::fs::remove_file(name);
         }
+        // Nor is that the next cartridge's trouble (v3.8.4).
+        let mut other = battery_nrom(true);
+        (other[6], other[7], other[10]) = (0x12, 0x08, 0x77);
+        other[0x20] ^= 1;
+        let switched = NesController::new(other.clone(), DEFAULT_SAMPLE_RATE).expect("load");
+        switched.lock().longer_not_kept = Some("the last one's".into());
+        assert!(switched.load_battery_ram(both.clone()).is_err(), "fixture");
+        switched
+            .load_rom(other, DEFAULT_SAMPLE_RATE)
+            .expect("the next one");
+        assert!(switched.load_battery_ram(both.clone()).is_ok());
         ctrl.keep_longer_save(path.display().to_string());
         let _ = (std::fs::remove_file(&path), std::fs::remove_file(&kept));
         assert_eq!(copy.unwrap(), both);
@@ -7111,6 +7166,135 @@ mod tests {
         assert_eq!(host.framebuffer_bytes().len(), 256 * 240 * 4);
     }
 
+    /// v3.8.4. A match sets the four-player adapter by its number of players, and it stayed
+    /// so: the next match, of two, was refused for other settings. The player's own choice
+    /// comes back, also one made during the match.
+    #[test]
+    fn the_four_player_adapter_is_the_players_again_after_a_match() {
+        let load = || NesController::new(tiny_nrom(), DEFAULT_SAMPLE_RATE).expect("load");
+        let adapter = |c: &NesController| c.lock().nes.four_score();
+        let host = load();
+        let guests = [load(), load()];
+        let port = host.np_host(0, 3).expect("host bind");
+        for guest in &guests {
+            guest.np_join(format!("127.0.0.1:{port}")).expect("join");
+        }
+        assert!(play_together(&[&host, &guests[0], &guests[1]], 30));
+        assert!(adapter(&host) && adapter(&guests[0]) && adapter(&guests[1]));
+        // One leaves, one goes straight into the next match, and one changes its mind.
+        guests[1].set_four_score(true);
+        assert!(adapter(&guests[1]), "not during the match");
+        guests[0].np_leave();
+        guests[1].np_leave();
+        assert_eq!((adapter(&guests[0]), adapter(&guests[1])), (false, true));
+        let port = host.np_host(0, 2).expect("host bind");
+        let fresh = load();
+        fresh.np_join(format!("127.0.0.1:{port}")).expect("join");
+        assert!(
+            play_together(&[&host, &fresh], 30),
+            "{:?}",
+            fresh.np_status()
+        );
+        assert!(!adapter(&host));
+        // And the ping of the match is there (`T-NETPLAY-PING`).
+        let measured = (0..400).any(|_| {
+            for c in [&host, &fresh] {
+                c.np_advance_frame(0);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            host.np_status().ping_ms.is_some()
+        });
+        assert!(measured, "no round trip in two seconds");
+    }
+
+    /// v3.8.4. A disk is its own save, and a match starts with it as it is.
+    #[test]
+    fn disks_with_other_saves_do_not_begin_a_match() {
+        for same in [true, false] {
+            let (host, _) = disk_writing_game();
+            let (join, bios) = disk_writing_game();
+            if !same {
+                put_other_disk_in(&join, &bios);
+                let sha = *host.lock().nes.rom_sha256();
+                join.lock().nes.set_rom_identity(sha);
+            }
+            let port = host.np_host(0, 2).expect("host bind");
+            join.np_join(format!("127.0.0.1:{port}")).expect("join");
+            let began = play_together(&[&host, &join], 5);
+            assert_eq!(began, same, "{:?}", join.np_status());
+            let said = [&host, &join].map(|c| c.np_status().message);
+            assert_eq!(said.iter().any(|m| m.contains("another save on it")), !same);
+        }
+    }
+
+    /// v3.8.4. The game in an archive is what the achievement server is asked about.
+    #[test]
+    fn an_archived_game_is_identified_by_what_is_in_it() {
+        use std::io::Write as _;
+        let rom = tiny_nrom();
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        zip.start_file("game.nes", zip::write::SimpleFileOptions::default())
+            .unwrap();
+        zip.write_all(&rom).unwrap();
+        let archive = zip.finish().unwrap().into_inner();
+        for file in [rom.clone(), archive] {
+            let ctrl = NesController::new(file.clone(), DEFAULT_SAMPLE_RATE).expect("load");
+            ctrl.ra_load_game(file, vec![1; 32], Vec::new()).unwrap();
+            assert_eq!(ctrl.lock().ra_game.as_ref().unwrap().0, rom);
+        }
+        let huge = vec![0; MAX_ROM_BYTES + 1];
+        let ctrl = NesController::new(rom, DEFAULT_SAMPLE_RATE).expect("load");
+        assert!(ctrl.ra_load_game(huge, vec![1; 32], Vec::new()).is_err());
+    }
+
+    /// v3.8.4. The last frame of a movie is the movie's: it ran with the player's options.
+    #[test]
+    fn every_frame_of_a_movie_runs_as_it_was_recorded() {
+        let load = || NesController::new(tiny_nrom(), DEFAULT_SAMPLE_RATE).expect("load");
+        let cycles = |c: &NesController| c.lock().nes.cycle();
+        for frames in [1, 3] {
+            let recorded = load();
+            recorded.lock().nes.set_cpu_overclock(20);
+            recorded.movie_record_from_power_on();
+            for _ in 0..frames {
+                recorded.run_frame();
+            }
+            let movie = recorded.movie_stop_recording();
+            let played = load();
+            played.movie_play(movie).expect("play");
+            for frame in 0..frames {
+                assert!(played.movie_is_playing(), "frame {frame}");
+                played.run_frame();
+            }
+            assert_eq!(cycles(&played), cycles(&recorded), "{frames} frames");
+            assert!(!played.movie_is_playing());
+            let players_own = load().lock().nes.cpu_overclock();
+            assert_eq!(played.lock().nes.cpu_overclock(), players_own);
+        }
+    }
+
+    /// v3.8.4. A disk's save that lost its end, and one that is whole.
+    #[test]
+    fn a_disk_save_of_another_length_is_refused() {
+        let disk = synthetic_fds_disk(2);
+        let load = || {
+            NesController::new_with_fds_bios(
+                disk.clone(),
+                Some(synthetic_fds_bios()),
+                DEFAULT_SAMPLE_RATE,
+            )
+            .expect("a disk")
+        };
+        let whole = load().disk_image_bytes();
+        for length in [whole.len() / 2, whole.len() - 1] {
+            let ctrl = load();
+            let why = ctrl.boot_saved_disk(whole[..length].to_vec()).unwrap_err();
+            assert!(why.to_string().contains(&length.to_string()), "{why}");
+            assert_eq!(ctrl.disk_side_count(), 2, "the original disk stays");
+        }
+        load().boot_saved_disk(whole).expect("a whole one");
+    }
+
     /// `T-NETPLAY-MESH-NATIVE` on phones: three and four devices, each its own player.
     #[test]
     fn three_and_four_players_stay_in_sync() {
@@ -8185,6 +8369,28 @@ mod tests {
             .ctrl
             .resume_auto_state(auto.state, true);
         assert_eq!(went.unwrap(), ResumeOutcome::SaveIsNewer);
+    }
+
+    /// v3.8.4. After an update from v3.8.2: the state is older than the save, which differs
+    /// from it in the adapter's memory only, and no game has written the shared file yet.
+    #[test]
+    fn a_resumed_datach_game_has_the_adapter_of_its_save_where_nothing_is_shared() {
+        for shared in [None, Some([0x77; 256])] {
+            let dir = Dir::new("datach-resume-old");
+            std::fs::write(dir.0.join("1.sav"), [0x33; 384]).unwrap();
+            let old = Playing::new(&dir, 1);
+            old.ctrl.lock().nes.save_data_mut()[..256].fill(0x11);
+            let auto = old.ctrl.auto_state().unwrap();
+            let unit = dir.0.join("datach-main-unit.sav");
+            assert!(!unit.exists(), "fixture");
+            if let Some(shared) = shared {
+                std::fs::write(&unit, shared).unwrap();
+            }
+            let game = Playing::new(&dir, 1);
+            let went = game.ctrl.resume_auto_state(auto.state, true).unwrap();
+            assert_eq!(went, ResumeOutcome::Resumed);
+            assert_eq!(game.open().main(), shared.unwrap_or([0x33; 256]));
+        }
     }
 
     /// A host stores from the timer of its saver and from the switch of the games, on
