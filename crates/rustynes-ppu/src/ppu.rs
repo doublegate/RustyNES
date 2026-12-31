@@ -4580,11 +4580,12 @@ impl Ppu {
     #[allow(clippy::needless_pass_by_ref_mut)]
     fn read_vram_unobserved<B: PpuBus>(&mut self, bus: &mut B, addr: u16) -> u8 {
         let a = addr & 0x3FFF;
-        // Every PPU bus read passes through here -- pattern fetches, nametable
-        // and attribute fetches, sprite pattern fetches, and `$2007`. Capturing
-        // at the choke point rather than at each call site is what makes the
-        // trace complete by construction: a fetch added later cannot forget to
-        // record itself.
+        // Every PPU bus read but the sprites' pattern fetches passes through here
+        // -- background patterns, nametable and attribute fetches, and `$2007`.
+        // Capturing at the choke point rather than at each call site means that
+        // a fetch added later cannot forget to record itself. `fetch_sprite_tile`
+        // asks the mapper directly, so its 16 reads a line are not in the trace
+        // (`docs/ppu-2c02.md`, "Fetch-address trace").
         #[cfg(feature = "ppu-fetch-trace")]
         if let Some(trace) = self.fetch_trace.as_mut() {
             trace.push(crate::fetch_trace::FetchRecord {

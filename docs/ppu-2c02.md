@@ -1022,7 +1022,10 @@ it, which are this project's decomposition of what was fetched.
 
 The hook sits at the single choke point, `Ppu::read_vram`, rather than at each
 call site — a per-site hook is how a fetch path added later escapes the trace
-silently. It is **output-only**: no extra VRAM reads, no A12 or mapper events,
+silently. One path does escape it: the sprites' pattern fetches (dots 257-320), which go to
+the mapper by themselves since the MMC5 gives sprites banks of their own. The trace holds the
+background's fetches, the sprite window's nametable reads and `$2007`; adding the rest moves
+the exported golden files, so it waits for a re-pin of the MiSTer comparison. It is **output-only**: no extra VRAM reads, no A12 or mapper events,
 no emulation state mutated, and deliberately **not** in the save state (so
 `snapshot_schema_audit` carries it as an explicit exclusion with its reason).
 The whole module is `#[cfg(feature = "ppu-fetch-trace")]`-gated, so the default
