@@ -373,8 +373,12 @@ class ServiceWorker(unittest.TestCase):
         # 192.0.2.1 is an address for documentation: if this broke, nobody would get the request.
         want = {"chromium": "ERR_NAME_NOT_RESOLVED", "firefox": "PROXY_CONNECTION_REFUSED"}
         for host in ("192.0.2.1", "rustynes.invalid"):
+            # A page for each: Firefox still loads the error page of the first when goto returns,
+            # and says of the second only that the one interrupted the other.
+            page = self.context.new_page()
             with self.assertRaisesRegex(Error, want[harness.BROWSER]):
-                self.page.goto(f"http://{host}/", timeout=60000)
+                page.goto(f"http://{host}/", timeout=60000)
+            page.close()
 
     # --- from the worker before v3.8.0 ----------------------------------------------------------------
 
