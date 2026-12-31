@@ -189,7 +189,9 @@ cartridge board and every `HardwareOptions` field), and a difference fails with
 `MeshError::ConfigMismatch` / `DisconnectReason::ConfigMismatch` /
 `NetplayError::ConfigMismatch`. Peers refuse rather than adopt the host's
 options (ADR 0044). From v3.0.0 (`PROTOCOL_VERSION` 6, magic `"RNE6"`, ADR
-0045) the identity also carries the emulation epoch. Another epoch, or an
+0045) the identity also carries the emulation epoch. Of a disk game the
+disk in the drive is part of the configuration (v3.8.4): a disk is its own save, the match
+starts with it as it is, and two that differ are refused where their machines used to part. Another epoch, or an
 older RustyNES's `Sync` (`"RNES"`, `"RNE5"`, decoded at exactly its own length
 and magic, since v3.1.0's protocol 7 / `"RNE7"` also v3.0.x's `"RNE6"`, and since
 v3.2.0's protocol 8 / `"RNE8"` also v3.1.x's `"RNE7"`, each of which names its
@@ -404,8 +406,25 @@ WebSocket service) that brokers, per match, the standard WebRTC handshake:
    traversal — so for the browser path, ICE subsumes the §2 native
    STUN/hole-punch logic (configure the `RtcConfiguration` with `iceServers`
    pointing at a STUN/TURN server).
-4. Once ICE connects, the data channel fires `onopen`; the app wraps it in
-   `WebRtcTransport::new(channel)` and hands it to a `RollbackSession`.
+4. Once ICE connects, the data channel fires `onopen`. The app has wrapped the channel in
+   `WebRtcTransport::new(channel)` when it was made, so that nothing said early is missed.
+5. **Every player says what it runs (v3.8.4, `IdentityGate`)** when all channels are open:
+   the `Sync` of §2, with ROM, settings and emulation epoch (ADR 0045), over one transport
+   for each other player. The channel sends nothing twice, so it is said eight times a
+   second until the other one is known to have it: a player begins only when it has
+   everybody's, so its first message that is no `Sync` says so. No new message and no new
+   protocol number. One that differs ends the attempt on both sides with the reason, before
+   anything of the player's save is touched; the side that ends it goes on saying its own
+   for two seconds. The gate is then the transport of the `RollbackSession`. Until v3.8.4
+   the session began at once and said it a single time.
+
+Each step has an end (v3.8.4). A description that the browser refuses, a connection that ICE
+gives up on, one that takes more than 40 seconds after the player has joined, and a player
+that does not say within 15 seconds what it runs end the attempt with a message in the lobby.
+Waiting for a player to join has no limit. Candidates that come before the description they
+belong to are kept until it is set. All this runs from a timer too, so it goes on in a tab
+that is not in front; the game does not, and a player whose partner's tab is hidden is told
+that the match waits.
 
 The server only brokers the handshake; it carries **no gameplay traffic** (that
 flows peer-to-peer over the data channel).
@@ -941,7 +960,7 @@ false desync banner.
 | Item | Needs |
 |---|---|
 | Real cross-NAT UDP traversal | A STUN server + two real NATs |
-| Live 3-4 player desktop play across machines (v3.4.0) | Three or four desktops that can reach the host's UDP port (LAN, or a forwarded port): the mesh is direct-IP only, with no room code or TURN path for more than two players. The mobile apps do not host or join 3-4 player sessions yet (`MOB-09`, a later release). |
+| Live 3-4 player desktop play across machines (v3.4.0) | Three or four desktops that can reach the host's UDP port (LAN, or a forwarded port): the mesh is direct-IP only, with no room code or TURN path for more than two players. The phone apps host and join such sessions too (v3.8.3, on Android with the choice of the number since v3.8.4); no device has run one. |
 | Live mobile room-code play across two cellular devices (§2.5) | The hosted `deploy/` relay (the same signaling + coturn stack) + two real devices behind carrier NAT; live STUN through CGNAT + the punch are exercised against the *real* network, which CI cannot reproduce |
 | Live TURN relay play for symmetric-NAT pairs (§2.5) | A **live coturn** server + **two real symmetric-NAT devices**. The relay-transport hand-off itself is wired and mock-TURN-verified (`UdpTransport::from_relay` + `relay_loopback`, see Verified); only the live cross-network run — which CI/offline cannot reproduce — remains. Cone NAT works end-to-end without the relay. |
 | Full browser WebRTC netplay (2-4 players) | The deploy bundle **running** on a host/domain + N real browsers — cannot verify headlessly. Walk the checklist in `deploy/README.md` (2-tab → 2-machine → 4-player matrix + ops/DNS/TLS/TURN-bandwidth steps). |

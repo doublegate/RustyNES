@@ -141,11 +141,7 @@ pub enum NetplayError {
     /// v2.9.8 — the peer runs the same ROM on a differently configured
     /// machine (emulation options, region or cartridge header), so the two
     /// timelines would diverge.
-    #[error(
-        "configuration mismatch: the peer runs this ROM with different emulation \
-         settings (console model, power-on RAM, die revisions, overclock, Four Score, \
-         Vs. settings, Game Genie codes, region or header); match them and reconnect"
-    )]
+    #[error("configuration mismatch: {}", crate::message::CONFIG_MISMATCH_TEXT)]
     ConfigMismatch,
     /// v3.0.0 (ADR 0045) — the peer runs a version of `RustyNES` that emulates
     /// differently, so the two timelines would diverge whatever the settings.

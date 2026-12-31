@@ -1435,6 +1435,12 @@ pub struct App {
     /// path, exactly as the native `netplay` field does natively.
     #[cfg(target_arch = "wasm32")]
     browser_netplay: Option<crate::wasm_netplay::BrowserNetplay>,
+    /// v3.8.4 — whether the last tick of it ran a frame.
+    #[cfg(target_arch = "wasm32")]
+    browser_netplay_ran: bool,
+    /// v3.8.4 — whether the player has been told that it waits for another player.
+    #[cfg(target_arch = "wasm32")]
+    browser_netplay_waits: bool,
     /// v3.8.0 — a browser netplay session has run on this console and its
     /// cartridge has a save, so the RAM is the session's and nothing saves. Only
     /// installing a console (`Self::install_nes_wasm`) or closing the game clears
@@ -1966,6 +1972,8 @@ impl App {
             auto_paused: false,
             genie_codes_due: false,
             browser_netplay: None,
+            browser_netplay_ran: false,
+            browser_netplay_waits: false,
             netplay_holds_save: false,
             netplay_save_wait: crate::web_battery::SaveWait::default(),
             wasm_lobby: crate::wasm_lobby::WasmLobbyState::default(),
@@ -9804,16 +9812,11 @@ impl App {
         // v2.9.7 — every peer runs the same timeline, so a local overclock
         // never applies under netplay.
         crate::emu::force_stock_timing(nes);
-        let consumed = driver.tick(nes, local);
+        let ran = driver.tick(nes, local);
         // On an actual produced frame, push this frame's APU samples into the
         // shared Web Audio ring (mirrors the single-player wasm path). A
         // connecting / stalled / error tick advances nothing.
-        if consumed
-            && matches!(
-                driver.phase(),
-                crate::wasm_netplay::BrowserNetplayPhase::InGame
-            )
-        {
+        if ran {
             let n = crate::emu::EmuCore::take_audio(nes, &mut emu.audio_buf);
             crate::wasm_audio::push_samples(&emu.audio_buf[..n]);
             // v2.8.0 Phase 3 — refresh the presented framebuffer.
@@ -9822,7 +9825,16 @@ impl App {
         }
         // Surface the latest status into the lobby UI.
         let phase = driver.phase();
-        let message = driver.message();
+        let in_game = phase == crate::wasm_netplay::BrowserNetplayPhase::InGame;
+        let waits = in_game && driver.waits();
+        let message = if waits {
+            "waiting for the other player".into()
+        } else if in_game {
+            String::new()
+        } else {
+            driver.message()
+        };
+        let seat = driver.seat();
         // Asked of the driver, not read off the phase: a connection that failed
         // before the RAM was cleared leaves the player's save alone, and saving
         // has to go on.
@@ -9836,6 +9848,15 @@ impl App {
                 .is_some_and(crate::battery_policy::persists);
         }
         self.wasm_lobby.set_status(phase, message);
+        self.wasm_lobby.set_seat(seat);
+        self.browser_netplay_ran = ran;
+        // Once each time: the picture stands, and the lobby need not be open.
+        if waits && !std::mem::replace(&mut self.browser_netplay_waits, waits) {
+            self.ui.set_status(StatusMessage::info(
+                "Netplay: waiting for the other player (nothing runs in a tab that is not in front)",
+            ));
+        }
+        self.browser_netplay_waits = waits;
     }
 
     /// v3.8.0 — end a connection that did not become a session. The game goes on
@@ -9912,7 +9933,8 @@ impl App {
             } => {
                 let refused = self.emu.lock().session_refusal();
                 if let Some(why) = refused {
-                    crate::wasm_io::log(&format!("rustynes: netplay refused: {why}"));
+                    // In the lobby, where the player has just pressed Connect (v3.8.4).
+                    self.end_browser_connection(why);
                     return;
                 }
                 // As on the desktop: a session clears the console a movie runs on.
@@ -9927,7 +9949,7 @@ impl App {
                     return;
                 }
                 let Some(identity) = self.emu.lock().netplay_identity() else {
-                    crate::wasm_io::log("rustynes: browser netplay needs a loaded ROM first");
+                    self.end_browser_connection("load a game first");
                     return;
                 };
                 // Never two: one replaced without this kept its connections open.
@@ -11647,6 +11669,10 @@ impl App {
             // Fast-forward: outside netplay, run a capped burst unthrottled.
             let fast_forward = !netplay_active && self.input.fast_forward_held();
 
+            // A tick that was due, and whether it ran a frame: a netplay session that
+            // connects or waits for another player runs none (v3.8.4; until then those
+            // counted in the speed shown and called a script's `onFrame`).
+            let mut ran = true;
             let produced = if netplay_active {
                 // Browser netplay must advance the rollback session by AT MOST
                 // ONE frame per tick: the normal `produce_due_frames` catch-up
@@ -11659,11 +11685,15 @@ impl App {
                 let next = self.emu.lock().next_frame_time.unwrap_or(now);
                 if now >= next {
                     let t0 = Instant::now();
+                    self.browser_netplay_ran = false;
                     self.produce_one_frame();
+                    ran = self.browser_netplay_ran;
                     let mut guard = self.emu.lock();
                     let emu = &mut *guard;
-                    emu.perf.record_produce_cost(t0.elapsed());
-                    emu.perf.record_produced(now);
+                    if ran {
+                        emu.perf.record_produce_cost(t0.elapsed());
+                        emu.perf.record_produced(now);
+                    }
                     let stepped = next + emu.frame_duration;
                     emu.next_frame_time = Some(if stepped <= now { now } else { stepped });
                     true
@@ -11708,7 +11738,11 @@ impl App {
                 // for this produced frame (after the frame, before present), so
                 // its overlay draws are ready for the egui pass.
                 #[cfg(feature = "script-wasm")]
-                self.pump_scripts_wasm();
+                if ran {
+                    self.pump_scripts_wasm();
+                }
+                #[cfg(not(feature = "script-wasm"))]
+                let _ = ran;
 
                 // v1.7.0 "Forge" beta.5 Workstream H6 — refresh the live
                 // share-link snapshot so "Copy share link" reflects any settings

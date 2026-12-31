@@ -112,6 +112,14 @@ impl WebRtcTransport {
     }
 }
 
+/// The browser must not call a handler that is gone: what was under way when the transport
+/// went would (v3.8.4).
+impl Drop for WebRtcTransport {
+    fn drop(&mut self) {
+        self.channel.set_onmessage(None);
+    }
+}
+
 impl Transport for WebRtcTransport {
     fn send(&mut self, msg: &NetMessage) {
         // Serialize and push down the channel. A send can fail if the channel is
@@ -186,6 +194,15 @@ impl WebRtcMeshTransport {
     #[must_use]
     pub const fn peer_count(&self) -> usize {
         self.channels.len()
+    }
+}
+
+/// As for [`WebRtcTransport`] (v3.8.4).
+impl Drop for WebRtcMeshTransport {
+    fn drop(&mut self) {
+        for channel in &self.channels {
+            channel.set_onmessage(None);
+        }
     }
 }
 

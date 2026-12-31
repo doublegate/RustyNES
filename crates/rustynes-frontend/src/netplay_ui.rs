@@ -800,11 +800,7 @@ impl NetplayUi {
                         "peer is running a different ROM".to_string()
                     }
                     Some(DisconnectReason::ConfigMismatch) => {
-                        "peer runs this ROM with different emulation settings (console \
-                         model, power-on RAM, die revisions, overclock, Four Score, Vs. \
-                         settings, Game Genie codes, region or header); match them and \
-                         reconnect"
-                            .to_string()
+                        rustynes_netplay::CONFIG_MISMATCH_TEXT.to_string()
                     }
                     Some(DisconnectReason::EmulatorMismatch { ours, theirs }) => {
                         rustynes_netplay::emulator_mismatch_text(ours, theirs)

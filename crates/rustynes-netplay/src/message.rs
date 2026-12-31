@@ -98,6 +98,12 @@ pub fn emulator_mismatch_text(ours: u32, theirs: Option<u32>) -> String {
     )
 }
 
+/// v3.8.4 — what a player reads for [`IdentityMismatch::Config`], in every host.
+pub const CONFIG_MISMATCH_TEXT: &str = "the other player runs this game with different \
+     emulation settings (console model, power-on RAM, die revisions, overclock, Four Score, \
+     Vs. settings, Game Genie codes, region or header) or, if it is a disk, with another \
+     save on it; match them and connect again";
+
 /// v3.0.0 — what a received [`NetMessage::Sync`] means for the handshake
 /// ([`SessionIdentity::check_sync`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -129,12 +135,24 @@ impl SessionIdentity {
     /// host's options are applied and before the session starts; a change
     /// made afterwards is not covered by the handshake (the periodic desync
     /// checksum is what catches it then).
+    ///
+    /// Of a disk game the disk is part of it, as it is in the drive (v3.8.4): a disk is
+    /// its own save, a match starts with it as it is, and the ROM hash is that of the
+    /// original one. Two players with saves of their own were let in, and their machines
+    /// then parted.
     #[must_use]
     pub fn of(nes: &Nes) -> Self {
+        let mut config_hash = rustynes_core::config_digest(nes);
+        if nes.disk_side_count() != 0 {
+            let disk = fnv1a64(&nes.disk_image_bytes()).to_le_bytes();
+            for (byte, of_disk) in config_hash.iter_mut().zip(disk) {
+                *byte ^= of_disk;
+            }
+        }
         Self {
             epoch: rustynes_core::EMULATION_EPOCH,
             rom_hash: *nes.rom_sha256(),
-            config_hash: rustynes_core::config_digest(nes),
+            config_hash,
         }
     }
 

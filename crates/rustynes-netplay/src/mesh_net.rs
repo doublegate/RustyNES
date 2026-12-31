@@ -395,11 +395,7 @@ impl std::fmt::Display for MeshError {
         match self {
             Self::Timeout => f.write_str("mesh handshake timed out before all joiners arrived"),
             Self::RomMismatch => f.write_str("a peer announced a different ROM"),
-            Self::ConfigMismatch => f.write_str(
-                "a peer runs this ROM with different emulation settings (console model, \
-                 power-on RAM, die revisions, overclock, Four Score, Vs. settings, Game \
-                 Genie codes, region or header); match them and reconnect",
-            ),
+            Self::ConfigMismatch => f.write_str(crate::message::CONFIG_MISMATCH_TEXT),
             Self::EmulatorMismatch { ours, theirs } => {
                 f.write_str(&crate::message::emulator_mismatch_text(*ours, *theirs))
             }

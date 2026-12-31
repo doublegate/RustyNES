@@ -150,6 +150,37 @@ window.__sounds = async () => {
   own.close().catch(() => {});
   return state === "running";
 };"""
+# Faults of a connection between two players, ordered before the page connects: `__lose` of its
+# first words about what it runs are lost, as its channel may lose any; `__epoch` makes it say that
+# it is of another emulation epoch; `__refuse` names a step of connecting that its browser refuses;
+# `__late` holds back the other one's description, in ms; `__stuck` is a connection that failed.
+RTC_FAULTS = """window.__lose = 0; window.__words = 0;
+const say = RTCDataChannel.prototype.send;
+RTCDataChannel.prototype.send = function (data) {
+  const bytes = new Uint8Array(data.buffer ? data.slice().buffer : data.slice(0));
+  if (bytes[0] === 2) {  // what this player runs
+    window.__words++;
+    if (window.__lose-- > 0) return;
+    if (window.__epoch) bytes[5] ^= 0x40;
+    return say.call(this, bytes);
+  }
+  return say.call(this, data);
+};
+const peer = RTCPeerConnection.prototype;
+for (const name of ["createOffer", "createAnswer", "setLocalDescription", "setRemoteDescription"]) {
+  const real = peer[name];
+  peer[name] = async function (...args) {
+    if (window.__refuse === name) throw new DOMException("ordered by the test", "OperationError");
+    if (window.__late && name === "setRemoteDescription") {
+      await new Promise((r) => setTimeout(r, window.__late));
+    }
+    return real.apply(this, args);
+  };
+}
+const state = Object.getOwnPropertyDescriptor(peer, "iceConnectionState").get;
+Object.defineProperty(peer, "iceConnectionState", {
+  get() { return window.__stuck ? "failed" : state.call(this); },
+});"""
 NO_GRAPHICS = "wgpu init failed"  # what the page logs, and then goes on without a picture
 
 
@@ -170,6 +201,7 @@ class Player:
         self.page.add_init_script(REFUSABLE)
         self.page.add_init_script(LOCAL_FAULTS)
         self.page.add_init_script(AUDIO)
+        self.page.add_init_script(RTC_FAULTS)
         self.page.on("console", lambda m: self.log.append(m.text))
         self.open()
 
@@ -709,6 +741,21 @@ class Saves(unittest.TestCase):
             "rustynes_touch_set_power_pad_active true", page.evaluate("() => window.__said")
         )
 
+    @contextlib.contextmanager
+    def server(self):
+        """The signalling server, running: its process and its address."""
+        server = os.environ.get("RUSTYNES_SIGNALING")
+        if not server:
+            if os.environ.get("RUSTYNES_WEB_ALL"):
+                self.fail("RUSTYNES_SIGNALING is not set")
+            self.skipTest("RUSTYNES_SIGNALING is not set")
+        process, address = self.signalling(server)
+        try:
+            yield process, f"ws://{address}/"
+        finally:
+            process.kill()
+            process.wait()
+
     def signalling(self, server: str) -> tuple[subprocess.Popen, str]:
         """The server, listening. Another program can take the free port first, so three tries."""
         for _ in range(3):
@@ -747,20 +794,14 @@ class Saves(unittest.TestCase):
 
     @photographed
     def test_a_netplay_session_leaves_both_saves_alone(self) -> None:
-        server = os.environ.get("RUSTYNES_SIGNALING")
-        if not server:
-            if os.environ.get("RUSTYNES_WEB_ALL"):
-                self.fail("RUSTYNES_SIGNALING is not set")
-            self.skipTest("RUSTYNES_SIGNALING is not set")
-        signalling, address = self.signalling(server)
-        try:
+        with self.server() as (signalling, url):
             host, guest = self.player("host"), self.player("guest")
             guest.load(self.rom)
             guest_saved = guest.play_until(3)
             host.load(self.rom)
             host_saved = host.play_until(guest_saved + 2)  # never the same number
             before = [host.save(), guest.save()]
-            self.meet(host, guest, f"ws://{address}/")
+            self.meet(host, guest, url)
             # The server has done its part, and a match does not end with it (v3.8.3).
             signalling.kill()
             host.press_a(3)
@@ -770,7 +811,7 @@ class Saves(unittest.TestCase):
             self.assertEqual([p.ended() for p in (host, guest)], [[], []])
             host.click(LEAVE)
             # Nobody else can say so now: the connection itself does.
-            guest.until(lambda: guest.ended() == ["peer 0 left"], "the host's leaving")
+            guest.until(lambda: guest.ended() == ["player 1 left"], "the host's leaving")
             guest.click(LEAVE)
             guest.click(LEAVE_LOWER)  # the host's leaving may have reached it first
             host.page.wait_for_timeout(4000)
@@ -783,9 +824,92 @@ class Saves(unittest.TestCase):
             # Saving goes on from there.
             host.goes_on_from(host_saved)
             guest.goes_on_from(guest_saved)
-        finally:
-            signalling.kill()
-            signalling.wait()
+
+    def pair(self) -> tuple[Player, Player]:
+        """Two players with a game each, and a save in it."""
+        host, guest = self.player("host"), self.player("guest")
+        for p in (host, guest):
+            p.load(self.rom)
+            p.play_until(2)
+        return host, guest
+
+    def connect(self, host: Player, guest: Player, url: str, met) -> None:
+        """Both press Connect until `met`: a slow machine can lose a click or a letter."""
+        for room in ("r1", "r2", "r3"):
+            for p in (host, guest):
+                p.lobby(url, room, join=p is guest)
+            for _ in range(120):
+                if met():
+                    return
+                host.page.wait_for_timeout(250)
+            for p in (host, guest):
+                p.click(LEAVE)
+                p.click(LEAVE_LOWER)
+        self.fail(f"it did not come to that; consoles: {host.log[-12:]} {guest.log[-12:]}")
+
+    @photographed
+    def test_players_of_two_versions_do_not_begin(self) -> None:
+        """v3.8.4. One is of another emulation epoch, and what it says first is lost, as a channel
+        that sends nothing twice may lose it. Both are told, before either's save is touched."""
+        with self.server() as (_, url):
+            host, guest = self.pair()
+            before = [host.save(), guest.save()]
+            for p in (host, guest):
+                # Each hears of the other what it would from another version.
+                p.page.evaluate("() => { window.__lose = 2; window.__epoch = true; }")
+            self.connect(host, guest, url, lambda: host.ended() and guest.ended())
+            self.assertIn("player 2: ", host.ended()[0])
+            self.assertIn("emulates differently", host.ended()[0])
+            self.assertFalse(host.in_session() or guest.in_session())
+            self.assertEqual([host.save(), guest.save()], before)
+            # The game goes on, and goes on being saved.
+            have = host.count()
+            host.goes_on_from(have)
+
+    @photographed
+    def test_a_match_begins_though_the_first_words_are_lost(self) -> None:
+        """v3.8.4. And what one says goes out until the other has it, also from a session."""
+        with self.server() as (_, url):
+            host, guest = self.pair()
+            host.page.evaluate("() => { window.__lose = 6; }")
+            # The descriptions come late too, so the candidates are there before them.
+            for p in (host, guest):
+                p.page.evaluate("() => { window.__late = 1500; }")
+            self.connect(host, guest, url, lambda: host.in_session() and guest.in_session())
+            self.assertGreater(host.page.evaluate("() => window.__words"), 6)
+            said = lambda p: p.page.evaluate("() => window.__words")  # noqa: E731
+            host.page.wait_for_timeout(3000)
+            words = [said(host), said(guest)]
+            host.page.wait_for_timeout(2000)
+            self.assertEqual([said(host), said(guest)], words, "both have it and say it no more")
+            self.assertEqual([host.ended(), guest.ended()], [[], []])
+            self.assertFalse([x for x in host.log + guest.log if "candidate" in x])
+
+    @photographed
+    def test_a_connection_that_cannot_be_made_ends_with_a_word(self) -> None:
+        """v3.8.4. Until then the game stood still for good while the server's line was open."""
+        with self.server() as (_, url):
+            host, guest = self.pair()
+            for order, why in [
+                ("window.__refuse = 'setRemoteDescription'", "does not take the other one's"),
+                ("window.__refuse = 'createAnswer'", "makes no answer"),
+                (
+                    "window.__refuse = ''; window.__late = 60000; window.__stuck = true",
+                    "came about",
+                ),
+            ]:
+                with self.subTest(order=order):
+                    # The lobby as it is when a page has just begun: what it says of an
+                    # attempt that failed moves the buttons.
+                    for p in (host, guest):
+                        p.open()
+                        p.load(self.rom)
+                    guest.page.evaluate(f"() => {{ {order}; }}")
+                    self.connect(host, guest, url, lambda: guest.ended() and host.ended())
+                    self.assertIn("no connection to player 1", guest.ended()[0])
+                    self.assertIn(why, guest.ended()[0])
+                    have = guest.count()
+                    guest.goes_on_from(have)
 
 
 if __name__ == "__main__":
