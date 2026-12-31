@@ -221,9 +221,8 @@ AVFoundation / UIKit, and includes the generated `Generated/RustyNESCore.swift`
   failed and why. The saves are tried again every second, the progress of the achievements
   when the app goes to the background and at the next attempt to close. "Close and lose the progress"
   ends it. When iOS ends the app nobody can be asked; what can be written is written as the app
-  goes to the background. Android does not ask yet: it refuses to open the same game, or
-  another Datach game, over a failed save, but closes a game and says afterwards what was lost
-  (`T-ANDROID-CLOSE-UNSAVED`).
+  goes to the background. Android asks in the
+  same words (docs/android.md).
 - **ROM import (`ROMLibrary`):** `UIDocumentPicker` / `.fileImporter` /
   share-sheet, security-scoped, copied into `Application Support/RustyNES/roms/`
   keyed by the core's ROM identity (the desktop save-identity scheme; see the

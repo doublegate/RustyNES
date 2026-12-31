@@ -226,6 +226,9 @@
     <string name="save_goes_on">%1$s: %2$s. El juego sigue y se volverá a intentar; si lo cierras, se pierde lo nuevo.</string>
     <string name="save_lost">%1$s. El juego se ha cerrado y lo nuevo se ha perdido.</string>
     <string name="save_written_again">Lo que antes no se pudo guardar ya está guardado</string>
+    <string name="unsaved_body">El juego sigue abierto. Si lo cierras ahora, se pierde el progreso nuevo.</string>
+    <string name="unsaved_lose">Cerrar y perder el progreso</string>
+    <string name="unsaved_stay">Seguir jugando</string>
     <string name="save_disk_refused">No se conservó lo último que el juego escribió en su disco: %1$s</string>
     <string name="notice_choice_not_settled">no se pudo aplicar la elección entre las dos copias; ambas se dejan como están</string>
     <string name="notice_choice_not_noted">no se pudo guardar tu elección en este dispositivo; no se envía nada y la pregunta volverá al abrir el juego</string>

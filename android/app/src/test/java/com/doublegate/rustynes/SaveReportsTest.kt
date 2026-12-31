@@ -247,7 +247,7 @@ class SaveReportsTest {
         val at = order.map(publish::indexOf)
         assertEquals("each is there", emptyList<String>(), order.filterIndexed { i, _ -> at[i] < 0 })
         assertEquals(at.sorted(), at)
-        val close = app.substringAfter("fun closeRom() {")
+        val close = app.substringAfter("fun endRom() {")
         assertTrue(close.indexOf("saves?.ending()") in 0..<close.indexOf("raSaveProgress()"))
         val release = app.substringAfter("fun releaseSaves(").substringBefore("\n    }\n")
         assertTrue(release.indexOf("FdsSaves.close(") in 0..<release.indexOf("saves.ended()"))
@@ -257,5 +257,39 @@ class SaveReportsTest {
         assertTrue("one for each opening", "val saves = SaveSession(" in app.substringAfter("private fun prepareRom("))
         assertTrue("none in the place of another", "listOfNotNull(attached.notice, sharedNotice, diskNotice)" in app)
         assertTrue("for (text in prepared.notices + " in publish)
+    }
+
+    /** v3.8.4: before a game ends the player is asked about what fails, and not told beside it. */
+    @Test
+    fun what_would_be_lost_is_asked_about_and_told_by_nobody_else() {
+        assertEquals("nothing", null, reports.trouble())
+        reports.quietly {
+            reports.wrote(BATTERY, full)
+            reports.wrote(PROGRESS, full)
+            reports.sharedWrote("the adapter's memory was not stored")
+        }
+        assertEquals("the question tells it", emptyList<SaveReport>(), taken())
+        val both = SaveReport.Lost(mapOf(BATTERY to full, PROGRESS to full), listOf("the adapter's memory was not stored"))
+        assertEquals(both, reports.trouble())
+        // The game goes on, and the storage has room again.
+        reports.wrote(BATTERY, null)
+        reports.wrote(PROGRESS, null)
+        assertEquals(emptyList<SaveReport>(), taken())
+        reports.sharedWrote(null)
+        assertEquals("it was asked about", listOf(SaveReport.WrittenAgain), taken())
+        assertEquals(null, reports.trouble())
+        // And what fails after the question is told as ever, also when the writes threw.
+        runCatching { reports.quietly { error("a panic of the bridge") } }
+        reports.wrote(DISK, full)
+        assertEquals(listOf(failed(DISK)), taken())
+        assertEquals("known before it was asked", SaveReport.Lost(mapOf(DISK to full), emptyList()), reports.trouble())
+    }
+
+    /** The place in the game is no progress: nobody is asked, and it is told as ever. */
+    @Test
+    fun the_automatic_state_is_told_and_not_asked_about() {
+        reports.quietly { reports.wrote(STATE, full) }
+        assertEquals(listOf(failed(STATE)), taken())
+        assertEquals(null, reports.trouble())
     }
 }

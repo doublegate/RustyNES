@@ -617,6 +617,9 @@ class EmulatorHandle {
     /** v3.8.3: held while one game takes another's place, or ends. */
     internal val gate = GameGate()
 
+    /** v3.8.4: what the player is asked before a game that is not saved ends. */
+    internal val leaving = Leaving()
+
     /**
      * The session is ending (close, teardown): write the disk one last time and
      * give up its key, so nothing writes that file until the next load claims
@@ -833,6 +836,8 @@ internal class Kept(
     val failed: Boolean,
     /** v3.8.4: the memory that the Datach's games share is not in its file. */
     val sharedFailed: Boolean = false,
+    /** v3.8.4: what the player loses if the game ends now, and why; asked for by [GameSession.keepAll]. */
+    val unsaved: String? = null,
 )
 
 /**
@@ -873,6 +878,17 @@ internal class GameSession(context: Context, private val ctrl: NesController, va
             failed = failed || sharedFailed || FdsSaves.needsFlush(ctrl, sha),
             sharedFailed = sharedFailed,
         )
+    }
+
+    /** [keep], and the achievements' [progress], before the player ends the game (v3.8.4). */
+    @Synchronized
+    fun keepAll(context: Context, progress: () -> Unit): Kept {
+        var kept: Kept? = null
+        val unsaved = saves.unsaved {
+            kept = keep(context)
+            progress()
+        }
+        return checkNotNull(kept).run { Kept(state, complete, failed, sharedFailed, unsaved) }
     }
 
     private inner class Files(private val context: Context) : CloudFiles {
@@ -1142,6 +1158,15 @@ private fun prepareRom(
     }
     val filter = GameConfig.filter(context, sha)
     return PreparedRom(ctrl, sha, bytes, name, filter, attached.saver, saves, listOfNotNull(attached.notice, sharedNotice, diskNotice), resume)
+}
+
+/** Write what the achievements have counted in the running game, while they are on. */
+private fun raKeepProgress(context: Context, emulator: EmulatorHandle, settings: AppSettings, evenIfOff: Boolean = false) {
+    val ctrl = emulator.controller ?: return
+    val sha = emulator.romSha ?: return
+    val saves = emulator.session?.saves ?: return
+    if (!settings.raEnabled && !evenIfOff) return
+    keepProgress(ctrl, saves::wrote) { RaProgressStore.save(context, sha, it) }
 }
 
 /**
@@ -1857,7 +1882,8 @@ private fun EmulatorScreen(
     // One at a time and in the order asked for (v3.8.3): of two opened quickly, the first could
     // be ready last and take the place of the second.
     val opening = remember { kotlinx.coroutines.sync.Mutex() }
-    fun openRom(uri: Uri?, name: () -> String?, read: () -> ByteArray, errPrefix: String) {
+    // [lose]: the player has said that what is not saved of the running game may go (v3.8.4).
+    fun openRom(uri: Uri?, name: () -> String?, read: () -> ByteArray, errPrefix: String, lose: Boolean = false) {
         scope.launch {
             opening.withLock {
                 runCatching {
@@ -1868,7 +1894,8 @@ private fun EmulatorScreen(
                             // Write the running game's battery save and state first, so
                             // reopening the same game reads them back. v3.8.3: it stands still
                             // until the other is in its place, so nothing is missing.
-                            val kept = emulator.session?.keep(context)
+                            val kept = emulator.session?.keepAll(context) { raKeepProgress(context, emulator, settings) }
+                            kept?.unsaved?.takeUnless { lose }?.let { throw NotSaved(it) }
                             // And let a setting still in the queue arrive in the file.
                             withContext(GameConfig.storing) {}
                             // v3.8.2 — hardcore needs a login, so without a saved one the
@@ -1882,12 +1909,15 @@ private fun EmulatorScreen(
                                 // Nor another Datach game from the older memory (v3.8.4).
                                 val older = kept?.failed == true && sha == emulator.romSha ||
                                     kept?.sharedFailed == true && isDatach
-                                check(!older) {
+                                check(lose || !older) {
                                     context.getString(R.string.notice_save_not_written)
                                 }
                             }
                         }
-                        publishRom(context, scope, emulator, prepared, settings)
+                        publishRom(context, scope, emulator, prepared, settings).also {
+                            // A question that is still open was about the game that has gone.
+                            emulator.leaving.settle()
+                        }
                     }
                     // v3.8.3: the new controller's login has not been answered yet, whatever
                     // the last one's was. Its answer is what identifies the game.
@@ -1910,7 +1940,9 @@ private fun EmulatorScreen(
                     // then load the same disk again (fdsBiosPicker below, which also tells
                     // what came of it: until then this is a question and not a failure).
                     if (it is MobileException.MissingFdsBios) {
-                        pendingFdsRetry = { openRom(uri, name, read, errPrefix) }
+                        pendingFdsRetry = { openRom(uri, name, read, errPrefix, lose) }
+                    } else if (it is NotSaved) {
+                        emulator.leaving.ask(it.why) { openRom(uri, name, read, errPrefix, lose = true) }
                     } else {
                         say(NoticeKind.FAILED, "$errPrefix: ${it.message}", game = null)
                     }
@@ -2221,12 +2253,14 @@ private fun EmulatorScreen(
     }
 
     // Persist the current RA progress sidecar (if any) for the loaded ROM.
-    fun raSaveProgress(evenIfOff: Boolean = false) {
-        val ctrl = emulator.controller ?: return
-        val sha = emulator.romSha ?: return
-        val saves = emulator.session?.saves ?: return
-        if (!settings.raEnabled && !evenIfOff) return
-        keepProgress(ctrl, saves::wrote) { RaProgressStore.save(context, sha, it) }
+    fun raSaveProgress(evenIfOff: Boolean = false) = raKeepProgress(context, emulator, settings, evenIfOff)
+
+    // v3.8.4: whatever ends the running game by the player's own choice goes through here.
+    fun leaveGame(then: () -> Unit) {
+        emulator.leaving.leave(
+            unsaved = { emulator.gate.holding { emulator.session?.keepAll(context) { raSaveProgress() }?.unsaved } },
+            then = then,
+        )
     }
 
     // v3.6.0 (`T-ANDROID-API37`): LAN / direct-IP netplay needs
@@ -2589,6 +2623,24 @@ private fun EmulatorScreen(
     // to the most-recently-composed enabled handler first, so the menu bar closes
     // before any "exit app" fallthrough. We intentionally do NOT consume back when
     // nothing is open, so the system performs the default (predictive) exit.
+    // v3.8.4: but one that ends the game asks first if the game is not saved. Before the menu's
+    // handler, which so comes first. The intent is the task's, as for the system: the activity's
+    // own is that of the last tile or widget (`onNewIntent`).
+    val fromLauncher = remember {
+        val tasks = runCatching { context.getSystemService(android.app.ActivityManager::class.java)?.appTasks }.getOrNull()
+        tasks?.firstOrNull()?.taskInfo?.baseIntent?.let {
+            it.action == Intent.ACTION_MAIN && it.hasCategory(Intent.CATEGORY_LAUNCHER)
+        } == true
+    }
+    BackHandler(
+        enabled = romLoaded && backEndsTheGame(
+            Build.VERSION.SDK_INT,
+            isRoot = activity?.isTaskRoot == true,
+            fromLauncher = fromLauncher,
+        ),
+    ) {
+        leaveGame { activity?.finish() }
+    }
     BackHandler(enabled = controlsVisible) {
         controlsVisible = false
         menuWantsFocus = false
@@ -2856,7 +2908,7 @@ private fun EmulatorScreen(
         // pad's Guide/chord can open the same menu the touch "MENU pill" toggles.
         // Close the current ROM: persist RA progress, unload, and return to the idle
         // screen (Open button + recent-ROMs list). Mirrors the desktop close_rom.
-        fun closeRom() {
+        fun endRom() {
             // v2.7.4 (AND-09): the final battery write before the controller goes. v3.8.3:
             // and its state, so that the game goes on from here and not from an earlier
             // time the app was in the background.
@@ -2922,7 +2974,7 @@ private fun EmulatorScreen(
             // Open a ROM, or Close the running one (toggles on whether one is loaded).
             if (romLoaded) {
                 Button(
-                    onClick = { closeRom() },
+                    onClick = { leaveGame(::endRom) },
                     modifier = Modifier.focusRequester(menuFocusRequester),
                 ) { Text(stringResource(R.string.action_close)) }
             } else {
@@ -3314,7 +3366,8 @@ private fun EmulatorScreen(
                 } else {
                     LocaleListCompat.forLanguageTags(lang.tag)
                 }
-                AppCompatDelegate.setApplicationLocales(locales)
+                // That ends the running game too (v3.8.4). Refused, it comes at the next start.
+                leaveGame { AppCompatDelegate.setApplicationLocales(locales) }
             },
             // v3.7.0 (D24 row 3, `T-MOBILE-GAME-CORRECTIONS`).
             eqFrequencies = remember { runCatching { equalizerBandFrequencies() }.getOrDefault(emptyList()) },
@@ -3392,13 +3445,32 @@ private fun EmulatorScreen(
             confirmButton = {
                 androidx.compose.material3.TextButton(onClick = {
                     host.updateReadyState.value = false
-                    host.completeFlexibleUpdate()
+                    leaveGame { host.completeFlexibleUpdate() }
                 }) { Text(stringResource(R.string.update_ready_restart)) }
             },
             dismissButton = {
                 androidx.compose.material3.TextButton(onClick = {
                     host.updateReadyState.value = false
                 }) { Text(stringResource(R.string.about_close)) }
+            },
+        )
+    }
+
+    // v3.8.4: the running game is not saved, and the player was about to end it.
+    emulator.leaving.question?.let { unsaved ->
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { emulator.leaving.settle() },
+            title = { Text("RustyNES") },
+            text = { Text(unsaved.why + " " + stringResource(R.string.unsaved_body)) },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = { emulator.leaving.lose() }) {
+                    Text(stringResource(R.string.unsaved_lose), color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(onClick = { emulator.leaving.settle() }) {
+                    Text(stringResource(R.string.unsaved_stay))
+                }
             },
         )
     }

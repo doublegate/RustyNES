@@ -316,10 +316,10 @@ class CloudSyncTest {
         for (closed in app.split("emulator.releaseSaves(context)").drop(1)) {
             assertTrue("in the same step", "emulator.controller = null" in closed.substringBefore("\n            }"))
         }
-        assertEquals("open, close, end", 3, app.split("emulator.gate.holding {").size - 1)
+        assertEquals("open, ask before the end, close, end", 4, app.split("emulator.gate.holding {").size - 1)
         val open = app.substringAfter("fun openRom(uri").substringBefore("LaunchedEffect")
         val held = open.substringAfter("emulator.gate.holding {")
-        val order = listOf("emulator.session?.keep(context)", "prepareRom(", "check(!older)", "publishRom(").map(held::indexOf)
+        val order = listOf("emulator.session?.keepAll(context)", "throw NotSaved(it)", "prepareRom(", "check(lose || !older)", "publishRom(").map(held::indexOf)
         assertEquals(order.sorted(), order)
         assertTrue(order[0] > 0)
         val prepares = app.substringAfter("private fun prepareRom(")

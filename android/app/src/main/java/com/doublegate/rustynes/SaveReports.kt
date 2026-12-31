@@ -57,6 +57,9 @@ internal class SaveReports(private val tell: (SaveReport) -> Unit) {
     private var ending = false
     private var ended = false
 
+    /** Somebody else tells of what fails now ([quietly]). */
+    private var quiet = false
+
     /** What was [said] while the session ended. */
     private val held = mutableListOf<String>()
 
@@ -69,7 +72,8 @@ internal class SaveReports(private val tell: (SaveReport) -> Unit) {
             if (!ending) tellIfWritten()
         } else if (failing.put(thing, failure) == null && !ending) {
             open = true
-            tell(SaveReport.NotWritten(thing, failure))
+            // The state is no part of [trouble], so nobody else would tell of it.
+            if (!quiet || thing == SavedThing.STATE) tell(SaveReport.NotWritten(thing, failure))
         }
     }
 
@@ -83,7 +87,7 @@ internal class SaveReports(private val tell: (SaveReport) -> Unit) {
             if (before != null && !ending) tellIfWritten()
         } else if (before == null && !ending) {
             open = true
-            tell(SaveReport.Said(failure, goesOn = true))
+            if (!quiet) tell(SaveReport.Said(failure, goesOn = true))
         }
     }
 
@@ -92,6 +96,31 @@ internal class SaveReports(private val tell: (SaveReport) -> Unit) {
     fun said(words: String) {
         if (ended) return
         if (ending) held += words else tell(SaveReport.Said(words))
+    }
+
+    /**
+     * Do [writes], whose failures the caller tells of ([trouble], v3.8.4). They count as told,
+     * so that the player hears when they are made good.
+     */
+    fun quietly(writes: () -> Unit) {
+        synchronized(this) { quiet = true }
+        try {
+            writes()
+        } finally {
+            synchronized(this) { quiet = false }
+        }
+    }
+
+    /**
+     * What would be lost if the session ended as things stand, or null: the save, the disk, the
+     * memory of the Datach's games and the achievements' progress. The automatic state is the
+     * place in the game and no progress in it.
+     */
+    @Synchronized
+    fun trouble(): SaveReport.Lost? {
+        val progress = failing.filterKeys { it != SavedThing.STATE }
+        if (progress.isEmpty() && shared == null) return null
+        return SaveReport.Lost(progress, listOfNotNull(shared))
     }
 
     /** The last writes come now. Then [ended]. */
@@ -158,6 +187,13 @@ internal class SaveSession(context: Context, val game: NoticeGame, notices: Noti
         reports.wrote(thing, failure)
     }
 
+    /** Do [writes] and return what of the game is not in its files after them, and why, or null
+     *  (v3.8.4). The player is asked about it, and not told beside that. */
+    fun unsaved(writes: () -> Unit): String? {
+        reports.quietly(writes)
+        return reports.trouble()?.let { "${game.title}: ${loss(it)}." }
+    }
+
     fun ending() = reports.ending()
 
     fun ended() = reports.ended()
@@ -176,11 +212,11 @@ internal class SaveSession(context: Context, val game: NoticeGame, notices: Noti
         is SaveReport.Said -> report.text
         is SaveReport.NotWritten ->
             texts.getString(R.string.save_goes_on, texts.getString(report.thing.notWritten), reason(report.why))
-        is SaveReport.Lost -> texts.getString(
-            R.string.save_lost,
-            lossOf(report.failed.map { (thing, why) -> texts.getString(thing.notWritten) to reason(why) }, report.said),
-        )
+        is SaveReport.Lost -> texts.getString(R.string.save_lost, loss(report))
     }
+
+    private fun loss(report: SaveReport.Lost): String =
+        lossOf(report.failed.map { (thing, why) -> texts.getString(thing.notWritten) to reason(why) }, report.said)
 
     private fun reason(why: Throwable): String =
         if (isStorageFull(why)) texts.getString(R.string.save_storage_full) else why.message ?: why.javaClass.simpleName

@@ -498,6 +498,22 @@ reviewers make the final call; this records what RustyNES will ask for and why.
   its progress is written, so hardcore ends with it; the saved login stays and is used when
   it is switched on again. While a game is paused the app still lets the server's answers
   in, and shows what the bridge has to say.
+- **A game that cannot be saved is not closed over the player's head (v3.8.4, `Leaving.kt`).**
+  Before the player ends a game everything the app keeps of it is written and waited for: the
+  battery save, the disk, the memory shared by the Datach's games and the achievements'
+  progress. If one of these fails the game stays, and a dialog says what failed and why, with
+  "Close and lose the progress" and "Keep playing". Every way out goes through it: Close, any
+  other game (library, recents, file picker), back where the system
+  ends the activity with it, another language, and the restart for an update. A match, by
+  address or by room code, ends no game: it runs on the same console, and the bridge keeps the
+  player's save for afterwards. There is one question at a time, with what was asked for last,
+  and it is kept with the game, so a turned screen shows it again. The automatic state is the
+  place in the game and no progress in it, so it is told of as before and not asked about.
+  Nor is anybody asked about what has been told and cannot be made good: a session that does
+  not save because its file could not be read, and a disk write that the game left half done.
+  **When the system ends the app nobody can be asked:** the app swiped away, the small
+  picture-in-picture window closed, memory taken back, a change of the system's language. What can be written is written as the app leaves the
+  screen, and what fails then is told while the app is still there to do so.
 - **Power Cycle (v3.8.4)** stands beside Reset: it brings the player's save back after a
   movie or a match and starts hardcore that waited, as the messages ask for. Pause does not
   stop a match, as on the desktop.

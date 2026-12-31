@@ -248,6 +248,9 @@
     <string name="save_goes_on">%1$s: %2$s. RustyNES will try again. If you close the game before that works, new progress is lost.</string>
     <string name="save_lost">%1$s. The game is closed, and the new progress is lost.</string>
     <string name="save_written_again">What could not be saved before is saved now</string>
+    <string name="unsaved_body">The game is still open. If you close it now, the new progress is lost.</string>
+    <string name="unsaved_lose">Close and lose the progress</string>
+    <string name="unsaved_stay">Keep playing</string>
     <string name="save_disk_refused">The game\'s last write to its disk was not kept: %1$s</string>
     <string name="notice_choice_not_settled">the choice between the two copies could not be carried out; both are left as they are</string>
     <string name="notice_choice_not_noted">your choice could not be stored on this device; nothing is sent, and the question comes again when the game is opened</string>
