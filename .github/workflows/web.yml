@@ -36,6 +36,8 @@ on:
       - ".cargo/config.toml"
       - "rust-toolchain.toml"
       - "scripts/wasm_size_budget.sh"
+      - ".github/actions/**"
+      - ".github/scripts/install-trunk-tools.sh"
       # The browser tests of the page, its service worker and the figure viewer.
       - "tests/web/**"
       - ".github/workflows/web.yml"
@@ -70,6 +72,8 @@ on:
       - ".cargo/config.toml"
       - "rust-toolchain.toml"
       - "scripts/wasm_size_budget.sh"
+      - ".github/actions/**"
+      - ".github/scripts/install-trunk-tools.sh"
       # The browser tests of the page, its service worker and the figure viewer.
       - "tests/web/**"
       - ".github/workflows/web.yml"
@@ -185,9 +189,16 @@ jobs:
           tar -xzf "$RUNNER_TEMP/trunk.tar.gz" -C /usr/local/bin trunk
           trunk --version
 
+      # trunk fetches these two by itself otherwise, and checks no sum (v3.8.4).
+      - name: Install trunk's wasm-bindgen and wasm-opt, checked
+        run: bash .github/scripts/install-trunk-tools.sh
+
       - name: Build the wasm demo (release) for GitHub Pages
         working-directory: crates/rustynes-frontend/web
         run: trunk build --release --public-url "${PUBLIC_URL}"
+
+      - name: trunk used the checked tools
+        run: bash .github/scripts/install-trunk-tools.sh --used
 
       - name: Enforce wasm size budget (< 5 MiB gzip)
         run: ./scripts/wasm_size_budget.sh crates/rustynes-frontend/web/dist 5242880
@@ -420,9 +431,12 @@ jobs:
   deploy:
     name: deploy to GitHub Pages
     timeout-minutes: 15
-    # Only publish from main / manual dispatch — PRs build + size-gate
-    # but never deploy.
-    if: github.event_name != 'pull_request'
+    # Only publish from main, the one branch of this workflow that the site's
+    # environment takes. A run by hand on another branch or on a tag builds, tests
+    # and stops here (v3.8.4: the environment refused it, which left a failed
+    # deployment behind a run that had passed). A pull request has a ref of its own,
+    # so it never deploys either.
+    if: ${{ github.ref == 'refs/heads/main' }}
     needs: [build, browser]
     runs-on: ubuntu-26.04
     permissions:

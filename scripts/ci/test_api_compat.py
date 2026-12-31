@@ -11,6 +11,7 @@ from __future__ import annotations
 import contextlib
 import io
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -52,7 +53,7 @@ GONE = [
 
 
 class ApiCompat(unittest.TestCase):
-    def main(self, answers: dict[str, tuple[int, str]], accepted=()) -> tuple[int, str]:
+    def main(self, answers: dict[str, tuple[int, str]], accepted=(), had=None) -> tuple[int, str]:
         """`main` for the crates of `answers`, and what it printed."""
         out = io.StringIO()
         with (
@@ -61,7 +62,9 @@ class ApiCompat(unittest.TestCase):
             contextlib.redirect_stdout(out),
         ):
             return api.main(
-                ["--base", "v1"], run=lambda crate, base: answers[crate]
+                ["--base", "v1"],
+                run=lambda crate, base: answers[crate],
+                had=lambda base: set(answers if had is None else had),
             ), out.getvalue()
 
     def test_what_the_tool_writes_is_read(self) -> None:
@@ -103,6 +106,42 @@ class ApiCompat(unittest.TestCase):
         status, said = self.main({"a": (0, FINE)}, accepted[:1])
         self.assertEqual(status, 1)
         self.assertIn("not gone: feature old", said)
+
+    def test_a_library_that_is_gone_is_a_break(self) -> None:
+        status, said = self.main({"a": (0, FINE)}, had=["a", "b"])
+        self.assertEqual(status, 1)
+        self.assertIn("b: a library of v1, and not here", said)
+        self.assertEqual(self.main({"a": (0, FINE)}, [("v1", "b", api.WHOLE)], had=["a", "b"])[0], 0)
+
+    def test_a_new_library_has_nothing_to_compare(self) -> None:
+        status, said = self.main({"a": (0, FINE), "b": (101, "error: not in the baseline")}, had=["a"])
+        self.assertEqual((status, "new since v1, nothing to compare: b" in said), (0, True))
+
+    def test_a_release_is_compared_with_the_one_before(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(api, "ROOT", Path(tmp)):
+            who = ["-c", "user.name=t", "-c", "user.email=t@invalid", "-c", "commit.gpgsign=false"]
+            api.git("init", "-q")
+            for tag in ("v1.0.0", "v1.0.1-rc1", "v1.0.1", None):
+                crate = Path(tmp) / f"crates/{tag or 'last'}/src/lib.rs"
+                crate.parent.mkdir(parents=True)
+                crate.touch()
+                api.git("add", "-A")
+                api.git(*who, "commit", "-q", "--no-verify", "-m", "x")
+                if tag:
+                    api.git(*who, "-c", "tag.gpgsign=false", "tag", tag)
+                if tag == "v1.0.0":
+                    with self.assertRaises(api.NotCompared):
+                        api.newest_tag()
+                if tag == "v1.0.1-rc1":  # a candidate is no release, so HEAD itself is asked
+                    with mock.patch.object(api, "git", wraps=api.git) as asked:
+                        self.assertEqual(api.newest_tag(), "v1.0.0")
+                    self.assertEqual(asked.call_args.args[-1], "HEAD")
+                if tag == "v1.0.1":
+                    self.assertEqual(api.newest_tag(), "v1.0.0")
+            self.assertEqual(api.newest_tag(), "v1.0.1")
+            self.assertEqual(api.libraries_at("v1.0.0"), {"v1.0.0"})
+            with self.assertRaises(api.NotCompared):
+                api.libraries_at("v9")
 
     def test_every_library_crate_is_checked(self) -> None:
         crates = api.libraries()

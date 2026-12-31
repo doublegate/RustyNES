@@ -128,13 +128,10 @@ fn follow_protocol(bus: &mut BlarggBus, max_cycles: u64) -> Outcome {
     while bus.cycles < max_cycles {
         cpu.step(bus);
         let status = [bus.wram[0], bus.wram[1], bus.wram[2], bus.wram[3]];
-        match protocol.observe(bus.cycles, status) {
+        match protocol.look(bus.cycles, status, cpu.is_jammed()) {
             Step::Run => {}
             Step::PressReset => cpu.reset(bus),
             Step::Done(outcome) => return outcome,
-        }
-        if cpu.is_jammed() {
-            return Outcome::Jammed;
         }
     }
     protocol.out_of_time()

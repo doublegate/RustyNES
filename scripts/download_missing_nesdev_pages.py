@@ -244,6 +244,10 @@ def candidate_url_interwiki(stem: str) -> str | None:
     return None
 
 
+class NotAllowed(ValueError):
+    """An address that `robots.txt` does not allow, or that is not the wiki's."""
+
+
 def check_allowed(url: str) -> None:
     """Raise ``ValueError`` for an address `robots.txt` does not allow.
 
@@ -259,7 +263,7 @@ def check_allowed(url: str) -> None:
         or not path.startswith("/wiki/")
         or {".", ".."} & set(path.split("/"))
     ):
-        raise ValueError(f"not an address this script may fetch: {url}")
+        raise NotAllowed(f"not an address this script may fetch: {url}")
 
 
 class _CheckedRedirects(urllib.request.HTTPRedirectHandler):
@@ -292,6 +296,8 @@ def _get_once(url: str) -> tuple[int, bytes, object, str]:
         except Exception:
             body = b""
         return e.code, body, e.headers, e.url or url
+    except NotAllowed as e:  # on a redirect; `fetch` has checked the address itself
+        raise StopFetching(f"{url} redirects to an address that is not allowed: {e}") from e
     except Exception as e:
         print(f"  fetch error {url}: {e}", file=sys.stderr)
         return 0, b"", None, url

@@ -120,8 +120,8 @@ Two distinct concepts:
 
 * **Library ROMs** (this tool): the developer's commercial No-Intro/GoodNES set.
   Staged into the **gitignored** `tests/roms/external/`; never committed.
-* **Test ROMs** (`scripts/release-automation/stage_roms.sh`): the
+* **Test ROMs**: the
   third-party test suites (no licence stated; see `tests/roms/LICENSES.md`) vendored under
-  `tests/roms/nes-test-roms/`. That script force-adds those files *past* the
-  gitignore so they can be **committed** as the accuracy spec. It is unrelated
-  to `coverage.py` — leave it be.
+  `tests/roms/nes-test-roms/`. That folder is ignored, so a file that a new test
+  needs is added by its name (`git add -f -- <file>`), after a look at its licence.
+  It is unrelated to `coverage.py`.

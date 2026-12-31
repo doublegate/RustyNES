@@ -22,7 +22,8 @@ on:
     branches: [main]
     paths: &dependency-graph
       - "**/Cargo.toml"
-      - "Cargo.lock"
+      # The co-simulation crate has a manifest and a lock of its own.
+      - "**/Cargo.lock"
       - "deny.toml"
       - ".cargo/**"
       - ".github/workflows/security.yml"
@@ -80,6 +81,8 @@ jobs:
         with:
           tool: cargo-audit
       - run: cargo audit
+      # v3.8.4: outside the workspace, so the line above does not read it.
+      - run: cargo audit --file crates/rustynes-cosim/Cargo.lock
 
   deny:
     name: Cargo Deny Check
@@ -96,3 +99,7 @@ jobs:
         with:
           tool: cargo-deny
       - run: cargo deny check
+      # v3.8.4: the two crates outside the workspace, by the same rules. `fuzz` has no
+      # committed lock and is never shipped; its engine's NCSA licence is not on the list.
+      - run: cargo deny --manifest-path crates/rustynes-cosim/Cargo.toml check
+      - run: cargo deny --manifest-path fuzz/Cargo.toml check advisories bans sources

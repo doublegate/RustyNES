@@ -78,7 +78,8 @@ env:
 jobs:
   testflight:
     name: Build xcframework + TestFlight upload
-    runs-on: macos-latest
+    # Pinned, as release.yml's: this job signs what it builds.
+    runs-on: macos-26
     timeout-minutes: 60
     # The unattended SCHEDULED refresh is a clean no-op until signing is
     # provisioned: the maintainer sets the `IOS_SIGNING_READY` repo variable to
@@ -92,6 +93,26 @@ jobs:
     # so an un-provisioned repo must not paint every release tag push red.
     if: ${{ github.event_name != 'schedule' || vars.IOS_SIGNING_READY == 'true' }}
     steps:
+      # v3.8.4: the store shows the version of the tree, and testers are told the tag's.
+      # With this workflow's own commit, as in release.yml: a tag does not judge itself.
+      # The checkout below replaces these files.
+      - uses: actions/checkout@v7
+        if: ${{ inputs.tag || github.ref_type == 'tag' }}
+        with:
+          persist-credentials: false
+      - name: The tag names the version of its commit
+        if: ${{ inputs.tag || github.ref_type == 'tag' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GIVEN: ${{ inputs.tag || github.ref_name }}
+        run: |
+          set -euo pipefail
+          tag="${GIVEN#refs/tags/}"
+          manifest="$RUNNER_TEMP/tagged-Cargo.toml"
+          gh api --method GET -H "Accept: application/vnd.github.raw+json" \
+            "repos/${GITHUB_REPOSITORY}/contents/Cargo.toml" -f "ref=refs/tags/${tag}" > "$manifest"
+          python3 -B scripts/ci/release_run.py tag --manifest "$manifest" -- "$tag"
+
       # The release tag when called by release-auto (it exists by then, as
       # release-auto creates it first); otherwise the triggering ref. Named as
       # `refs/tags/`: a bare name takes a BRANCH called v1.2.3 before the tag, and

@@ -12,7 +12,7 @@
 #   cargo install cargo-pgo
 #   rustup component add llvm-tools-preview
 #
-# Training corpus: the committed CC0/MIT test ROMs always work; drop your
+# Training corpus: seven committed test ROMs (tests/roms/LICENSES.md) always work; drop your
 # own game dumps (never committed) into tests/roms/external/PGOGames/ for a
 # more representative profile (varied mappers + heavy scrollers recommended:
 # NROM / MMC1 / MMC3 / MMC5 / VRC6 titles).
@@ -52,6 +52,8 @@ if [ -n "${FEATURES}" ]; then
 fi
 SELECT+=(--bin pgo_trainer --bin rustynes)
 TRIPLE="$(rustc -vV | sed -n 's/host: //p')"
+# Where the caller's cargo builds elsewhere, the copies below would find nothing, or an old one.
+export CARGO_TARGET_DIR="${PWD}/target"
 BUILT="target/${TRIPLE}/release"
 mkdir -p pgo-out
 

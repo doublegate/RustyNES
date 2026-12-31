@@ -332,6 +332,20 @@ class SelfBenchHelpers(unittest.TestCase):
                 with self.assertRaises(SystemExit, msg=args):
                     self_bench.check_paths(*args)
 
+    def test_a_strangers_folder_is_no_work_folder(self):
+        # The run removes <work>/site and <work>/profile; until v3.8.4 whoever's they were.
+        with tempfile.TemporaryDirectory() as d:
+            work = Path(d, "work")
+            args = (str(work), os.path.join(d, "dist"), os.path.join(d, "r"), os.path.join(d, "o"))
+            (work / "site").mkdir(parents=True)
+            (work / "site" / "keep.html").touch()
+            with self.assertRaisesRegex(SystemExit, "not a work folder"):
+                self_bench.check_paths(*args)
+            self.assertTrue((work / "site" / "keep.html").is_file())
+            with self_bench.work_lock(str(work)):  # the mark of a folder used before
+                pass
+            self_bench.check_paths(*args)
+
     def test_run_failed(self):
         self.assertFalse(self_bench.run_failed({"timed_out": False, "clean_exit": None}))
         self.assertFalse(self_bench.run_failed({"timed_out": False, "clean_exit": True}))

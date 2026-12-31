@@ -51,8 +51,8 @@ end
 
 local CONFIG = {
     OUT_PATH    = env_nonempty("MESEN2_AREG_TRACE_OUT") or (env_nonempty("XDG_RUNTIME_DIR") or env_nonempty("HOME") or ".") .. "/mesen2_apu_reg_activation_trace.csv",
-    MAX_FRAMES  = tonumber(os.getenv("MESEN2_AREG_TRACE_MAX_FRAMES") or "120"),
-    RESULT_ADDR = tonumber(os.getenv("MESEN2_AREG_TRACE_RESULT_ADDR") or "0x045C"),
+    MAX_FRAMES  = tonumber(env_nonempty("MESEN2_AREG_TRACE_MAX_FRAMES") or "120"),
+    RESULT_ADDR = tonumber(env_nonempty("MESEN2_AREG_TRACE_RESULT_ADDR") or "0x045C"),
 }
 
 local file = nil

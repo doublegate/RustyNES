@@ -57,16 +57,16 @@ end
 
 local CONFIG = {
     OUT_PATH    = env_nonempty("MESEN2_DMC_TRACE_OUT") or (env_nonempty("XDG_RUNTIME_DIR") or env_nonempty("HOME") or ".") .. "/mesen2_dmc_dma_trace.csv",
-    MAX_FRAMES  = tonumber(os.getenv("MESEN2_DMC_TRACE_MAX_FRAMES") or "120"),
-    RESULT_ADDR = tonumber(os.getenv("MESEN2_DMC_TRACE_RESULT_ADDR") or "0"),
-    DMC_EVENTS  = tonumber(os.getenv("MESEN2_DMC_TRACE_DMC_EVENTS") or "4000"),
+    MAX_FRAMES  = tonumber(env_nonempty("MESEN2_DMC_TRACE_MAX_FRAMES") or "120"),
+    RESULT_ADDR = tonumber(env_nonempty("MESEN2_DMC_TRACE_RESULT_ADDR") or "0"),
+    DMC_EVENTS  = tonumber(env_nonempty("MESEN2_DMC_TRACE_DMC_EVENTS") or "4000"),
     -- AccuracyCoin autostart: press Start on player 1 for AUTOSTART_PRESS_FRAMES
     -- frames beginning at AUTOSTART_FRAME (default off; set non-zero to enable).
-    AUTOSTART_FRAME        = tonumber(os.getenv("MESEN2_DMC_TRACE_AUTOSTART_FRAME") or "0"),
-    AUTOSTART_PRESS_FRAMES = tonumber(os.getenv("MESEN2_DMC_TRACE_AUTOSTART_PRESS_FRAMES") or "6"),
+    AUTOSTART_FRAME        = tonumber(env_nonempty("MESEN2_DMC_TRACE_AUTOSTART_FRAME") or "0"),
+    AUTOSTART_PRESS_FRAMES = tonumber(env_nonempty("MESEN2_DMC_TRACE_AUTOSTART_PRESS_FRAMES") or "6"),
     -- Skip recording until START_FRAME. Lets you target a specific test phase
     -- without filling the CSV with boot + menu + early-suite noise.
-    START_FRAME            = tonumber(os.getenv("MESEN2_DMC_TRACE_START_FRAME") or "0"),
+    START_FRAME            = tonumber(env_nonempty("MESEN2_DMC_TRACE_START_FRAME") or "0"),
 }
 
 local file = nil

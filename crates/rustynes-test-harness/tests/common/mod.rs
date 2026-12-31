@@ -92,8 +92,8 @@ pub fn write_png(path: &Path, fb: &[u8]) -> std::io::Result<()> {
 /// When `RUSTYNES_DUMP_FRAMES=1`, write the framebuffer to
 /// `<DUMP_ROOT>/<corpus>/<rom>_<frame>.png`. Otherwise no-op.
 ///
-/// `<DUMP_ROOT>` defaults to `/tmp/rustynes-baseline-screenshots/`
-/// (regenerable, wiped on CachyOS reboot). To regenerate the committed
+/// `<DUMP_ROOT>` defaults to `rustynes-baseline-screenshots/` in the system's
+/// temporary folder, `/tmp` on Linux, which every checkout on the machine shares. To regenerate the committed
 /// `screenshots/` corpus at the repo root, override via the
 /// `RUSTYNES_DUMP_DIR` env var:
 ///
@@ -109,11 +109,16 @@ pub fn dump_frame_if_requested(corpus: &str, rom_label: &str, frame_label: &str,
     if std::env::var_os("RUSTYNES_DUMP_FRAMES").is_none() {
         return;
     }
-    let root = std::env::var("RUSTYNES_DUMP_DIR")
-        .unwrap_or_else(|_| "/tmp/rustynes-baseline-screenshots".to_string());
-    let dir = format!("{root}/{corpus}");
+    let named = std::env::var("RUSTYNES_DUMP_DIR")
+        .ok()
+        .filter(|dir| !dir.is_empty());
+    let root = named.map_or_else(
+        || std::env::temp_dir().join("rustynes-baseline-screenshots"),
+        Into::into,
+    );
+    let dir = root.join(corpus);
     if let Err(e) = fs::create_dir_all(&dir) {
-        eprintln!("[common] dump dir create failed ({dir}): {e}");
+        eprintln!("[common] dump dir create failed ({}): {e}", dir.display());
         return;
     }
     let safe: String = rom_label
@@ -121,12 +126,12 @@ pub fn dump_frame_if_requested(corpus: &str, rom_label: &str, frame_label: &str,
         .chars()
         .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
         .collect();
-    let path = format!("{dir}/{}_{frame_label}.png", safe.trim_matches('_'));
-    if let Err(e) = write_png(Path::new(&path), fb) {
-        eprintln!("[common] png write failed for {path}: {e}");
+    let path = dir.join(format!("{}_{frame_label}.png", safe.trim_matches('_')));
+    if let Err(e) = write_png(&path, fb) {
+        eprintln!("[common] png write failed for {}: {e}", path.display());
         return;
     }
-    eprintln!("[common] wrote {path}");
+    eprintln!("[common] wrote {}", path.display());
 }
 
 /// Load a ROM by relative path under `tests/roms/`, run `frames`

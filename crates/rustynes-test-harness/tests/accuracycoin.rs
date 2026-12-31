@@ -276,8 +276,9 @@ fn accuracycoin_pass_rate_meets_floor() {
     // can confirm whether the test ROM's "BG bit already set" assumption
     // is honored on our emulator AT THE MOMENT the test runs (not after
     // the full battery completes and PPUMASK_COPY has been touched by
-    // every subsequent test).
-    {
+    // every subsequent test). It asserts nothing and boots a console of its own, so
+    // it runs on request only (v3.8.4): RUSTYNES_CASCADE_A=1, with --nocapture.
+    if std::env::var_os("RUSTYNES_CASCADE_A").is_some() {
         let entry = accuracy_coin::capture_sprite_zero_hit_test_entry_state(72_000);
         match entry {
             Some(p) => {
