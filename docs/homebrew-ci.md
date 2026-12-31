@@ -150,7 +150,8 @@ command that could not run before that of a check that failed.
 
 **What it installs.** RustyNES is built from the action's own commit, so the SHA
 in your `uses:` line pins it, together with the Rust toolchain
-(`rust-toolchain.toml`) and every crate (`Cargo.lock`, `--locked`). The system
+(`rust-toolchain.toml`) and every crate (`Cargo.lock`, `--locked`). The program it
+tests is the one cargo reports to have built, wherever your settings put it. The system
 libraries the binary links against come from the runner image's Ubuntu archive
 and are not pinned one by one; naming the image (`ubuntu-24.04`) holds them to
 that release. Linux runners only. The build takes several minutes each run; the

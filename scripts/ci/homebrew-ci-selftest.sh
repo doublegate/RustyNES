@@ -47,7 +47,7 @@ expect() {
   local name=$1 want=$2 text=$3 command=$4 got=0 out
   shift 4
   : >"$tmp/log"
-  out=$(env -i PATH="$PATH" GITHUB_WORKSPACE="$work" RUSTYNES_BIN="$tmp/rustynes" \
+  out=$(env -i PATH="$PATH" GITHUB_WORKSPACE="$work" BUILT="$tmp/rustynes" \
     STUB_LOG="$tmp/log" "$@" bash "$run_sh" "$command" 2>&1) || got=$?
   if [[ $got != "$want" || $out$(cat "$tmp/log") != *"$text"* ]]; then
     echo "FAIL $name: exit $got, wanted $want and \"$text\""
@@ -60,6 +60,30 @@ expect() {
 }
 
 rom=INPUT_ROM="build/my game.nes"
+
+# The program that is tested is the one that was built: not one that the caller's settings
+# name, nor an older one where cargo usually puts it.
+mkdir "$tmp/stub"
+cat >"$tmp/stub/cargo" <<'STUB'
+#!/usr/bin/env bash
+[[ " $* " == *" --locked "* && " $* " == *" --message-format=json"* ]] || exit 2
+echo '{"reason":"compiler-artifact","target":{"name":"rustynes","kind":["lib"]},"executable":null,"fresh":false}'
+[[ -z ${STUB_BINARY:-} ]] ||
+  echo '{"reason":"compiler-artifact","target":{"name":"rustynes","kind":["bin"]},"executable":"'"$STUB_BINARY"'","fresh":false}'
+echo '{"reason":"build-finished","success":true}'
+STUB
+chmod +x "$tmp/stub/cargo"
+: >"$tmp/output"
+expect "the build says where the program is" 0 "built $tmp/rustynes" build \
+  PATH="$tmp/stub:$PATH" GITHUB_OUTPUT="$tmp/output" STUB_BINARY="$tmp/rustynes" RUSTYNES_BIN=/bin/false
+expect "a build without a program" 1 "named no program" build \
+  PATH="$tmp/stub:$PATH" GITHUB_OUTPUT=/dev/null
+[[ $(cat "$tmp/output") == "binary=$tmp/rustynes" ]] || {
+  echo "FAIL the build's output: $(cat "$tmp/output")"
+  failures=$((failures + 1))
+}
+expect "no other program is run" 0 "[hazards]" test "$rom" RUSTYNES_BIN=/bin/false
+expect "nothing built, nothing tested" 1 "no program was built" test "$rom" BUILT=
 
 # Refusals.
 mkdir "$tmp/mac" && printf '#!/bin/sh\necho Darwin\n' >"$tmp/mac/uname"
@@ -180,7 +204,7 @@ expect "an empty output directory" 0 "[--json-out][$work/empty/hazards.json]" te
 }
 
 # The program's output is bracketed by stop-commands with one random token.
-out=$(env -i PATH="$PATH" GITHUB_WORKSPACE="$work" RUSTYNES_BIN="$tmp/rustynes" \
+out=$(env -i PATH="$PATH" GITHUB_WORKSPACE="$work" BUILT="$tmp/rustynes" \
   STUB_LOG="$tmp/log" "$rom" bash "$run_sh" test)
 token=$(sed -n 's/^::stop-commands::\([0-9a-f]\{32\}\)$/\1/p' <<<"$out")
 if [[ -n $token && $out == *"::stop-commands::$token"*"::error::from the script"*"::$token::"* ]]; then
@@ -199,7 +223,7 @@ emu.onFrame(function()
   assert(emu.read(0x11) <= 60, "the NMI handler counts frames")
 end)
 LUA
-  expect "real: a clean ROM passes" 0 "PASS: 60 frames" test RUSTYNES_BIN="$real" \
+  expect "real: a clean ROM passes" 0 "PASS: 60 frames" test BUILT="$real" \
     INPUT_ROM=clean.nes INPUT_SCRIPT=real.lua INPUT_FRAMES=60 INPUT_HAZARD_FRAMES=20 INPUT_OUTPUT=o
   grep -q '"hazards": \[\]' "$work/o/hazards.json" || {
     echo "FAIL no JSON report"
@@ -227,7 +251,7 @@ LUA
     }
     untouched "real: --json-out $path"
   done
-  expect "real: a hazard fails" 4 "uninitialised RAM: HAZARD" test RUSTYNES_BIN="$real" \
+  expect "real: a hazard fails" 4 "uninitialised RAM: HAZARD" test BUILT="$real" \
     INPUT_ROM=uninit_ram.nes INPUT_HAZARD_FRAMES=20
 fi
 

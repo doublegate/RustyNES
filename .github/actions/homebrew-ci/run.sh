@@ -2,8 +2,10 @@
 # The RustyNES homebrew CI action (action.yml beside this; docs/homebrew-ci.md).
 #
 #   run.sh check   validate the INPUT_* variables and stop
-#   run.sh build   build the `rustynes` binary from this checkout
-#   run.sh test    validate, then run `rustynes test-rom` and `rustynes hazards`
+#   run.sh build   build the `rustynes` binary from this checkout, and say where it is
+#                  (`binary=PATH` in $GITHUB_OUTPUT)
+#   run.sh test    validate, then run `rustynes test-rom` and `rustynes hazards` of the
+#                  binary that $BUILT names
 #
 # The inputs arrive in the environment and are untrusted: a workflow may pass
 # a value taken from a pull request. Each is matched against what it may be
@@ -13,7 +15,6 @@
 set -euo pipefail
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)
-rustynes=${RUSTYNES_BIN:-$root/target/release/rustynes}
 
 # A workflow command's message ends at the first newline, so a value quoted in
 # one must not contain any.
@@ -118,7 +119,15 @@ validate() {
 build() {
   # rustup, which the runner image carries, reads rust-toolchain.toml here.
   cd "$root"
-  cargo build --release --locked -p rustynes-frontend --features scripting --bin rustynes
+  # Where cargo says it put it. A caller's CARGO_TARGET_DIR or a build target moves it, and
+  # until v3.8.4 the test then ran whatever stood in target/release, or in RUSTYNES_BIN.
+  local said binary
+  said=$(cargo build --release --locked -p rustynes-frontend --features scripting --bin rustynes \
+    --message-format=json-render-diagnostics)
+  binary=$(sed -n 's/^{"reason":"compiler-artifact".*"executable":"\([^"\\]*\)".*/\1/p' <<<"$said" | tail -n 1)
+  [[ -n $binary && -x $binary ]] || fail "cargo named no program it built"
+  echo "binary=$binary" >>"${GITHUB_OUTPUT:?}"
+  echo "built $binary"
 }
 
 check_rom() {
@@ -192,6 +201,8 @@ case ${1:-} in
   check) validate ;;
   build) build ;;
   test)
+    rustynes=${BUILT:-}
+    [[ -x $rustynes ]] || fail "no program was built"
     validate
     run_tests
     ;;
