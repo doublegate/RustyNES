@@ -441,6 +441,10 @@ pub fn run_nes_screen_with(
     })
 }
 
+/// Frames between a ROM's request for a reset and the reset: at least 100 ms of any
+/// region. Six NTSC frames, as it was until v3.8.4, are 99.8 ms.
+const RESET_DELAY_FRAMES: u64 = 7;
+
 /// Step `nes` a frame at a time until the `$6000` protocol gives a final result,
 /// pressing Reset whenever the ROM asks for it (`$81`).
 ///
@@ -448,19 +452,16 @@ pub fn run_nes_screen_with(
 /// the host to soft-reset the machine at least 100 ms later, and then check the
 /// state after the reset.
 fn follow_protocol(nes: &mut Nes, max_frames: u64) -> (Outcome, u64) {
-    let mut protocol = Protocol::new(6, 1);
+    let mut protocol = Protocol::new(RESET_DELAY_FRAMES, 1);
     for frame in 1..=max_frames {
         nes.run_frame();
         // `peek`, not the bus's `peek_cpu`: that one is a read of the machine, which leaves
         // its byte on the data bus and its address behind for the next DMA to find.
         let status = [0x6000, 0x6001, 0x6002, 0x6003].map(|a| nes.peek(a));
-        match protocol.observe(frame, status) {
+        match protocol.look(frame, status, nes.cpu().is_jammed()) {
             Step::Run => {}
             Step::PressReset => nes.reset(),
             Step::Done(outcome) => return (outcome, frame),
-        }
-        if nes.cpu().is_jammed() {
-            return (Outcome::Jammed, frame);
         }
     }
     (protocol.out_of_time(), max_frames)
@@ -840,6 +841,42 @@ mod tests {
         // And the wait stays inside the budget.
         let r = run_nes_blargg(&rom(&[&RUNNING, &SIGN, &ASK]), 4).unwrap();
         assert_eq!((r.outcome, r.frames), (Outcome::TimedOut, 4));
+    }
+
+    #[test]
+    fn a_jam_just_before_the_reset_is_a_jam() {
+        // First pass: ask for a reset, wait, count in `$11`, jam. Second pass: report
+        // `$11`. So 1 says that a jam was seen and then reset away. The wait goes
+        // over the frame in which the reset is due, about 0.4 frames at a time.
+        let mut seen = std::collections::BTreeSet::new();
+        for turns in (90..=225u8).step_by(9) {
+            let wait = [0xA0, turns, 0xA2, 0x00, 0xCA, 0xD0, 0xFD, 0x88, 0xD0, 0xFA];
+            let asks = [&RUNNING[..], &SIGN, &[0xE6, 0x10], &ASK, &wait].concat();
+            let first = [&asks[..], &[0xE6, 0x11, JAM]].concat();
+            let mut code = vec![0xA5, 0x10, 0xD0, u8::try_from(first.len()).unwrap()];
+            code.extend(first);
+            code.extend(RUNNING);
+            code.extend([0xA5, 0x11, 0x8D, 0x00, 0x60]);
+            seen.insert(format!(
+                "{:?}",
+                run_nes_blargg(&rom(&[&code]), 60).unwrap().outcome
+            ));
+        }
+        assert_eq!(
+            seen.into_iter().collect::<Vec<_>>(),
+            ["Finished(0)", "Jammed"]
+        );
+    }
+
+    #[test]
+    fn a_reset_comes_a_tenth_of_a_second_after_the_request() {
+        // The shortest frame there is.
+        let waited =
+            rustynes_core::FRAME_DURATION_NTSC * u32::try_from(RESET_DELAY_FRAMES).unwrap();
+        assert!(
+            waited >= std::time::Duration::from_millis(100),
+            "{waited:?}"
+        );
     }
 
     #[test]
