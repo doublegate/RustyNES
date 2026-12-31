@@ -917,7 +917,8 @@ impl VsPanel {
 /// core cannot choose the device of a port, only offer it.
 fn vs_notice(nes: &Nes, guns: [bool; 4]) -> Option<String> {
     let gun = (nes.wants_vs_zapper() && !guns[0] && !guns[1]).then_some(
-        "This game is played with the light gun: choose NES Zapper for a port under Controls",
+        "This game is played with the light gun: choose NES Zapper for port 1 or 2 under \
+         Controls. A pad on either port has the buttons",
     );
     match (nes.vs_protection_notice(), gun) {
         (Some(a), Some(b)) => Some(format!("{a}. {b}")),
@@ -1614,12 +1615,7 @@ impl RustyNesLibretro {
             .and_then(|nes| shared_unit::SharedUnit::new(cart_save_dir.as_deref(), nes));
         self.chips = self.nes.as_ref().and_then(two_chips::Shown::new);
         self.watch_fds_file();
-        self.message = self
-            .active_nes()
-            .and_then(|nes| vs_notice(nes, self.lightgun_ports()));
-        if let Some(notice) = &self.message {
-            self.log(retro_log_level::RETRO_LOG_WARN, notice);
-        }
+        self.say_vs_notice();
         self.vs_panel = VsPanel::default();
         let vs_table: Option<&'static [retro_input_descriptor]> = if self.dual.is_some() {
             Some(&VS_DUAL_DESCRIPTORS.0)
@@ -2053,6 +2049,19 @@ impl RustyNesLibretro {
         }
     }
 
+    /// Have the first frame show [`vs_notice`], behind what it is to show already.
+    fn say_vs_notice(&mut self) {
+        let guns = self.lightgun_ports();
+        let Some(notice) = self.active_nes().and_then(|nes| vs_notice(nes, guns)) else {
+            return;
+        };
+        self.log(retro_log_level::RETRO_LOG_WARN, &notice);
+        self.message = Some(match self.message.take() {
+            Some(first) => format!("{first}. {notice}"),
+            None => notice,
+        });
+    }
+
     /// The game goes: store the shared memory, and forget what its next frame was to say,
     /// which the next game's first frame would show as its own.
     fn leave_shared_unit(&mut self) {
@@ -2396,7 +2405,12 @@ impl RustyNesLibretro {
                 if *is_gun {
                     poll_zapper(ctx, nes, port as u32);
                     if nes.is_vs_system() {
-                        break; // its one gun: the first port's
+                        // Its one gun is the first such port's. It takes the right stick's
+                        // place on $4016, so the buttons are the left one's, on $4017:
+                        // either port's pad presses them, or a gun on port 2 would leave
+                        // a player with a pad on port 1 without any.
+                        nes.set_buttons(1, pads[0] | pads[1]);
+                        break;
                     }
                 }
             }
@@ -4328,6 +4342,30 @@ mod tests {
         // console's two are recorded without touching the bus.
         core.set_port_device(3, RETRO_DEVICE_JOYPAD);
         assert_eq!(core.port_devices[3], RETRO_DEVICE_JOYPAD);
+    }
+
+    /// v3.8.4 (review on #871): what waits for the first frame already is not lost to the
+    /// Vs. notice, nor to its absence.
+    #[test]
+    fn the_vs_notice_takes_no_other_messages_place() {
+        let waiting = || Some("The save could not be read".to_owned());
+        for (rom, gun) in [
+            (&include_bytes!("../../../tests/roms/vs/gun.nes")[..], true),
+            (
+                &include_bytes!("../../../tests/roms/nestest/nestest.nes")[..],
+                false,
+            ),
+        ] {
+            let mut core = RustyNesLibretro {
+                nes: Some(Nes::from_rom(rom).expect("it loads")),
+                message: waiting(),
+                ..RustyNesLibretro::default()
+            };
+            core.say_vs_notice();
+            let said = core.message.expect("still there");
+            assert!(said.starts_with("The save could not be read"), "{said}");
+            assert_eq!(said.contains("light gun"), gun, "{said}");
+        }
     }
 
     /// v3.8.4: the cabinet's gun is on `$4016`, whichever port the player gave to a light

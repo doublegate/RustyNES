@@ -156,9 +156,11 @@ Per `docs/guides/cheat-codes.md` in `libretro/docs`, RetroArch has two independe
   the gun stayed on the bus and the controller on that port did nothing.)
   In a Vs. System game it is the cabinet's gun, on `$4016` whichever of the two
   ports has it (v3.8.4, [`input-devices.md`](../input-devices.md)); the first
-  such port aims.
+  such port aims. It takes the right stick's place, so the game's buttons are the
+  left stick's on `$4017`, and the pads of ports 1 and 2 both press them.
 * **Messages for Vs. System games** (v3.8.4, `vs_notice`). With the first frame
   the core shows, by `SET_MESSAGE`, that a game's copy protection is missing, and
   that a game is played with the light gun when no port is one.
+  A message that waits already is shown before it, not replaced by it.
 * **One read per pad.** Input is polled once per frame (by `rust-libretro`,
   before `on_run`) and each pad is read as one bitmask.

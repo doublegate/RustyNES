@@ -64,22 +64,79 @@ fn the_players_own_choice_comes_first() {
     assert_eq!(ports(&app), (true, false));
 }
 
-/// The mouse aims and shoots: what the game reads changes with it.
+/// The mouse aims and shoots, by the events the window gives, with nothing chosen under
+/// Input: what the game reads changes with it.
 #[test]
 fn the_mouse_is_the_gun() {
-    let (mut app, _dir) = opened(0, ExpansionDevice::None);
-    let trigger = |app: &App| {
-        app.latch_input();
-        let mut emu = app.emu.lock();
-        let nes = emu.nes.as_mut().unwrap();
-        for _ in 0..12 {
-            nes.run_frame();
-        }
-        nes.cpu_bus_peek(0x6008)
+    use winit::event::{DeviceId, ElementState, MouseButton, WindowEvent};
+    for chosen in [ExpansionDevice::None, ExpansionDevice::Zapper] {
+        let (mut app, _dir) = opened(0, chosen);
+        app.window_size = (1024, 960);
+        // The trigger, and the lines on which the gun sees light.
+        let report = |app: &App| {
+            app.latch_input();
+            let mut emu = app.emu.lock();
+            let nes = emu.nes.as_mut().unwrap();
+            for _ in 0..12 {
+                nes.run_frame();
+            }
+            (nes.cpu_bus_peek(0x6008), nes.cpu_bus_peek(0x600E) > 0)
+        };
+        // The box is around pixel (128, 112) of the picture.
+        let aim = |app: &mut App, (x, y): (u16, u16)| {
+            let at = crate::gfx::window_to_nes_pixel;
+            let (w, h) = app.window_size;
+            let aspect = app.config.ui.pixel_aspect_correction;
+            let crop = crate::gfx::effective_overscan(
+                app.config.graphics.hide_overscan,
+                app.config.graphics.overscan,
+            );
+            let position = (0..h)
+                .step_by(2)
+                .flat_map(|cy| {
+                    (0..w)
+                        .step_by(2)
+                        .map(move |cx| (f64::from(cx), f64::from(cy)))
+                })
+                .find(|&(cx, cy)| at(w, h, aspect, crop, cx, cy) == Some((x, y)))
+                .expect("a place in the window");
+            app.pointer_event(&WindowEvent::CursorMoved {
+                device_id: DeviceId::dummy(),
+                position: position.into(),
+            });
+        };
+        let button = |app: &mut App, state| {
+            app.pointer_event(&WindowEvent::MouseInput {
+                device_id: DeviceId::dummy(),
+                state,
+                button: MouseButton::Left,
+            });
+        };
+        assert_eq!(report(&app), (0, false), "no pointer yet");
+        aim(&mut app, (128, 112));
+        assert_eq!(report(&app), (0, true), "in the box");
+        button(&mut app, ElementState::Pressed);
+        assert_eq!(report(&app), (1, true), "pulled");
+        aim(&mut app, (20, 200));
+        assert_eq!(report(&app), (1, false), "in the dark");
+        button(&mut app, ElementState::Released);
+        assert_eq!(report(&app), (0, false), "let go");
+    }
+}
+
+/// A movie brings its own gun, whatever is chosen under Input; and the settings' device is
+/// named where there is none.
+#[test]
+fn the_replay_window_names_the_gun_that_is_there() {
+    let (app, _dir) = opened(0, ExpansionDevice::NetworkController);
+    let port1 = |gun| {
+        app.build_replay_info((rustynes_core::Region::Ntsc, gun))
+            .port1
     };
-    assert_eq!(trigger(&app), 0);
-    app.mouse_pressed = true;
-    assert_eq!(trigger(&app), 1);
+    assert_eq!(
+        (port1(true), port1(false)),
+        ("Vs. light gun", "Network Controller")
+    );
 }
 
 /// Netplay sends pads only, so neither side has a gun: a peer on another host has none.
@@ -107,4 +164,10 @@ fn a_missing_protection_is_said() {
     let said = said(&app);
     assert!(said.contains("copy protection"), "{said}");
     assert!(said.contains(crate::t!(StatusVsGunConnected)), "{said}");
+    // Not the green of "Loaded", and the same English the core has for the other hosts.
+    let line = app.ui.status_message.as_ref().unwrap();
+    assert_eq!(line.color, crate::ui_shell::StatusMessage::info("").color);
+    let emu = app.emu.lock();
+    let core = emu.nes.as_ref().unwrap().vs_protection_notice();
+    assert_eq!(core, Some(crate::t!(StatusVsProtectionMissing)));
 }

@@ -303,8 +303,8 @@ ROMS = {"gun": GUN}
 
 def tool(name):
     home = os.environ.get("CC65_HOME")
-    path = Path(home) / "bin" / name if home else shutil.which(name)
-    if not path or not Path(path).exists():
+    path = shutil.which(name, path=str(Path(home) / "bin")) if home else shutil.which(name)
+    if not path:
         sys.exit(f"{name} not found: set CC65_HOME or put cc65's tools on PATH")
     return str(path)
 

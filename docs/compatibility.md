@@ -97,7 +97,8 @@ was read and nothing said that the chip was missing.
 
 A game with a missing one runs with nothing where the chip would be, and the player is told
 so when it opens (`Nes::vs_protection_notice`): on the desktop's status line, in the browser,
-in the phone apps, and in RetroArch.
+in the phone apps, and in RetroArch. The small canvas build for other pages has no status line and
+writes it to the browser's console only.
 
 An iNES 1.0 header has no such field, and no table in this repository says which dump has
 which type. To set it, use **Tools -> Cartridge Info / Header Editor** ("Vs. hardware", and

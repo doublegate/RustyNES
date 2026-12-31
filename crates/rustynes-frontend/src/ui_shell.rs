@@ -508,8 +508,8 @@ impl UiShell {
         });
     }
 
-    /// v3.8.4 — add `text` to whatever the line says, which keeps its colour and stays
-    /// longer.
+    /// v3.8.4 — add `text` to whatever the line says, which stays longer. An error keeps
+    /// its colour; the green of a success would not suit a sentence that may be a warning.
     pub fn also_say(&mut self, text: String) {
         let old = self.status_message.take().filter(|m| !m.is_expired());
         self.status_message = Some(match old {
@@ -522,7 +522,11 @@ impl UiShell {
                 let more = StatusMessage::info(text);
                 StatusMessage::new(
                     format!("{}{stop} {}", old.text, more.text),
-                    old.color,
+                    if old.is_error() {
+                        old.color
+                    } else {
+                        more.color
+                    },
                     old.duration + more.duration,
                 )
             }

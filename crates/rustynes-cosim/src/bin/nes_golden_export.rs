@@ -380,6 +380,13 @@ fn device_error(args: &Args) -> Option<String> {
             return Some("--vs with --nsf: a music file has no Vs. cabinet".to_owned());
         }
     }
+    // v3.8.4 (review on #871).
+    if d.vs_gun.is_some() && args.bios.is_some() {
+        return Some("--vs-gun with --bios: a disk image has no Vs. cabinet".to_owned());
+    }
+    if d.vs_gun.is_some() && args.nsf.is_some() {
+        return Some("--vs-gun with --nsf: a music file has no Vs. cabinet".to_owned());
+    }
     if d.vs_gun.is_some()
         && (d.four_score.is_some()
             || d.vaus.is_some()
@@ -2305,6 +2312,12 @@ mod device_tests {
             ..DeviceArgs::default()
         };
         assert_eq!(device_error(&args(gun.clone())), None);
+        let mut disk = args(gun.clone());
+        disk.bios = Some("bios.bin".into());
+        assert!(device_error(&disk).is_some_and(|e| e.contains("--vs-gun with --bios")));
+        let mut tune = args(gun.clone());
+        tune.nsf = Some(super::NsfSong::Starting);
+        assert!(device_error(&tune).is_some_and(|e| e.contains("--vs-gun with --nsf")));
         let mut pressed = args(gun.clone());
         pressed.press_start = Some((1, 2));
         assert!(device_error(&pressed).is_some_and(|e| e.contains("--vs-gun")));

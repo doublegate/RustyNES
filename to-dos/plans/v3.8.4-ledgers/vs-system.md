@@ -14,7 +14,7 @@ document on 2026-12-29. No emulator source and no HDL was opened.
 | ID | Point | State | Moves output |
 | --- | --- | --- | --- |
 | `VS-01` | The light gun, NES 2.0 device `$07`: parsed, and nothing else | Done: core, save states, movies, exporter (`--vs-gun`) | no: nothing without the gun |
-| `VS-02` | Who connects it | Done: the desktop by itself, RetroArch through "NES Zapper" | no |
+| `VS-02` | Who connects it | Done: the desktop by itself, RetroArch through "NES Zapper", where the pads of ports 1 and 2 both press the cabinet's buttons then | no |
 | `VS-03` | Browser, Android, iOS have no light gun of any kind | A message says that the game is played with one. Aiming by touch is a feature of its own: ticket proposed | no |
 | `VS-04` | A game whose protection is missing runs without a word | Done: `Nes::vs_protection_notice`, shown by every host | no |
 | `VS-05` | iNES 1.0 dumps of such games | Not done, on purpose: neither vendored table has a hardware type or a gun, and no row was added. The header editor sets both | no |
@@ -59,6 +59,10 @@ Built by `python3 tests/roms/vs/build.py`; what each byte means is in that file.
   mutants, each caught: light inverted, no cable bit, trigger inverted, the end of the strobe
   not sampled, the light of the whole frame, the gun on `$4017`, an owed shift lost in a save
   state, a movie that plays the NES Zapper, and a home console that asks for the gun.
+- From the first review of the pull request (#871), 9 more mutants in the hosts, each caught:
+  a waiting message replaced, the buttons of one port only (two ways), a press and a movement
+  of the pointer not taken, the settings' device named before the gun, the green of a success
+  kept, and the exporter's gun with a disk or a music file.
 - `crates/rustynes-frontend/src/app/vs_tests.rs` (5), two tests in the libretro core, one in the
   phones' bridge, one in the exporter.
 - **Not tried:** a commercial game with this gun. None was at hand but one converted for the

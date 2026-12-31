@@ -3442,8 +3442,37 @@ fn a_vs_gun_game_is_played_through_the_frontends_light_gun() {
     assert_eq!((eighth(false), eighth(true)), (0, 0xFF));
     TRIGGER.store(false, SeqCst);
     KEEP_FRAME.store(false, SeqCst);
-    unload();
+
+    // The cabinet's buttons are on $4017, whichever port has the gun and whichever a pad: a
+    // player with one pad has it on port 1. `$600F` is the button A the ROM read there.
+    let button = || {
+        for _ in 0..12 {
+            run_frame();
+        }
+        let mut state = vec![0_u8; serialize_size()];
+        assert!(serialize(&mut state));
+        let mut nes = Nes::from_rom(GUN).unwrap();
+        let (state, _) = crate::options::split_state(&state).expect("a valid record");
+        nes.restore(state).expect("the state");
+        nes.cpu_bus_peek(0x600F)
+    };
+    for gun in 0..2 {
+        set_port(gun, RETRO_DEVICE_LIGHTGUN);
+        set_port(1 - gun, RETRO_DEVICE_JOYPAD);
+        assert_eq!(button(), 0, "gun on {gun}, nothing pressed");
+        for (pad, held) in PADS.iter().enumerate().take(2) {
+            held.store(1 << RETRO_DEVICE_ID_JOYPAD_A, SeqCst);
+            assert_eq!(button(), 1, "gun on {gun}, pad on {pad}");
+            held.store(0, SeqCst);
+        }
+    }
+    // Without a gun each stick is its own again.
+    set_port(0, RETRO_DEVICE_JOYPAD);
     set_port(1, RETRO_DEVICE_JOYPAD);
+    PADS[0].store(1 << RETRO_DEVICE_ID_JOYPAD_A, SeqCst);
+    assert_eq!(button(), 0, "the right stick is not the left one");
+    PADS[0].store(0, SeqCst);
+    unload();
 }
 
 /// v3.8.3 (review on #859): a frontend that takes a state before the first frame, and gives

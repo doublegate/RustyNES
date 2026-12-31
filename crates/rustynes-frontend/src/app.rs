@@ -792,7 +792,9 @@ fn region_and_gun(nes: Option<&Nes>) -> (rustynes_core::Region, bool) {
 /// is missing, and that it is played with the light gun, which this program connects by
 /// itself where it has one ([`crate::emu::device_for`]).
 pub(crate) fn vs_notice(nes: &Nes, chosen: crate::config::ExpansionDevice) -> Option<String> {
-    let protection = nes.vs_protection_notice().map(str::to_owned);
+    let protection = nes
+        .vs_protection_notice()
+        .map(|_| crate::t!(StatusVsProtectionMissing).to_owned());
     let gun = nes.wants_vs_zapper().then(|| {
         #[cfg(not(target_arch = "wasm32"))]
         if crate::emu::device_for(chosen, nes) == crate::config::ExpansionDevice::Zapper {
@@ -5882,13 +5884,15 @@ impl App {
             rustynes_core::Region::Dendy => ("Dendy", 50),
             rustynes_core::Region::Ntsc => ("NTSC", 60),
         };
-        let port1 = if matches!(
+        // What is on the port comes before what the settings would put there: a movie brings
+        // its own gun.
+        let port1 = if vs_gun {
+            "Vs. light gun"
+        } else if matches!(
             self.config.input.expansion_device,
             ExpansionDevice::NetworkController
         ) {
             "Network Controller"
-        } else if vs_gun {
-            "Vs. light gun"
         } else {
             "Standard pad"
         };
@@ -5929,6 +5933,78 @@ impl App {
         let mut guard = self.emu.lock();
         if let Some(nes) = guard.nes.as_mut() {
             attach_expansion_device(device, nes);
+        }
+    }
+
+    /// The pointer over the game: where it is, and its buttons, for whatever device takes
+    /// them. Which device that is, is not asked here: a gun that the game's header had
+    /// connected by itself is aimed as one the player chose (v3.8.4).
+    #[cfg(not(target_arch = "wasm32"))]
+    fn pointer_event(&mut self, event: &winit::event::WindowEvent) {
+        use winit::event::WindowEvent;
+        match *event {
+            WindowEvent::CursorMoved { position, .. } => {
+                // v1.2.0 Workstream D — accumulate the SNES-mouse relative motion
+                // from the cursor delta, scaled to NES pixels (the window maps to
+                // the 256x240 screen). Drained per produced/published frame.
+                if let Some((px, py)) = self.cursor_pos {
+                    let (ww, wh) = self.window_size;
+                    let dx = (position.x - px) * 256.0 / f64::from(ww.max(1));
+                    let dy = (position.y - py) * 240.0 / f64::from(wh.max(1));
+                    self.mouse_motion_accum.0 += dx;
+                    self.mouse_motion_accum.1 += dy;
+                }
+                // Track the cursor for the Zapper aim / Vaus paddle position.
+                self.cursor_pos = Some((position.x, position.y));
+            }
+            WindowEvent::MouseInput { state, button, .. } => {
+                // v1.0.0 — a click on the always-on shell (a menu / window /
+                // status bar) must not also fire the Zapper / Vaus. Skip the NES
+                // mouse-press when egui claimed the pointer.
+                let egui_pointer = self
+                    .debugger
+                    .as_ref()
+                    .is_some_and(DebuggerOverlay::wants_egui_input);
+                // v3.8.3 — a release counts wherever the pointer is by then.
+                let egui_pointer = egui_pointer && state == winit::event::ElementState::Pressed;
+                if button == winit::event::MouseButton::Left && !egui_pointer {
+                    self.mouse_pressed = state == winit::event::ElementState::Pressed;
+                    // v2.3.6 workstream 0, defect 2 — clicking the game view pins
+                    // that pixel in the Pixel Provenance inspector. The NES image
+                    // is a raw wgpu blit rather than an egui widget, so there is
+                    // no `Response` to hit-test; the conversion inverts the blit's
+                    // own letterbox/crop transform (`gfx::window_to_nes_pixel`) so
+                    // it is correct at any window size, aspect setting and
+                    // overscan crop. A click on a letterbox bar maps to `None` and
+                    // pins nothing, rather than silently pinning an edge pixel.
+                    if state == winit::event::ElementState::Pressed
+                        && let Some((cx, cy)) = self.cursor_pos
+                        && self
+                            .debugger
+                            .as_ref()
+                            .is_some_and(DebuggerOverlay::provenance_open)
+                        && let Some((nx, ny)) = crate::gfx::window_to_nes_pixel(
+                            self.window_size.0,
+                            self.window_size.1,
+                            self.config.ui.pixel_aspect_correction,
+                            crate::gfx::effective_overscan(
+                                self.config.graphics.hide_overscan,
+                                self.config.graphics.overscan,
+                            ),
+                            cx,
+                            cy,
+                        )
+                        && let Some(dbg) = self.debugger.as_mut()
+                    {
+                        dbg.set_provenance_pick(nx, ny);
+                    }
+                }
+                // v1.2.0 Workstream D — the SNES mouse's right button.
+                if button == winit::event::MouseButton::Right && !egui_pointer {
+                    self.mouse_right_pressed = state == winit::event::ElementState::Pressed;
+                }
+            }
+            _ => {}
         }
     }
 
@@ -6164,11 +6240,13 @@ impl App {
             .unwrap_or(u8::MAX);
             let khs = self.input.konami_hyper_shot();
             match self.config.input.expansion_device {
-                // v3.8.4: connected because the game's header asks for it.
-                ExpansionDevice::None if vs_gun => ExpansionMini::Zapper {
-                    trigger: self.mouse_pressed,
-                    on_screen,
-                },
+                // v3.8.4: connected because the game's header asks for it, or by a movie.
+                ExpansionDevice::None | ExpansionDevice::NetworkController if vs_gun => {
+                    ExpansionMini::Zapper {
+                        trigger: self.mouse_pressed,
+                        on_screen,
+                    }
+                }
                 ExpansionDevice::None => ExpansionMini::None,
                 ExpansionDevice::Zapper => ExpansionMini::Zapper {
                     trigger: self.mouse_pressed,
@@ -13118,67 +13196,8 @@ impl ApplicationHandler<AppEvent> for App {
                 }
             }
             #[cfg(not(target_arch = "wasm32"))]
-            WindowEvent::CursorMoved { position, .. } => {
-                // v1.2.0 Workstream D — accumulate the SNES-mouse relative motion
-                // from the cursor delta, scaled to NES pixels (the window maps to
-                // the 256x240 screen). Drained per produced/published frame.
-                if let Some((px, py)) = self.cursor_pos {
-                    let (ww, wh) = self.window_size;
-                    let dx = (position.x - px) * 256.0 / f64::from(ww.max(1));
-                    let dy = (position.y - py) * 240.0 / f64::from(wh.max(1));
-                    self.mouse_motion_accum.0 += dx;
-                    self.mouse_motion_accum.1 += dy;
-                }
-                // Track the cursor for the Zapper aim / Vaus paddle position.
-                self.cursor_pos = Some((position.x, position.y));
-            }
-            #[cfg(not(target_arch = "wasm32"))]
-            WindowEvent::MouseInput { state, button, .. } => {
-                // v1.0.0 — a click on the always-on shell (a menu / window /
-                // status bar) must not also fire the Zapper / Vaus. Skip the NES
-                // mouse-press when egui claimed the pointer.
-                let egui_pointer = self
-                    .debugger
-                    .as_ref()
-                    .is_some_and(DebuggerOverlay::wants_egui_input);
-                // v3.8.3 — a release counts wherever the pointer is by then.
-                let egui_pointer = egui_pointer && state == winit::event::ElementState::Pressed;
-                if button == winit::event::MouseButton::Left && !egui_pointer {
-                    self.mouse_pressed = state == winit::event::ElementState::Pressed;
-                    // v2.3.6 workstream 0, defect 2 — clicking the game view pins
-                    // that pixel in the Pixel Provenance inspector. The NES image
-                    // is a raw wgpu blit rather than an egui widget, so there is
-                    // no `Response` to hit-test; the conversion inverts the blit's
-                    // own letterbox/crop transform (`gfx::window_to_nes_pixel`) so
-                    // it is correct at any window size, aspect setting and
-                    // overscan crop. A click on a letterbox bar maps to `None` and
-                    // pins nothing, rather than silently pinning an edge pixel.
-                    if state == winit::event::ElementState::Pressed
-                        && let Some((cx, cy)) = self.cursor_pos
-                        && self
-                            .debugger
-                            .as_ref()
-                            .is_some_and(DebuggerOverlay::provenance_open)
-                        && let Some((nx, ny)) = crate::gfx::window_to_nes_pixel(
-                            self.window_size.0,
-                            self.window_size.1,
-                            self.config.ui.pixel_aspect_correction,
-                            crate::gfx::effective_overscan(
-                                self.config.graphics.hide_overscan,
-                                self.config.graphics.overscan,
-                            ),
-                            cx,
-                            cy,
-                        )
-                        && let Some(dbg) = self.debugger.as_mut()
-                    {
-                        dbg.set_provenance_pick(nx, ny);
-                    }
-                }
-                // v1.2.0 Workstream D — the SNES mouse's right button.
-                if button == winit::event::MouseButton::Right && !egui_pointer {
-                    self.mouse_right_pressed = state == winit::event::ElementState::Pressed;
-                }
+            WindowEvent::CursorMoved { .. } | WindowEvent::MouseInput { .. } => {
+                self.pointer_event(&event);
             }
             WindowEvent::DroppedFile(path) => {
                 // Native filesystem drag-and-drop. winit's web backend never

@@ -226,8 +226,9 @@ Who connects it:
 | Host | |
 | --- | --- |
 | Desktop | By itself, if the header asks for it and no other device is chosen under **Input**; and for "Zapper" with any Vs. System game. The mouse aims, its left button shoots, and the status line says so |
-| RetroArch | "NES Zapper" on port 1 or 2 means this gun in a Vs. System game. A core cannot choose a port's device, so it shows a message when the header asks for the gun and no port has it |
+| RetroArch | "NES Zapper" on port 1 or 2 means this gun in a Vs. System game. The pads of both ports press the buttons. A core cannot choose a port's device, so it shows a message when the header asks for the gun and no port has it |
 | Browser, Android, iOS | They have no light gun; a message says that the game is played with one |
+| The small canvas build for other pages (`wasm-canvas`) | No light gun either. It has no status line: the message goes to the browser's console only |
 
 Test: `crates/rustynes-core/tests/vs_light_gun.rs` with our own ROM
 `tests/roms/vs/gun.nes`, which reads the report in blanking, counts the lines on which it

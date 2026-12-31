@@ -15,7 +15,7 @@
 //!
 //! | `Nes` setter | recorded as |
 //! | --- | --- |
-//! | `set_expansion_device`, `set_zapper`, `set_vs_zapper` (v3.8.4), `set_paddle`, `set_power_pad`, `set_family_trainer`, `set_snes_mouse`, `set_family_keyboard`, `set_subor_keyboard`, `set_konami_hyper_shot`, `set_bandai_hyper_shot` | [`ExtraInput::devices`] (per port, [`DeviceInput`]) |
+//! | `set_expansion_device`, `set_zapper`, `set_vs_zapper` and `set_light_gun` (v3.8.4), `set_paddle`, `set_power_pad`, `set_family_trainer`, `set_snes_mouse`, `set_family_keyboard`, `set_subor_keyboard`, `set_konami_hyper_shot`, `set_bandai_hyper_shot` | [`ExtraInput::devices`] (per port, [`DeviceInput`]) |
 //! | `set_microphone` | [`ExtraInput::microphone`] |
 //! | `insert_coin`, `clear_coin` | [`ExtraInput::vs_coin`] |
 //! | `set_vs_service` | [`ExtraInput::vs_service`] |
