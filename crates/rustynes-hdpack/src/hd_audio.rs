@@ -202,6 +202,7 @@ fn decode_ogg_capped(
     max_src_samples: u64,
 ) -> Option<Vec<f32>> {
     use lewton::inside_ogg::OggStreamReader;
+    use lewton::{OggReadError, VorbisError};
 
     let mut reader = OggStreamReader::new(std::io::Cursor::new(bytes)).ok()?;
     let src_rate = reader.ident_hdr.audio_sample_rate;
@@ -222,7 +223,19 @@ fn decode_ogg_capped(
 
     let mut mono: Vec<f32> = Vec::new();
     // Each successfully-read packet yields one `Vec<i16>` per channel.
-    while let Ok(Some(pck)) = reader.read_dec_packet() {
+    loop {
+        let pck = match reader.read_dec_packet() {
+            Ok(Some(pck)) => pck,
+            // Bytes behind the last page (a tag some tools append) or a file cut there: what
+            // was read is the track.
+            Ok(None)
+            | Err(VorbisError::OggError(
+                OggReadError::NoCapturePatternFound | OggReadError::ReadError(_),
+            )) => break,
+            // Damaged inside. Until v3.8.4 the part before the damage was the track, and a
+            // tune then looped a fragment of itself.
+            Err(_) => return None,
+        };
         if pck.is_empty() {
             continue;
         }
@@ -674,6 +687,30 @@ mod tests {
         assert!(!tracks[0].pcm.is_empty(), "control");
         assert!(tracks[1].pcm.is_empty(), "FIFO");
         assert!(tracks[2].pcm.is_empty(), "over the cap");
+    }
+
+    /// A track damaged after some of its sound is inert, as a file damaged before it is; one
+    /// with bytes behind its end plays.
+    #[test]
+    fn a_track_with_a_damaged_page_is_inert() {
+        let whole = decode_ogg_to_mono(SILENCE_1S_8K, 8_000)
+            .expect("control")
+            .len();
+        // The last page again, with one byte of its sound changed: its checksum is wrong.
+        let last = SILENCE_1S_8K
+            .windows(4)
+            .rposition(|w| w == b"OggS")
+            .expect("a page");
+        let mut damaged = SILENCE_1S_8K.to_vec();
+        damaged.extend_from_slice(&SILENCE_1S_8K[last..]);
+        *damaged.last_mut().expect("not empty") ^= 0x40;
+        assert!(decode_ogg_to_mono(&damaged, 8_000).is_none());
+        let mut tagged = SILENCE_1S_8K.to_vec();
+        tagged.extend_from_slice(&[b'T'; 128]);
+        assert_eq!(
+            decode_ogg_to_mono(&tagged, 8_000).map(|t| t.len()),
+            Some(whole)
+        );
     }
 
     /// NF-05 — a file declared N times is decoded ONCE and shared, and the
