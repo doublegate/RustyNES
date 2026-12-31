@@ -32,21 +32,23 @@ check() {
             refuse "TURN_SECRET is a sample value, or made from one."
             ;;
     esac
-    # The image's entry point has a shell read each argument once more.
-    case "$1" in
-        *[!A-Za-z0-9+/=._@:%,!-]*)
-            refuse "TURN_SECRET has a character that a shell would change."
-            ;;
-    esac
     kinds=$(printf '%s' "$1" | fold -w 1 | sort -u | wc -l)
     [ "$kinds" -ge 6 ] || refuse "TURN_SECRET repeats a few characters."
 }
 
 found=
 for argument in "$@"; do
+    # The image's entry point has a shell read each argument once more.
+    case "$argument" in
+        --user=*[!A-Za-z0-9+/=._@:%,!-]* | --realm=*[!A-Za-z0-9+/=._@:%,!-]* | \
+            --static-auth-secret=*[!A-Za-z0-9+/=._@:%,!-]*)
+            refuse "TURN_USER, TURN_SECRET or TURN_REALM has a character that a shell would change."
+            ;;
+    esac
     case "$argument" in
         --user=*:*)
             secret=${argument#--user=}
+            # coturn too ends the name at the first colon.
             check "${secret#*:}"
             found=yes
             ;;

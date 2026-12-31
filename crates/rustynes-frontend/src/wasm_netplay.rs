@@ -204,6 +204,11 @@ impl Shared {
         self.max_players.clamp(2, 4)
     }
 
+    /// Whether another player of this room can have this place.
+    fn has_place(&self, peer: u8) -> bool {
+        peer < self.players() && peer != self.slot
+    }
+
     /// v3.8.4 — the part of connecting that needs no console: whether everybody is
     /// connected, runs the same, and does so in time. Whatever does not ends the attempt
     /// with a message. Until v3.8.4 each of these waited for ever.
@@ -908,6 +913,16 @@ fn handle_signal(ws: &WebSocket, shared: &Rc<RefCell<Shared>>, msg: SignalMessag
         (s.phase, s.generation)
     };
     let candidate = matches!(msg, SignalMessage::Candidate { .. });
+    let peer = match &msg {
+        SignalMessage::PeerJoined { slot } => Some(*slot),
+        SignalMessage::Offer { from, .. }
+        | SignalMessage::Answer { from, .. }
+        | SignalMessage::Candidate { from, .. } => Some(*from),
+        _ => None,
+    };
+    if peer.is_some_and(|peer| !shared.borrow().has_place(peer)) {
+        return; // of nobody that this room can have
+    }
     if phase != BrowserNetplayPhase::Connecting
         && !(candidate && phase == BrowserNetplayPhase::InGame)
     {

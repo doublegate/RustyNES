@@ -421,9 +421,8 @@ WebSocket service) that brokers, per match, the standard WebRTC handshake:
    the session began at once and said it a single time.
 
 Each step has an end (v3.8.4). A description that the browser refuses, a connection that ICE
-gives up on, one that takes more than 40 seconds after the player has joined, one that a
-player who was there first does not offer in that time, and a player
-that does not say within 15 seconds what it runs end the attempt with a message in the lobby.
+gives up on, one that a player who was there first does not offer within 40 seconds, one that
+does not come about within 40 seconds of its offer, and a player that does not say within 15 seconds what it runs end the attempt with a message in the lobby.
 Waiting for a player to join has no limit. Candidates that come before the description they
 belong to are kept until it is set. All this runs from a timer too, so it goes on in a tab
 that is not in front; the game does not, and a player whose partner's tab is hidden is told
@@ -585,7 +584,8 @@ the TURN URL/creds from `TURN_*`, STUN default), as `deploy/README.md` lays out:
 **Local two-tab test:**
 
 ```text
-cd deploy && DOMAIN=localhost docker compose up --build
+cd deploy && export TURN_SECRET=$(openssl rand -hex 32)
+DOMAIN=localhost docker compose up --build
 ```
 
 Caddy serves `wss://localhost/` with an internal self-signed CA; coturn provides
@@ -964,7 +964,7 @@ false desync banner.
 | Item | Needs |
 |---|---|
 | Real cross-NAT UDP traversal | A STUN server + two real NATs |
-| Live 3-4 player desktop play across machines (v3.4.0) | Three or four desktops that can reach the host's UDP port (LAN, or a forwarded port): the mesh is direct-IP only, with no room code or TURN path for more than two players. The phone apps host and join such sessions too (v3.8.3, on Android with the choice of the number since v3.8.4); no device has run one. |
+| Live 3-4 player desktop play across machines (v3.4.0) | Three or four desktops that can reach the host's UDP port (LAN, or a forwarded port): the mesh is direct-IP only, with no room code or TURN path for more than two players. The phone apps join such sessions too (v3.8.3), and the iOS app hosts them; Android hosts two players. No device has run one. |
 | Live mobile room-code play across two cellular devices (§2.5) | The hosted `deploy/` relay (the same signaling + coturn stack) + two real devices behind carrier NAT; live STUN through CGNAT + the punch are exercised against the *real* network, which CI cannot reproduce |
 | Live TURN relay play for symmetric-NAT pairs (§2.5) | A **live coturn** server + **two real symmetric-NAT devices**. The relay-transport hand-off itself is wired and mock-TURN-verified (`UdpTransport::from_relay` + `relay_loopback`, see Verified); only the live cross-network run — which CI/offline cannot reproduce — remains. Cone NAT works end-to-end without the relay. |
 | Full browser WebRTC netplay (2-4 players) | The deploy bundle **running** on a host/domain + N real browsers — cannot verify headlessly. Walk the checklist in `deploy/README.md` (2-tab → 2-machine → 4-player matrix + ops/DNS/TLS/TURN-bandwidth steps). |

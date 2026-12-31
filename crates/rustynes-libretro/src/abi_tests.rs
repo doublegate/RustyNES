@@ -2255,6 +2255,15 @@ fn a_disk_write_that_was_taken_back_leaves_the_file_soon() {
         core.fds_filed,
         [&now, &taken_back, &now].map(|disk| disk_digest(disk))
     );
+    // It is in the file now, though it stands first in the list too: with run-ahead a state
+    // is loaded every frame, and the file was written anew each second for good.
+    std::fs::remove_file(&file).expect("the file");
+    for _ in 0..3 {
+        core.take_restored_disk();
+        assert!(core.fds_restored, "fixture: it looks at the disk");
+        core.persist_fds_disk();
+        assert!(!file.exists(), "nothing has changed");
+    }
     let _ = std::fs::remove_file(&file);
 }
 

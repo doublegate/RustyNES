@@ -158,6 +158,9 @@ async function prepare({ resp, html, turn }) {
     if (html === null || !isShell(html)) {
         return;
     }
+    if (turn < ready) {
+        return; // its files are not wanted any more either
+    }
     const cache = await caches.open(CACHE_NAME);
     const files = filesOf(html);
     await Promise.all(

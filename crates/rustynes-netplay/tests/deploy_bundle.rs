@@ -170,6 +170,12 @@ fn the_relay_starts_with_a_secret_that_was_made() {
             assert!(bad.len() < 9 || !why.contains(bad), "it is printed: {why}");
         }
     }
+    let good = made.repeat(2);
+    for (user, realm) in [("me$HOME", "r"), ("me", "a b"), ("me", "`x`")] {
+        let args = [format!("--user={user}:{good}"), format!("--realm={realm}")];
+        let (code, out, _) = start(&[&args[0], &args[1]]);
+        assert_eq!((code, out.as_str()), (Some(78), ""), "{user} {realm}");
+    }
     let (code, ..) = start(&["-c", "/conf"]);
     assert_eq!(code, Some(78), "no secret at all");
     let _ = std::fs::remove_dir_all(&bin);

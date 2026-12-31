@@ -141,12 +141,13 @@ pub struct Note {
 }
 
 impl Note {
-    /// The note after this one, about `copy`.
+    /// The note after this one, about `copy`. Without one, because it could not be read, the
+    /// copy that was named last may still be there, and stays named.
     #[must_use]
     pub fn next(self, copy: Option<Mark>) -> Self {
         Self {
-            count: self.count + 1,
-            of: copy.map(|mark| mark.own),
+            count: self.count.saturating_add(1),
+            of: copy.map(|mark| mark.own).or(self.of),
         }
     }
 
@@ -593,8 +594,19 @@ mod tests {
             let left = local(2, true).map(|l| l.map(|l| l.unless_over(note)));
             let got = outcome(Indexed::Read(Some(vec![1])), left);
             assert_eq!(got.0, Some(first), "{note:?}");
+            // One that is over is somebody's save all the same (another tab's, that had not
+            // seen the note): the next write does not remove it.
+            assert_eq!(got.1, if first == 1 { INDEXED } else { RETIRE });
             assert_eq!(Note::from_bytes(&note.to_bytes()), Some(note));
         }
+        // A copy that cannot be read for a while is still the one that was named before.
+        let named = none.next(Some(COPY));
+        assert_eq!(named.next(None).of, Some(COPY.own));
+        let last = Note {
+            count: u64::MAX,
+            of: None,
+        };
+        assert_eq!(last.next(None).count, u64::MAX);
         for bad in [&[][..], &[1; 7], &[1; 15], &[1; 24]] {
             assert_eq!(Note::from_bytes(bad), None);
         }

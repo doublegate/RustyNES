@@ -2087,9 +2087,9 @@ impl RustyNesLibretro {
             return;
         };
         let digest = disk_digest(&image);
-        let known = self.fds_filed.iter().position(|&filed| filed == digest);
-        let is_filed = known.is_some_and(|at| at + 1 == self.fds_filed.len());
-        if !is_filed && (dirty || known.is_some()) {
+        // The last is what the file holds. The booted disk can stand there and first too.
+        let is_filed = self.fds_filed.last() == Some(&digest);
+        if !is_filed && (dirty || self.fds_filed.contains(&digest)) {
             if let Err(e) = write_file_atomically(&path, &image) {
                 self.fds_restored = restored;
                 self.log(

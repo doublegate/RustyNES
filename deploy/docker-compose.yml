@@ -13,7 +13,7 @@
 #                 RtcConfiguration iceServers at it via [netplay] stun_servers).
 #
 # Quick start (local, self-signed TLS via Caddy's internal CA):
-#   cd deploy && export TURN_SECRET=$(openssl rand -hex 16)
+#   cd deploy && export TURN_SECRET=$(openssl rand -hex 32)
 #   DOMAIN=localhost docker compose up --build
 # Public deploy: set DOMAIN to a real hostname with an A/AAAA record; Caddy then
 # provisions a Let's Encrypt cert automatically. See deploy/README.md.

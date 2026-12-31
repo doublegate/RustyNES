@@ -77,7 +77,7 @@ the mobile note below).
 
 ```bash
 cd deploy
-export TURN_SECRET=$(openssl rand -hex 16)   # fish: set -x TURN_SECRET (openssl rand -hex 16)
+export TURN_SECRET=$(openssl rand -hex 32)   # fish: set -x TURN_SECRET (openssl rand -hex 32)
 DOMAIN=localhost docker compose up --build
 ```
 

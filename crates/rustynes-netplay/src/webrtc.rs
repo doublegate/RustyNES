@@ -42,7 +42,7 @@ use wasm_bindgen::closure::Closure;
 use web_sys::{MessageEvent, RtcDataChannel};
 
 use crate::message::NetMessage;
-use crate::transport::Transport;
+use crate::transport::{Transport, take_in};
 
 /// The shared inbound queue an `onmessage` callback fills and
 /// [`WebRtcTransport::poll`] drains. `Rc<RefCell<…>>` because the callback (a
@@ -89,7 +89,7 @@ impl WebRtcTransport {
             if let Ok(buf) = evt.data().dyn_into::<js_sys::ArrayBuffer>() {
                 let bytes = js_sys::Uint8Array::new(&buf).to_vec();
                 if let Some(msg) = NetMessage::from_bytes(&bytes) {
-                    inbox_cb.borrow_mut().push_back(msg);
+                    take_in(&mut inbox_cb.borrow_mut(), msg);
                 }
                 // A malformed payload is silently dropped — same policy as the
                 // UDP transport's `from_bytes` rejection.
@@ -176,7 +176,7 @@ impl WebRtcMeshTransport {
                 if let Ok(buf) = evt.data().dyn_into::<js_sys::ArrayBuffer>() {
                     let bytes = js_sys::Uint8Array::new(&buf).to_vec();
                     if let Some(msg) = NetMessage::from_bytes(&bytes) {
-                        inbox_cb.borrow_mut().push_back(msg);
+                        take_in(&mut inbox_cb.borrow_mut(), msg);
                     }
                 }
             }) as Box<dyn FnMut(MessageEvent)>);

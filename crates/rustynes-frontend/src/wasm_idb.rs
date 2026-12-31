@@ -388,10 +388,23 @@ pub async fn put_state(rom_sha256: [u8; 32], slot: u8, blob: Vec<u8>) -> Result<
             "the browser did not store it ({why}; is its storage full?)"
         ));
     }
+    let unseen = matches!(
+        local_read(&local_key),
+        Err(StoreError::Shut | StoreError::Unread(_))
+    );
     if let Err(why) = retire_copy(&db, &key, &local_key, true).await {
         log(&format!("save state: an older one stays ({why})"));
         return Err(
             "it is stored, but an older one could not be removed and may come first later".into(),
+        );
+    }
+    // One that was saved while IndexedDB did not open says "the newest" of itself, and cannot
+    // be named in the note while it cannot be read.
+    if unseen && !UNSEEN_SAID.replace(true) {
+        return Err(
+            "it is stored, but the browser's other store cannot be read: an older one in it may \
+             come first later"
+                .into(),
         );
     }
     log(&format!(
@@ -513,6 +526,11 @@ pub async fn scan_slots(rom_sha256: [u8; 32], slots: u8) -> Vec<SlotMeta> {
 // ---------------------------------------------------------------------------
 
 thread_local! {
+    /// The player was told that `localStorage` cannot be read, once a page ([`put_state`]).
+    static UNSEEN_SAID: core::cell::Cell<bool> = const { core::cell::Cell::new(false) };
+}
+
+thread_local! {
     /// What each game of this page knows about the two stores, from its read on
     /// ([`Session`]). By game, because a write can be tried again after the next
     /// game has been loaded.
@@ -602,13 +620,13 @@ pub struct Found {
 }
 
 /// Keep a copy of `own`, a save of `home`, under a free one of the names that `name` gives,
-/// unless there is one already. In `localStorage` only for a browser without the other store.
+/// unless there is one already; returns whether it made one. In `localStorage` only for a browser without the other store.
 async fn keep_copy(
     db: Option<&Db>,
     home: Home,
     own: &[u8],
     name: fn(&str, usize) -> String,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     use rustynes_core::save_copy::{COPIES, Copy, place_for};
     let mut names = Vec::new();
     for n in 0..COPIES {
@@ -624,13 +642,14 @@ async fn keep_copy(
         });
     }
     let Some(n) = place_for(own, names)? else {
-        return Ok(());
+        return Ok(false);
     };
     match db {
         // Another page may have taken the name since: that is an error, and nothing is lost.
         Some(db) => write_record(db, &name(&home.key(), n), own, Over::Nothing).await,
         None => local_write(&name(&home.local_key(), n), own, None),
     }
+    .map(|()| true)
 }
 
 /// `localStorage` did not say what it holds when this game's record was read ([`Copies::Find`]).
@@ -651,12 +670,14 @@ async fn find_copy(db: &Db, home: Home) -> Result<bool, String> {
     {
         return Ok(true);
     }
-    keep_copy(Some(db), home, &copy.bytes, apart_key).await?;
-    push_battery_notice(
-        "The browser's other store has a save of this game that could not be read when the \
-         game was loaded. It is kept beside this one"
-            .into(),
-    );
+    // Said once, and not again when the write that follows fails and is tried again.
+    if keep_copy(Some(db), home, &copy.bytes, apart_key).await? {
+        push_battery_notice(
+            "The browser's other store has a save of this game that could not be read when the \
+             game was loaded. It is kept beside this one"
+                .into(),
+        );
+    }
     Ok(true)
 }
 
