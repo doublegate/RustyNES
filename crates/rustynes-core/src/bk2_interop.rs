@@ -57,7 +57,7 @@ use core::fmt::Write as _;
 
 use crate::Region;
 use crate::controller::Buttons;
-use crate::movie::{FrameInput, MAX_IMPORTED_FRAMES, Movie, StartPoint, TOO_LONG};
+use crate::movie::{FrameInput, Movie, StartPoint, TOO_LONG, log_too_long};
 use thiserror::Error;
 
 /// The filename of the header member inside a `.bk2` ZIP.
@@ -416,6 +416,9 @@ fn parse_log_key(log_key: &str) -> PadColumnMaps {
 /// (parsed but dropped), then one group per controller port. Only P1 and P2 are
 /// mapped.
 fn parse_input_log(input_log: &str) -> Result<Vec<FrameInput>, Bk2Error> {
+    if log_too_long(input_log) {
+        return Err(Bk2Error::Unsupported(TOO_LONG));
+    }
     let mut frames = Vec::new();
     let mut columns: Option<PadColumnMaps> = None;
     let mut frame_line_no = 0usize;
@@ -432,9 +435,6 @@ fn parse_input_log(input_log: &str) -> Result<Vec<FrameInput>, Bk2Error> {
         if line.starts_with('|') {
             let cols = columns.as_ref().ok_or(Bk2Error::MissingLogKey)?;
             frame_line_no += 1;
-            if frames.len() == MAX_IMPORTED_FRAMES {
-                return Err(Bk2Error::Unsupported(TOO_LONG));
-            }
             frames.push(parse_input_line(line, &cols.0, &cols.1, frame_line_no)?);
         }
         // Any other line (comments / unknown sections) is ignored.
@@ -541,6 +541,7 @@ fn parse_int(key: &str, value: &str) -> Result<u32, Bk2Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::movie::MAX_IMPORTED_FRAMES;
     use alloc::vec;
 
     const TEST_SHA: [u8; 32] = [0x7B; 32];
@@ -563,13 +564,12 @@ mod tests {
     /// The same limit as the other importers' (`MAX_IMPORTED_FRAMES`).
     #[test]
     fn a_movie_past_the_limit_is_refused() {
-        let text = |frames| alloc::format!("LogKey:#Reset|#P1 A|\n{}", "|.|.|\n".repeat(frames));
-        let frames = parse_input_log(&text(MAX_IMPORTED_FRAMES)).unwrap();
-        assert_eq!(frames.len(), MAX_IMPORTED_FRAMES);
-        assert!(matches!(
-            parse_input_log(&text(MAX_IMPORTED_FRAMES + 1)),
-            Err(Bk2Error::Unsupported(TOO_LONG))
-        ));
+        // Without a `LogKey`, so that no movie of this length is built: one within the limit
+        // is refused for that.
+        let read = |frames| parse_input_log(&"|\n".repeat(frames)).unwrap_err();
+        let long = |error| matches!(error, Bk2Error::Unsupported(TOO_LONG));
+        assert!(!long(read(MAX_IMPORTED_FRAMES)));
+        assert!(long(read(MAX_IMPORTED_FRAMES + 1)));
     }
 
     #[test]

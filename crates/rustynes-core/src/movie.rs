@@ -884,6 +884,16 @@ pub const MAX_IMPORTED_FRAMES: usize = 1 << 22;
 /// What the importers say then.
 pub const TOO_LONG: &str = "longer than 19 hours";
 
+/// Whether the input log in `text`, a line that opens with `|` for each frame, is longer than
+/// [`MAX_IMPORTED_FRAMES`]. Asked before a frame is built, so that a refused file costs no more
+/// than itself.
+pub fn log_too_long(text: &str) -> bool {
+    text.lines()
+        .filter(|line| line.starts_with('|'))
+        .nth(MAX_IMPORTED_FRAMES)
+        .is_some()
+}
+
 /// Errors produced by movie encode / decode / playback.
 #[derive(Debug, Error)]
 #[non_exhaustive]

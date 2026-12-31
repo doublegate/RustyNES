@@ -226,6 +226,25 @@ const fn within_length(format: &'static str, frames: usize) -> Result<(), Legacy
     Ok(())
 }
 
+/// The frames an `.fcm` stream stands for: each record its delta and one. Stops where the
+/// stream does, or where a delta is cut off, which [`decode_fcm_stream`] then says.
+fn fcm_stream_length(stream: &[u8]) -> usize {
+    let mut length = 0usize;
+    let mut rest = stream;
+    while let Some((&update, tail)) = rest.split_first() {
+        let Some((delta, next)) = tail.split_at_checked(usize::from((update >> 5) & 0x3)) else {
+            break;
+        };
+        let advance = delta
+            .iter()
+            .rev()
+            .fold(0usize, |sum, &byte| sum << 8 | usize::from(byte));
+        length = length.saturating_add(advance + 1);
+        rest = next;
+    }
+    length
+}
+
 /// Decode the `.fcm` toggle/delta stream into a dense per-frame input log.
 ///
 /// The running state of both controllers is held across records; a controller
@@ -239,13 +258,15 @@ fn decode_fcm_stream(
     frame_hint: usize,
 ) -> Result<Vec<FrameInput>, LegacyMovieError> {
     const FMT: &str = "fcm";
-    // One more than the limit, so that a stream which passes it is seen to.
+    // How long it gets is known before a frame of it is built.
+    let length = fcm_stream_length(stream);
     let cap = if frame_hint == 0 {
-        MAX_IMPORTED_FRAMES + 1
+        length
     } else {
-        frame_hint.min(MAX_IMPORTED_FRAMES + 1)
+        length.min(frame_hint)
     };
-    let mut frames: Vec<FrameInput> = Vec::with_capacity(cap.min(4096));
+    within_length(FMT, cap)?;
+    let mut frames: Vec<FrameInput> = Vec::with_capacity(cap);
     // Running held state for P1/P2.
     let mut held = [Buttons::empty(); 2];
     let mut i = 0usize;
@@ -307,7 +328,6 @@ fn decode_fcm_stream(
         emit(&mut frames, &held, 1);
     }
 
-    within_length(FMT, frames.len())?;
     Ok(frames)
 }
 
@@ -838,18 +858,23 @@ mod tests {
         assert!(import_fcm(&b, TEST_SHA).is_err());
     }
 
-    /// The formats with a byte per pad and frame have the same limit.
+    /// The formats with a byte per pad and frame have the same limit. The longest movie they
+    /// take is not built here: that is a quarter of a gibibyte for each.
     #[test]
     fn fmv_and_vmv_refuse_a_movie_past_the_limit() {
-        for (len, taken) in [
-            (MAX_IMPORTED_FRAMES, true),
-            (MAX_IMPORTED_FRAMES + 1, false),
+        assert!(within_length("vmv", MAX_IMPORTED_FRAMES).is_ok());
+        let long = vec![0u8; MAX_IMPORTED_FRAMES + 1];
+        for refused in [
+            import_vmv(&synth_vmv((1u32 << 6) | 1, 0, 0, &long), TEST_SHA),
+            import_fmv(&synth_fmv(0x00, 0x80, &long), TEST_SHA),
         ] {
-            assert_eq!(within_length("vmv", len).is_ok(), taken);
-            let b = synth_vmv((1u32 << 6) | 1, 0, 0, &vec![0u8; len]);
-            assert_eq!(import_vmv(&b, TEST_SHA).is_ok(), taken, "vmv {len}");
-            let b = synth_fmv(0x00, 0x80, &vec![0u8; len]);
-            assert_eq!(import_fmv(&b, TEST_SHA).is_ok(), taken, "fmv {len}");
+            assert!(matches!(
+                refused,
+                Err(LegacyMovieError::Unsupported {
+                    reason: TOO_LONG,
+                    ..
+                })
+            ));
         }
     }
 
