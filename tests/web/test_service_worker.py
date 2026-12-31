@@ -69,8 +69,10 @@ class ServiceWorker(unittest.TestCase):
 
     # --- what a scenario is made of ---------------------------------------------------------------
 
-    def runs(self, page=None, timeout: int = 60000) -> bool:
-        """Whether the program in the page starts (the script and the wasm both arrived)."""
+    def runs(self, page=None, timeout: int = 180000) -> bool:
+        """Whether the program in the page starts (the script and the wasm both arrived).
+
+        The browser compiles all of it: 65 s were measured on a machine at load 62."""
         try:
             (page or self.page).wait_for_function(
                 "() => window.rustynesStarted === true && !!window.wasmBindings", timeout=timeout
@@ -346,8 +348,11 @@ class ServiceWorker(unittest.TestCase):
                     self.first_visit()
                     setattr(self.site.faults, fault, 40)
                     began = time.monotonic()
-                    self.sees(self.a, query)
+                    self.visit(query)
+                    self.assertEqual(self.shown(), self.a.script)
+                    # Of the page alone: a busy machine takes long to start the program.
                     self.assertLess(time.monotonic() - began, 30, "it waited for the server")
+                    self.assertTrue(self.runs(), "the page's program did not start")
 
     def test_a_redirected_page_is_kept_with_its_headers(self) -> None:
         # Compressed, as most hosts send it: what is kept is not.
