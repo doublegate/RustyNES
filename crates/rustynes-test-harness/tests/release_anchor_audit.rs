@@ -400,11 +400,11 @@ fn chain_verdicts(text: &str, previous: &str) -> Vec<(String, bool)> {
     let mut from = 0usize;
     let mut verdicts = Vec::new();
     let mut first = true;
-    // The end of the paragraph that the last "current release" stands in.
-    let mut lead_ends = 0usize;
     while let Some(i) = text[from..].find(MARKER) {
         let start = from + i;
-        let in_lead = start < lead_ends;
+        // Whether this paragraph, up to here, says that it is about the current release.
+        let paragraph = text[..start].rfind("\n\n").map_or(0, |end| end + 2);
+        let in_lead = text[paragraph..start].contains("urrent release");
         let at = start + MARKER.len();
         // Only a real chain link, not any prose that happens to read
         // "... on **v2.5.0 was ...". Checked on the text BEFORE the marker
@@ -438,7 +438,6 @@ fn chain_verdicts(text: &str, previous: &str) -> Vec<(String, bool)> {
             break;
         };
         from += next;
-        lead_ends = from + text[from..].find("\n\n").unwrap_or(text.len() - from);
     }
     verdicts
 }
@@ -1095,6 +1094,10 @@ fn every_chain_of_a_document_is_read_and_versions_are_numbers() {
     assert_eq!(verdicts(&windows, "3.10.0"), ["3.10.0 true", "3.9.0 false"]);
     let late = "Built on **v3.9.0**.\n\nThe current release\n\nBuilt on **v3.10.0**.";
     assert_eq!(verdicts(late, "3.9.0"), ["3.9.0 true", "3.10.0 false"]);
+    // A paragraph between that names the release and holds no chain.
+    let between = "Built on **v3.10.0**.\n\nThe current release is good.\n\n\
+                   The current release is v3.10.1. Built on **v3.9.0**.";
+    assert_eq!(verdicts(between, "3.10.0"), ["3.10.0 true", "3.9.0 false"]);
     let history = "Built on **v3.10.0**.\n\nThe current release\n\nBuilt on **v3.9.0**.";
     assert_eq!(verdicts(history, "3.10.0"), ["3.10.0 true"]);
     let windows = history.replace('\n', "\r\n");

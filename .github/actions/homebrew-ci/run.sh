@@ -126,7 +126,7 @@ build() {
     --message-format=json-render-diagnostics)
   binary=$(jq -r 'select(.reason == "compiler-artifact" and .target.name == "rustynes"
     and .target.kind == ["bin"]) | .executable // empty' <<<"$said") || fail "cargo's report cannot be read (jq)"
-  [[ -n $binary && -x $binary ]] || fail "cargo named no program it built"
+  [[ -f $binary && -x $binary && $binary != *$'\n'* ]] || fail "cargo named no program it built"
   echo "binary=$binary" >>"${GITHUB_OUTPUT:?}"
   echo "built $binary"
 }
@@ -203,7 +203,7 @@ case ${1:-} in
   build) build ;;
   test)
     rustynes=${BUILT:-}
-    [[ -x $rustynes ]] || fail "no program was built"
+    [[ -f $rustynes && -x $rustynes ]] || fail "no program was built"
     validate
     run_tests
     ;;

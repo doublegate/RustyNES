@@ -30,12 +30,13 @@ import json
 import re
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 # The `name:` of ci.yml's job `every-gate`; workflow_audit.py holds the two together.
 EVIDENCE = "every gate ran"
-TAG = re.compile(r"v(\d+\.\d+\.\d+)(?:-[0-9A-Za-z][0-9A-Za-z.-]*)?")
+TAG = re.compile(r"v(\d+\.\d+\.\d+)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?")
 
 
 class Unknown(Exception):
@@ -44,11 +45,13 @@ class Unknown(Exception):
 
 def workspace_version(manifest: str) -> str:
     """`version` of `[workspace.package]`, and of no other table."""
-    table = re.search(r"^\[workspace\.package\][ \t]*\r?\n(.*?)(?=^\[|\Z)", manifest, re.M | re.S)
-    version = table and re.search(r'^version[ \t]*=[ \t]*"(\d+\.\d+\.\d+)"', table[1], re.M)
-    if not version:
-        raise Unknown("no [workspace.package] version like 1.2.3 in the manifest")
-    return version[1]
+    try:
+        version = tomllib.loads(manifest)["workspace"]["package"]["version"]
+    except (tomllib.TOMLDecodeError, KeyError, TypeError) as e:
+        raise Unknown(f"no [workspace.package] version in the manifest: {e!r}") from e
+    if not isinstance(version, str) or not re.fullmatch(r"\d+\.\d+\.\d+", version):
+        raise Unknown(f"the manifest's version {version!r} is not one like 1.2.3")
+    return version
 
 
 def is_candidate(version: str, tags: list[str]) -> bool:

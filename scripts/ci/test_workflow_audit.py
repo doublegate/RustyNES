@@ -142,6 +142,11 @@ class Downloads(unittest.TestCase):
                      f"tar -xf a\n{check}", f"chmod +x a && ./a\n{check}"):  # fmt: skip
             self.assertEqual(self.found(fetch + deaf), 1, deaf)
 
+    def test_a_variable_has_two_spellings(self) -> None:
+        fetch, check = 'curl -o "$f" https://x/a\n', 'echo "$SUM  {0}" | sha256sum -c -'
+        self.assertEqual(self.found(fetch + 'tar -xf "${f}"\n' + check.format("$f")), 1)
+        self.assertEqual(self.found(fetch + check.format("${f}")), 0)
+
     def test_other_ways_to_fetch(self) -> None:
         for bad in ("gh release download v1 -p t.gz", "git clone https://x/y", "npm install -g x", "npm i x",
                     "npx --yes x", "cargo binstall x", "docker pull x:latest", "go install x@latest",
@@ -315,6 +320,10 @@ class GateParity(unittest.TestCase):
         self.assertEqual(audit.strictness(ci, "lint", 3), "RUSTDOCFLAGS=a ")
         self.assertEqual(audit.strictness(ci + "        env:\n          RUSTDOCFLAGS: c\n", "lint", 3), "RUSTDOCFLAGS=c ")
 
+        # A comment does not end the block, however far out it stands.
+        for block in ("env:\n# why\n  RUSTDOCFLAGS: a\njobs:\n  lint:\n", "jobs:\n  lint:\n    env:\n    # why\n      RUSTDOCFLAGS: a\n"):
+            self.assertEqual(audit.strictness(block + "    steps:\n      - run: x\n", "lint", block.partition("  lint:\n")[2].count("\n") + 1), "RUSTDOCFLAGS=a ")
+
     def test_a_program_run_by_node_counts(self) -> None:
         more = CI.replace("      - name: rustfmt\n", "      - run: node scripts/x.mjs\n      - name: rustfmt\n")
         self.assertEqual(len(audit.gate_parity(more, GATES)), 1)
@@ -359,6 +368,13 @@ class TriggerPaths(unittest.TestCase):
         ):
             self.assertEqual(audit.used_files(step(script)), {want}, script)
 
+    def test_the_files_are_those_of_the_tree_that_is_read(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "scripts").mkdir()
+            (Path(tmp) / "scripts/only-here.sh").touch()
+            text = step("bash scripts/only-here.sh\nbash scripts/wasm_size_budget.sh")
+            self.assertEqual(audit.used_files(text, Path(tmp)), {"scripts/only-here.sh"})
+
     def test_a_list_it_cannot_read_is_an_error(self) -> None:
         with self.assertRaises(ValueError):
             audit.path_lists("on:\n  push:\n    paths: [a, b]\njobs:\n")
@@ -396,6 +412,36 @@ class ReleaseEvidence(unittest.TestCase):
 
     def test_the_tree(self) -> None:
         self.assertEqual(self.found(), 0)
+
+    def test_a_push_of_an_untagged_version_skips_no_gate(self) -> None:
+        # Documents only: `code` is forced on, and no path filter matches.
+        self.assertEqual(audit.skipped_on_a_candidate(CI), {})
+        for gate, less in (
+            ("test-roms", "needs.changes.outputs.accuracy == 'true') }}"),
+            ("no_std", "needs.changes.outputs.nostd == 'true') }}"),
+            ("libretro-cross", "needs.changes.outputs.libretro == 'true') }}"),
+        ):
+            at = CI.index(f"\n  {gate}:\n")
+            only = CI[:at] + CI[at:].replace("(needs.setup.outputs.full == 'true'", "(false", 1)
+            self.assertIn(less, only)
+            self.assertEqual(list(audit.skipped_on_a_candidate(only)), [gate])
+            self.assertEqual(self.found(only), 1)
+        forced = "steps.candidate.outputs.full == 'true' || "
+        self.assertEqual(list(audit.skipped_on_a_candidate(self.changed(forced, ""))), ["changes"])
+        waits = self.changed("    needs: [changes, setup]\n", "    needs: [changes, setup, prose]\n")
+        self.assertEqual(len(audit.skipped_on_a_candidate(waits)), 1)
+        with self.assertRaises(ValueError):
+            audit.skipped_on_a_candidate(CI.replace("needs.setup.outputs.full == 'true' }}", "github.actor == 'x' }}"))
+
+    def test_a_push_to_main_is_a_full_run(self) -> None:
+        script = next(s for _, s in audit.run_blocks(audit.job(CI, "setup")) if "full=true" in s)
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "out"
+            out.touch()
+            env = {"PATH": os.environ["PATH"], "GITHUB_OUTPUT": str(out), "EVENT_NAME": "push", "HEAD_REF": "", "IS_DRAFT": ""}
+            subprocess.run(["bash", "-e"], input=script, env=env, text=True, check=True)
+            said = dict(line.split("=", 1) for line in out.read_text().splitlines())
+        self.assertEqual({k: said[k] for k in audit.CANDIDATE["setup"]}, audit.CANDIDATE["setup"])
 
     def test_every_way_to_lose_the_evidence(self) -> None:
         needs = "needs: [changes, setup, lint, test, full-build, test-roms, no_std"

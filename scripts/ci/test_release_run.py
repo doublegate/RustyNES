@@ -67,14 +67,18 @@ class Version(unittest.TestCase):
     def test_the_workspaces_version_and_no_other(self) -> None:
         self.assertEqual(rel.workspace_version(MANIFEST), "3.8.4")
         self.assertEqual(rel.workspace_version(MANIFEST.replace("\n", "\r\n")), "3.8.4")
+        for form in ('[workspace.package] # why\nversion = "3.8.4"\n', "[workspace.package]\nversion = '3.8.4'\n",
+                     '[workspace.package]\nabout = """\n[x]\n"""\nversion = "3.8.4"\n'):  # fmt: skip
+            self.assertEqual(rel.workspace_version(form), "3.8.4")
         for bad in ("", '[package]\nversion = "1.0.0"\n', "[workspace.package]\n[x]\nversion = \"1.0.0\"\n"):
             with self.assertRaises(rel.Unknown):
                 rel.workspace_version(bad)
 
     def test_a_tag_names_the_version_it_is_on(self) -> None:
-        for tag in ("v3.8.4", "v3.8.4-rc1"):
+        for tag in ("v3.8.4", "v3.8.4-rc1", "v3.8.4-rc.1"):
             self.assertIsNone(rel.tag_mismatch(tag, "3.8.4"), tag)
-        for tag in ("v3.8.3", "v3.8.40", "v3.8", "3.8.4", "v3.8.4-", "v3.8.4 ", "v3.8.3-rc1"):
+        for tag in ("v3.8.3", "v3.8.40", "v3.8", "3.8.4", "v3.8.4-", "v3.8.4 ", "v3.8.3-rc1",
+                    "v3.8.4-rc1.", "v3.8.4-rc1..2", "v3.8.4-.a"):
             self.assertTrue(rel.tag_mismatch(tag, "3.8.4"), tag)
         with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()):
             path = Path(tmp) / "Cargo.toml"

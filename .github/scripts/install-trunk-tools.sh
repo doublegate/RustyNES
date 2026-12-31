@@ -22,8 +22,14 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cache="${XDG_CACHE_HOME:-$HOME/.cache}/trunk"
 record="${RUNNER_TEMP:?}/trunk-tools.sha256"
 
-if [[ "${1:-}" == --used ]]; then
-  (cd "$cache" && find . -type f -print0 | sort -z | xargs -0 sha256sum) | diff "$record" - || {
+# Everything in the folder that is no folder: a link counts by what it points to, and one
+# that points nowhere fails.
+sums() {
+  (cd "$cache" && find . ! -type d -print0 | sort -z | xargs -0 sha256sum)
+}
+
+if [[ $# -eq 1 && "$1" == --used ]]; then
+  sums | diff "$record" - || {
     echo "::error::trunk fetched or changed a tool: see the difference above"
     exit 1
   }
@@ -56,5 +62,5 @@ v="$(pinned wasm_opt)"
 name="binaryen-$v-x86_64-linux"
 install "$name" "https://github.com/WebAssembly/binaryen/releases/download/$v/$name.tar.gz" \
   "binaryen-$v" "wasm-opt-$v" bin/wasm-opt
-(cd "$cache" && find . -type f -print0 | sort -z | xargs -0 sha256sum) > "$record"
+sums > "$record"
 cat "$record"

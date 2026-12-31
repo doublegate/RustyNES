@@ -70,7 +70,7 @@ while IFS= read -r name; do
   case "$name" in RUSTYNES_COVERAGE_JOBS|RUSTYNES_FDS_BIOS|RUSTYNES_DAP_FIXTURES) continue ;; esac
   echo "run_gates.sh: $name is set, and is left out of the gates"
   unset "$name"
-done < <(compgen -e | grep -E '^(RUSTYNES|INSTA|PROPTEST|WASM)' || true)
+done < <(compgen -e | grep -E '^(RUSTYNES|INSTA|PROPTEST|WASM)_' || true)
 export INSTA_UPDATE=no
 
 failed=0

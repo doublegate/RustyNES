@@ -210,6 +210,7 @@ def downloads_in(blocks: list[tuple[int, str]]) -> list[tuple[int, str]]:
 
         # A message may name any command.
         lines = [x for x in joined_lines(script) if not MESSAGE.fullmatch(x)]
+        lines = [re.sub(r"\$\{(\w+)\}", r"$\1", x) for x in lines]
         for at, line in enumerate(lines):
             trunk_tools |= bool(re.fullmatch(r"bash \.github/scripts/install-trunk-tools\.sh", line))
             if re.search(r"\btrunk\b[^|;&]*\s(build|serve|watch)\b", line) and not trunk_tools:
@@ -490,7 +491,9 @@ def env_of(lines: list[str], indent: int) -> dict[str, str]:
     found, inside = {}, False
     for text in lines:
         own = len(text) - len(text.lstrip())
-        if text.strip() and own <= indent:
+        if not text.strip() or text.lstrip().startswith("#"):
+            continue
+        if own <= indent:
             inside = bool(re.match(rf"^ {{{indent}}}env:\s*$", text.replace("- env:", "  env:", 1)))
         elif inside and (m := re.match(rf"^ {{{indent + 2}}}({'|'.join(STRICTNESS)}):\s*(.+)$", text)):
             found[m[1]] = plain_scalar(m[2])
@@ -601,23 +604,23 @@ def path_lists(text: str) -> list[list[str]]:
     return lists
 
 
-def used_files(text: str) -> set[str]:
+def used_files(text: str, root: Path = ROOT) -> set[str]:
     """The actions and scripts of this repository that a workflow's jobs run."""
     actions = re.findall(r"^\s*(?:- )?uses: \./(\.github/actions/[\w-]+)\s*$", text, re.M)
     scripts = (
         path
         for _, script in run_blocks(text)
         for path in re.findall(r"(?<![\w./-])(?:\.\.?/)*([\w.-]+/[\w./-]+\.(?:sh|py|mjs|cjs|js|txt))\b", without_comments(script))
-        if (ROOT / path).is_file()
+        if (root / path).is_file()
     )
     return {f"{a}/action.yml" for a in actions} | set(scripts)
 
 
-def trigger_paths(name: str, text: str) -> list[str]:
+def trigger_paths(name: str, text: str, root: Path = ROOT) -> list[str]:
     return [
         f"trigger-path: {name} runs {path}, and a change of it alone does not start {name}"
         for patterns in path_lists(text)
-        for path in sorted(used_files(text))
+        for path in sorted(used_files(text, root))
         if not any(glob_regex(p).match(path) for p in patterns)
     ]
 
@@ -658,6 +661,49 @@ def needs(ci: str, name: str) -> set[str]:
     return {x.strip() for x in m[1].split(",")}
 
 
+# What a push to main says of a version without a tag, when it changes documents only.
+CANDIDATE = {"changes": {"code": "true"}, "setup": {"full": "true", "heavy": "true"}}
+
+
+def answer(expression: str, values: dict[str, str]) -> bool | str:
+    """The value of a workflow's expression made of names, texts, comparisons, `&&` and `||`,
+    which give one of their two sides in Python as they do there."""
+    words = re.findall(r"'[^']*'|[\w.-]+|&&|\|\||[!=]=|[()]|\S", re.sub(r"^\$\{\{|\}\}$", "", expression.strip()))
+    python = []
+    for word in words:
+        if word in ("&&", "||", "true", "false"):
+            word = {"&&": "and", "||": "or"}.get(word, word.title())
+        elif word not in ("(", ")", "==", "!=") and not word.startswith("'"):
+            if word not in values:
+                raise ValueError(f"`{word}` in a condition is not read here")
+            word = repr(values[word])
+        python.append(word)
+    return eval(" ".join(python), {"__builtins__": {}})  # noqa: S307 (texts and operators only)
+
+
+def skipped_on_a_candidate(ci: str) -> dict[str, str]:
+    """The gates that such a push leaves out, with the reason. One is enough: `every-gate` is
+    skipped with it, and the release waits for a run that never comes."""
+    changes = job(ci, "changes")
+    values = {f"needs.changes.outputs.{x}": "false" for x in re.findall(r"^      (\w+): \$\{\{", changes, re.M)}
+    values |= {f"needs.{where}.outputs.{x}": v for where, said in CANDIDATE.items() for x, v in said.items()}
+    gates, found = needs(ci, EVIDENCE_JOB), {}
+    code = re.search(r"^      code: (.*)$", changes, re.M)
+    steps = {x: "false" for x in re.findall(r"steps\.[\w-]+\.outputs\.\w+", changes)}
+    steps |= {"steps.candidate.outputs.full": "true", "github.event_name": "push"}
+    if not code or answer(code[1], steps) != "true":
+        found["changes"] = "`code` is not true"
+    for gate in sorted(gates):
+        text = job(ci, gate)
+        condition = re.search(r"^    if:((?:.*)(?:\n      .*)*)", text, re.M)
+        if condition and not answer(re.sub(r"^\s*>-", "", condition[1]), values):
+            found[gate] = " ".join(condition[1].split())
+        first = re.search(r"^    needs: \[?([^\]\n]*)", text, re.M)
+        if first and (other := {x.strip() for x in first[1].split(",")} - gates):
+            found[gate] = f"it waits for {', '.join(sorted(other))}"
+    return found
+
+
 def release_evidence(ci: str, auto: str, name: str) -> list[str]:
     """`name` is what release_run.py looks for among the names of the run's jobs."""
     found = []
@@ -673,6 +719,8 @@ def release_evidence(ci: str, auto: str, name: str) -> list[str]:
     for gate in sorted(gates):
         if re.search(r"^ +(- )?continue-on-error:", job(ci, gate), re.M):
             found.append(f"`{gate}` may fail and still count (continue-on-error)")
+    for gate, why in skipped_on_a_candidate(ci).items():
+        found.append(f"`{gate}` is left out when documents alone are pushed for a version without a tag: {why}")
     # The step's own line, its condition, and nothing behind it that hears the answer.
     steps = re.split(r"(?m)^      - ", re.sub(r"(?m)^\s*#.*\n", "", job(auto, "prepare")))
     ask = 'python3 -B scripts/ci/release_run.py evidence "$jobs" --sha "$CI_SHA"'
@@ -712,9 +760,9 @@ def audit(root: Path) -> list[str]:
         found += shell_expressions(name, text) + bare_tags(name, text)
         found += downloads(name, text) + moving_actions(name, text)
         if path in workflows:
-            found += trigger_paths(name, text) + deploy_refs(name, text)
+            found += trigger_paths(name, text, root) + deploy_refs(name, text)
     # And the scripts they run, one level deep.
-    run = set().union(*(used_files(p.read_text(encoding="utf-8")) for p in [*workflows, *actions]))
+    run = set().union(*(used_files(p.read_text(encoding="utf-8"), root) for p in [*workflows, *actions]))
     for path in sorted({*(root / ".github").glob("scripts/*.sh"), *(root / f for f in run if f.endswith(".sh"))}):
         script, name = path.read_text(encoding="utf-8"), str(path.relative_to(root))
         found += [f"download: {name}: {why}" for _, why in downloads_in([(1, script)])]

@@ -81,6 +81,9 @@ expect "the build says where the program is" 0 "built $tmp/rustynes" build \
 ln -s rustynes "$tmp/a\\b"
 expect "a path that JSON writes another way" 0 "built $tmp/a\\b" build \
   PATH="$tmp/stub:$PATH" GITHUB_OUTPUT=/dev/null STUB_BINARY="$tmp/a\\b"
+expect "a folder is no program" 1 "named no program" build \
+  PATH="$tmp/stub:$PATH" GITHUB_OUTPUT=/dev/null STUB_BINARY="$tmp"
+expect "nor is a folder tested" 1 "no program was built" test "$rom" BUILT="$tmp"
 expect "a build without a program" 1 "named no program" build \
   PATH="$tmp/stub:$PATH" GITHUB_OUTPUT=/dev/null
 [[ $(cat "$tmp/output") == "binary=$tmp/rustynes" ]] || {
