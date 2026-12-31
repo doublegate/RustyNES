@@ -3412,6 +3412,40 @@ fn a_state_carries_the_four_screens() {
     unload();
 }
 
+/// v3.8.4: a Vs. System game played with the light gun. With no port set to one the player is
+/// told where to choose it; set on port 2, it is the cabinet's gun, and its trigger is the
+/// eighth bit the game reads on `$4016`.
+#[test]
+fn a_vs_gun_game_is_played_through_the_frontends_light_gun() {
+    static GUN: &[u8] = include_bytes!("../../../tests/roms/vs/gun.nes");
+    let _frontend = frontend();
+    let shown = || held(&MESSAGES).clone();
+    for port in 0..2 {
+        set_port(port, RETRO_DEVICE_JOYPAD);
+    }
+    let before = shown().len();
+    assert!(load(GUN, true));
+    run_frame();
+    let said = &shown()[before..];
+    assert!(said.len() == 1 && said[0].contains("light gun"), "{said:?}");
+
+    set_port(1, RETRO_DEVICE_LIGHTGUN);
+    KEEP_FRAME.store(true, SeqCst);
+    // The ROM shows what it read as squares; the eighth is at row 3, column 15.
+    let eighth = |pulled: bool| {
+        TRIGGER.store(pulled, SeqCst);
+        for _ in 0..12 {
+            run_frame();
+        }
+        held(&LAST_FRAME)[(3 * 8 + 4) * 256 * 4 + (15 * 8 + 4) * 4]
+    };
+    assert_eq!((eighth(false), eighth(true)), (0, 0xFF));
+    TRIGGER.store(false, SeqCst);
+    KEEP_FRAME.store(false, SeqCst);
+    unload();
+    set_port(1, RETRO_DEVICE_JOYPAD);
+}
+
 /// v3.8.3 (review on #859): a frontend that takes a state before the first frame, and gives
 /// it back, must not have the game's own save go over the Datach's shared memory.
 #[test]

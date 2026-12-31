@@ -61,7 +61,7 @@ pub struct ReplayInfo {
     /// the elapsed-time readout. Display-only approximation of the precise
     /// 60.0988 / 50.007 Hz; clearly a wall-clock estimate, not a timing source.
     pub region_hz: u32,
-    /// Player-1 device label (always the standard pad today).
+    /// Player-1 device label (the standard pad, a Network Controller, or a Vs. System's light gun).
     pub port1: &'static str,
     /// Player-2 / expansion device label (standard pad, or the attached
     /// expansion peripheral — Zapper, Vaus, SNES mouse, Power Pad, keyboard...).

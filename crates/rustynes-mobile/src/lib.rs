@@ -2308,6 +2308,21 @@ impl NesController {
 
     // --- Vs. DualSystem cabinet (v2.9.7 "Tandem", plan item 7) ----------
 
+    /// v3.8.4 — what the player is told when a Vs. System game opens, in English: that
+    /// its copy protection is missing, and that it is played with a light gun, which the
+    /// phone apps do not have. `None` for every other game.
+    pub fn opening_notice(&self) -> Option<String> {
+        let g = self.lock();
+        let gun = g
+            .nes
+            .wants_vs_zapper()
+            .then_some("This game is played with a light gun, which this app does not have");
+        match (g.nes.vs_protection_notice(), gun) {
+            (Some(a), Some(b)) => Some(format!("{a}. {b}")),
+            (a, b) => a.or(b).map(str::to_owned),
+        }
+    }
+
     /// v2.9.7 — whether the loaded ROM is a Vs. `DualSystem` cabinet: two
     /// consoles, two screens. A host that sees `true` shows
     /// [`Self::sub_framebuffer`] beside (or under) the main frame, and routes
@@ -5524,6 +5539,25 @@ mod tests {
                 "a refusal queues no warning"
             );
         }
+    }
+
+    /// v3.8.4: what a Vs. System game's player is told when it opens.
+    #[test]
+    fn a_vs_games_opening_notice_names_the_gun_and_the_protection() {
+        let said = |hardware: u8| {
+            let mut rom = include_bytes!("../../../tests/roms/vs/gun.nes").to_vec();
+            rom[13] |= hardware << 4;
+            let ctrl = NesController::new(rom, 48_000).expect("the ROM loads");
+            ctrl.opening_notice().expect("said")
+        };
+        assert!(said(0).contains("light gun") && !said(0).contains("protection"));
+        assert!(said(4).contains("light gun") && said(4).contains("protection"));
+        let ctrl = NesController::new(
+            include_bytes!("../../../tests/roms/nestest/nestest.nes").to_vec(),
+            48_000,
+        )
+        .unwrap();
+        assert_eq!(ctrl.opening_notice(), None);
     }
 
     // v2.0.3 host-i18n (PR #235 follow-up): the machine-readable `HostWarning` code

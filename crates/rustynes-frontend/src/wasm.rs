@@ -308,6 +308,11 @@ fn load_rom_bytes(bytes: Vec<u8>) {
                 }
                 None => None,
             };
+            // v3.8.4: this embed has no mouse input, so a gun game cannot be played.
+            if let Some(notice) = crate::app::vs_notice(&nes, crate::config::ExpansionDevice::None)
+            {
+                log(&notice);
+            }
             let dual_mode = cabinet.is_some();
             // NOT `EmuCore::set_nes`: this is the canvas embed's own
             // `Emu`, which holds no mapper-name cache to refresh, so

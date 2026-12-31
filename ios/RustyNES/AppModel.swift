@@ -463,6 +463,7 @@ final class AppModel: ObservableObject {
             emulator = core
             startWarningPoll()
             for notice in [batteryNotice, diskNotice].compactMap({ $0 }) { errorMessage = notice }
+            if let notice = core.openingNotice { warningMessage = notice }
             currentEntry = entry
             // After `emulator` and `currentEntry` name the new game, so the
             // first tick keys and reads its disk (v3.6.0).

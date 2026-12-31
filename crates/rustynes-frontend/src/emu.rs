@@ -670,6 +670,20 @@ fn settle_network_controller_port(nes: &mut Nes, expansion: ExpansionDevice) {
     }
 }
 
+/// v3.8.4 — the device a game gets when the player chose `chosen`.
+///
+/// That is `chosen`, but for a player who chose nothing and a Vs. System game whose header
+/// says it is played with the light gun: such a game cannot be played without it.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+pub fn device_for(chosen: ExpansionDevice, nes: &Nes) -> ExpansionDevice {
+    if chosen == ExpansionDevice::None && nes.wants_vs_zapper() {
+        ExpansionDevice::Zapper
+    } else {
+        chosen
+    }
+}
+
 /// Drive an attached SNES mouse from the host's.
 #[cfg(not(target_arch = "wasm32"))]
 fn drive_snes_mouse(nes: &mut Nes, inputs: &FrameInputs) {
@@ -2017,10 +2031,10 @@ impl EmuCore {
             {
                 let (nx, ny) = inputs.mouse_nes;
                 settle_network_controller_port(nes, inputs.expansion);
-                match inputs.expansion {
+                match device_for(inputs.expansion, nes) {
                     ExpansionDevice::None => {}
                     ExpansionDevice::Zapper => {
-                        nes.set_zapper(1, nx, ny, inputs.mouse_pressed);
+                        nes.set_light_gun(nx, ny, inputs.mouse_pressed);
                     }
                     ExpansionDevice::Vaus => {
                         #[allow(clippy::cast_possible_truncation)]

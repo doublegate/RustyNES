@@ -508,6 +508,28 @@ impl UiShell {
         });
     }
 
+    /// v3.8.4 — add `text` to whatever the line says, which keeps its colour and stays
+    /// longer.
+    pub fn also_say(&mut self, text: String) {
+        let old = self.status_message.take().filter(|m| !m.is_expired());
+        self.status_message = Some(match old {
+            Some(old) => {
+                let stop = if old.text.ends_with(['.', '!', '?']) {
+                    ""
+                } else {
+                    "."
+                };
+                let more = StatusMessage::info(text);
+                StatusMessage::new(
+                    format!("{}{stop} {}", old.text, more.text),
+                    old.color,
+                    old.duration + more.duration,
+                )
+            }
+            None => StatusMessage::info(text),
+        });
+    }
+
     /// Drop the current status message if it has fully faded.
     pub fn clear_expired_status(&mut self) {
         if self

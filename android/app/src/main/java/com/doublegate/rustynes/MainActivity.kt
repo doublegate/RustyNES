@@ -1128,7 +1128,7 @@ private fun prepareRom(
         }
     }
     val filter = GameConfig.filter(context, sha)
-    return PreparedRom(ctrl, sha, bytes, name, filter, attached.saver, saves, listOfNotNull(attached.notice, sharedNotice, diskNotice), resume)
+    return PreparedRom(ctrl, sha, bytes, name, filter, attached.saver, saves, listOfNotNull(attached.notice, sharedNotice, diskNotice, ctrl.openingNotice()), resume)
 }
 
 /**

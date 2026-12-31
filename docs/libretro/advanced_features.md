@@ -154,5 +154,11 @@ Per `docs/guides/cheat-codes.md` in `libretro/docs`, RetroArch has two independe
 * **Zapper.** Selecting "NES Zapper" on port 1 or 2 attaches the light gun on
   the next frame; selecting "NES Controller" again unplugs it. (Until v2.8.1
   the gun stayed on the bus and the controller on that port did nothing.)
+  In a Vs. System game it is the cabinet's gun, on `$4016` whichever of the two
+  ports has it (v3.8.4, [`input-devices.md`](../input-devices.md)); the first
+  such port aims.
+* **Messages for Vs. System games** (v3.8.4, `vs_notice`). With the first frame
+  the core shows, by `SET_MESSAGE`, that a game's copy protection is missing, and
+  that a game is played with the light gun when no port is one.
 * **One read per pad.** Input is polled once per frame (by `rust-libretro`,
   before `on_run`) and each pad is read as one bitmask.

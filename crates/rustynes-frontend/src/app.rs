@@ -726,6 +726,7 @@ fn palette_for_config(config: &crate::config::Config) -> Option<[[u8; 3]; 64]> {
 #[cfg(not(target_arch = "wasm32"))]
 fn attach_expansion_device(device: crate::config::ExpansionDevice, nes: &mut Nes) {
     use crate::config::ExpansionDevice;
+    let device = crate::emu::device_for(device, nes);
     // v3.7.4: the Network Controller is the one device on port 1 ($4016);
     // every other choice leaves that port to the standard pad, and the
     // Network Controller leaves port 2 to it. Clearing an empty port is a
@@ -738,7 +739,9 @@ fn attach_expansion_device(device: crate::config::ExpansionDevice, nes: &mut Nes
     match device {
         ExpansionDevice::None => nes.set_expansion_device(1, None),
         ExpansionDevice::Zapper => {
-            nes.set_zapper(1, u16::MAX, u16::MAX, false);
+            // v3.8.4: a Vs. System's gun is on port 1, and port 2 keeps its stick.
+            nes.set_expansion_device(1, None);
+            nes.set_light_gun(u16::MAX, u16::MAX, false);
         }
         ExpansionDevice::Vaus => {
             nes.set_paddle(1, 0x80, false);
@@ -770,6 +773,38 @@ fn attach_expansion_device(device: crate::config::ExpansionDevice, nes: &mut Nes
         ExpansionDevice::NetworkController => {
             nes.set_network_controller(0, 0);
         }
+    }
+}
+
+/// The region of the game that runs and whether the Vs. System's gun is on its port 1
+/// (v3.8.4), for the replay window and the input display.
+fn region_and_gun(nes: Option<&Nes>) -> (rustynes_core::Region, bool) {
+    nes.map_or((rustynes_core::Region::Ntsc, false), |nes| {
+        let gun = matches!(
+            nes.expansion_device(0),
+            Some(rustynes_core::InputDevice::Zapper(gun)) if gun.is_vs()
+        );
+        (nes.region(), gun)
+    })
+}
+
+/// v3.8.4 — what the player of a Vs. System game is told as it opens: that its protection
+/// is missing, and that it is played with the light gun, which this program connects by
+/// itself where it has one ([`crate::emu::device_for`]).
+pub(crate) fn vs_notice(nes: &Nes, chosen: crate::config::ExpansionDevice) -> Option<String> {
+    let protection = nes.vs_protection_notice().map(str::to_owned);
+    let gun = nes.wants_vs_zapper().then(|| {
+        #[cfg(not(target_arch = "wasm32"))]
+        if crate::emu::device_for(chosen, nes) == crate::config::ExpansionDevice::Zapper {
+            return crate::t!(StatusVsGunConnected).to_owned();
+        }
+        #[cfg(target_arch = "wasm32")]
+        let _ = chosen;
+        crate::t!(StatusVsGunMissing).to_owned()
+    });
+    match (protection, gun) {
+        (Some(a), Some(b)) => Some(format!("{a}. {b}")),
+        (a, b) => a.or(b),
     }
 }
 
@@ -2675,6 +2710,7 @@ impl App {
         // reach both too (`EmuCore::for_each_console`).
         configure_console(&self.config, &mut nes);
         let rhythm_notice = self.install_rhythm_rom(&mut nes);
+        let vs_notice = vs_notice(&nes, self.config.input.expansion_device);
         #[cfg(not(target_arch = "wasm32"))]
         let raw_cheats = if dual_cabinet.is_none() {
             Some(self.load_rom_cheats(&mut nes, fds_key))
@@ -2887,6 +2923,9 @@ impl App {
             }
             (None, None) => crate::ui_shell::StatusMessage::success(loaded),
         });
+        if let Some(notice) = vs_notice {
+            self.ui.also_say(notice);
+        }
         // After the "Loaded" status, so a failed save's error replaces it
         // (#719 review).
         self.save_config_or_warn();
@@ -5835,7 +5874,7 @@ impl App {
     /// the cartridge `region`. Frontend-only; never touches the replay path.
     const fn build_replay_info(
         &self,
-        region: rustynes_core::Region,
+        (region, vs_gun): (rustynes_core::Region, bool),
     ) -> crate::movie_ui::ReplayInfo {
         use crate::config::ExpansionDevice;
         let (region_label, region_hz) = match region {
@@ -5848,10 +5887,13 @@ impl App {
             ExpansionDevice::NetworkController
         ) {
             "Network Controller"
+        } else if vs_gun {
+            "Vs. light gun"
         } else {
             "Standard pad"
         };
         let port2 = match self.config.input.expansion_device {
+            ExpansionDevice::Zapper if vs_gun => "Standard pad",
             ExpansionDevice::None | ExpansionDevice::NetworkController => "Standard pad",
             ExpansionDevice::Zapper => "Zapper",
             ExpansionDevice::Vaus => "Arkanoid Vaus",
@@ -6073,6 +6115,7 @@ impl App {
         &self,
         pads: [Buttons; 4],
         players: usize,
+        vs_gun: bool,
     ) -> crate::debugger::MiniaturesSnapshot {
         use crate::debugger::{ExpansionMini, MiniaturesSnapshot};
         let expansion = {
@@ -6121,6 +6164,11 @@ impl App {
             .unwrap_or(u8::MAX);
             let khs = self.input.konami_hyper_shot();
             match self.config.input.expansion_device {
+                // v3.8.4: connected because the game's header asks for it.
+                ExpansionDevice::None if vs_gun => ExpansionMini::Zapper {
+                    trigger: self.mouse_pressed,
+                    on_screen,
+                },
                 ExpansionDevice::None => ExpansionMini::None,
                 ExpansionDevice::Zapper => ExpansionMini::Zapper {
                     trigger: self.mouse_pressed,
@@ -8836,6 +8884,13 @@ impl App {
         }
     }
 
+    /// Put [`vs_notice`] on the status line.
+    fn say_about_vs(&mut self, nes: &Nes) {
+        if let Some(notice) = vs_notice(nes, self.config.input.expansion_device) {
+            self.ui.also_say(notice);
+        }
+    }
+
     /// v3.7.5 — give `nes` the user's rhythm ROM if it has an EPSM. Returns the
     /// notice for a game whose drums cannot play as they should, which the
     /// caller shows with its "Loaded" status: set here, that status would
@@ -10731,10 +10786,7 @@ impl App {
             view.race = race_perf;
             view.rewind_enabled = self.config.rewind.enabled;
             view.rewind_frames = emu.nes.as_ref().map_or(0, rustynes_core::Nes::rewind_len);
-            let region = emu
-                .nes
-                .as_ref()
-                .map_or(rustynes_core::Region::Ntsc, rustynes_core::Nes::region);
+            let region = region_and_gun(emu.nes.as_ref());
             (
                 emu.current_fps(),
                 emu.movie.status(),
@@ -10784,7 +10836,7 @@ impl App {
         // expansion device; wasm pushes a pads-only snapshot (the expansion live
         // state is native-only).
         #[cfg(not(target_arch = "wasm32"))]
-        let miniatures = self.input_miniatures_snapshot(input_pads, input_players);
+        let miniatures = self.input_miniatures_snapshot(input_pads, input_players, region.1);
         #[cfg(target_arch = "wasm32")]
         let miniatures = crate::debugger::MiniaturesSnapshot {
             pads: input_pads,
@@ -11737,10 +11789,7 @@ impl App {
                         crate::perf::PerfView::default()
                     };
                     view.target_ms = emu.frame_duration.as_secs_f32() * 1000.0;
-                    let region = emu
-                        .nes
-                        .as_ref()
-                        .map_or(rustynes_core::Region::Ntsc, rustynes_core::Nes::region);
+                    let region = region_and_gun(emu.nes.as_ref());
                     (emu.current_fps(), emu.movie.status(), region, view)
                 };
                 let replay_info = self.build_replay_info(region);
@@ -12364,6 +12413,7 @@ impl App {
             self.ui
                 .add_status(crate::ui_shell::StatusMessage::info(notice));
         }
+        self.say_about_vs(&nes);
         // A cabinet's consoles carry no cheats, as on the menu load path.
         #[cfg(not(target_arch = "wasm32"))]
         let raw_cheats = if dual_cabinet.is_none() {
@@ -15155,6 +15205,8 @@ mod leave_tests;
 mod netplay_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod shell_tests;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod vs_tests;
 
 #[cfg(test)]
 mod tests {
