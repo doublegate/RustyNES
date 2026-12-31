@@ -414,20 +414,20 @@ fn read_auth(body: &[u8]) -> [Box<str>; 3] {
 /// `RATE` needs nothing: the header has the two speeds, and the chunk adds the Dendy's, on
 /// which no tune plays here.
 fn read_metadata(meta: &[u8], mandatory: bool) -> Result<Option<[Box<str>; 3]>, MapperError> {
+    let cut =
+        || MapperError::Invalid("the NSF's metadata, which it needs to play, is cut short".into());
     let mut names = None;
     let mut rest = meta;
     while let Some((head, tail)) = rest.split_first_chunk::<8>() {
         let size = u32::from_le_bytes([head[0], head[1], head[2], head[3]]) as usize;
         let Some((body, next)) = tail.split_at_checked(size) else {
             if mandatory {
-                return Err(MapperError::Invalid(
-                    "the NSF's metadata, which it needs to play, is cut short".into(),
-                ));
+                return Err(cut());
             }
             break;
         };
         match &head[4..] {
-            b"NEND" => break,
+            b"NEND" => return Ok(names),
             b"auth" => names = Some(read_auth(body)),
             // "Chunks that are already part of the NSF format must not be included": the
             // header is what counts.
@@ -439,6 +439,10 @@ fn read_metadata(meta: &[u8], mandatory: bool) -> Result<Option<[Box<str>; 3]>, 
             }
         }
         rest = next;
+    }
+    // Without its end mark the list ends with the file, and not inside a chunk's head.
+    if mandatory && !rest.is_empty() {
+        return Err(cut());
     }
     Ok(names)
 }
@@ -1829,6 +1833,23 @@ mod tests {
             // Not needed, or a version whose flags are ignored: it plays.
             assert!(parse_nsf(&file(2, 0, meta)).is_ok());
             assert!(parse_nsf(&file(1, NSF2_MANDATORY, meta)).is_ok());
+        }
+        // A list ends with its mark, whatever is behind that, or with the file: not inside a
+        // chunk's head, however little of one is left.
+        let time = chunk(b"time", &[0; 4]);
+        assert!(parse_nsf(&file(2, NSF2_MANDATORY, &time)).is_ok());
+        for left in 1..8 {
+            let meta = [&time[..], &time[..left]].concat();
+            assert!(
+                parse_nsf(&file(2, NSF2_MANDATORY, &meta)).is_err(),
+                "{left}"
+            );
+            assert!(parse_nsf(&file(2, 0, &meta)).is_ok(), "{left}");
+            let ended = [&good[..], &time[..left]].concat();
+            assert!(
+                parse_nsf(&file(2, NSF2_MANDATORY, &ended)).is_ok(),
+                "{left}"
+            );
         }
         assert_eq!(
             names(&parse_nsf(&file(2, NSF2_MANDATORY, b"")).unwrap()),

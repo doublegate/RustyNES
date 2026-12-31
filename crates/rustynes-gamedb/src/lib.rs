@@ -216,16 +216,16 @@ fn parse_row_from(line: &str, zero_mapper_is_unset: bool) -> Option<GameDbEntry>
     // The rule is the VENDORED table's only. The user overlay has an empty
     // marker (its writer leaves the column blank), so a `0` there is a
     // deliberate correction and is kept -- see `parse_overlay_row`.
-    let mapper = fields[2]
-        .parse::<u16>()
-        .ok()
-        .filter(|&m| !(zero_mapper_is_unset && m == 0));
-    let submapper = fields[3].parse::<u8>().ok();
-    // A number no header can hold is a mistake, and the header would keep a part of it: 4096
-    // became mapper 0 (v3.8.4). The overlay's writer keeps the line, as any it cannot read.
-    if mapper.is_some_and(|m| m > MAX_MAPPER) || submapper.is_some_and(|s| s > MAX_SUBMAPPER) {
-        return None;
-    }
+    //
+    // What is no number a header can hold is a mistake: the header would keep a part of it,
+    // and 4096 became mapper 0 (v3.8.4). The row is none then, and not one without the column,
+    // which the overlay's writer would write back in its place; it keeps a line it cannot read.
+    let number = |field: &str, max: u16| match field {
+        "" => Some(None),
+        _ => field.parse().ok().filter(|&n: &u16| n <= max).map(Some),
+    };
+    let mapper = number(fields[2], MAX_MAPPER)?.filter(|&m| !(zero_mapper_is_unset && m == 0));
+    let submapper = number(fields[3], MAX_SUBMAPPER.into())?.map(|s| s.to_le_bytes()[0]);
     let mirroring = parse_mirroring(fields[8]);
     let title = fields
         .get(9)
@@ -1374,11 +1374,24 @@ mod tests {
     fn numbers_past_the_header_s_room_are_refused() {
         let row = |mapper: u32, sub: u32| format!("12345678, , {mapper}, {sub}, , , , , , \"t\"");
         assert!(parse_overlay_row(&row(4095, 15)).is_some());
-        for (mapper, sub) in [(4096, 0), (1, 16), (65_535, 255)] {
-            let line = row(mapper, sub);
+        for (mapper, sub) in [
+            ("4096", "0"),
+            ("1", "16"),
+            ("65535", "255"),
+            // Past the type, or no number.
+            ("70000", "0"),
+            ("1", "256"),
+            ("99999999999", ""),
+            ("NROM", ""),
+            ("", "x"),
+            ("-1", ""),
+        ] {
+            let line = format!("12345678, , {mapper}, {sub}, , , , , , \"t\"");
             assert!(parse_overlay_row(&line).is_none(), "{line}");
-            assert!(overlay_text(&[], &line).contains(&line), "kept");
+            assert!(overlay_text(&[], &line).contains(&line), "kept: {line}");
         }
+        let blank = parse_overlay_row("12345678, PAL, , , , , , , , \"t\"").unwrap();
+        assert_eq!((blank.mapper, blank.submapper), (None, None));
         let header = [
             b'N', b'E', b'S', 0x1A, 2, 1, 0x10, 0x08, 0, 0, 0, 0, 0, 0, 0, 0,
         ];

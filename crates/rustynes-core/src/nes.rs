@@ -2299,7 +2299,7 @@ impl Nes {
         );
         if has != want {
             return Err(RomError::InvalidConfig(alloc::format!(
-                "the saved disk has {has} whole sides, the disk {want}"
+                "the disk has {want} side(s), and {has} of them are whole in the save"
             )));
         }
         Ok(())
@@ -4451,8 +4451,10 @@ impl Nes {
         self.bus.debug_peek_cpu(addr)
     }
 
-    /// [`Self::cpu_bus_peek`] of an address that something answers, or `None` where the read
-    /// floats and the peek shows what the bus last carried (v3.8.4).
+    /// [`Self::cpu_bus_peek`] of a cartridge address (`$4020` and up) that the board answers,
+    /// or `None` where it leaves the read floating and the peek shows what the bus last
+    /// carried (v3.8.4). Below `$4020` it is the plain peek: the console's own write-only
+    /// registers are not told apart.
     pub fn cpu_bus_peek_driven(&mut self, addr: u16) -> Option<u8> {
         (!self.bus.floats(addr)).then(|| self.bus.debug_peek_cpu(addr))
     }

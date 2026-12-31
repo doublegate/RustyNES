@@ -189,6 +189,28 @@ pub fn decode_ogg_to_mono(bytes: &[u8], out_rate: u32) -> Option<Vec<f32>> {
     decode_ogg_capped(bytes, out_rate, u64::MAX, MAX_SOURCE_SAMPLES)
 }
 
+/// Whether the Ogg pages from the start of `bytes` on lead to one marked as the stream's last
+/// and all there. A file cut short, or damaged in a page's head, does not have it.
+fn has_its_last_page(bytes: &[u8]) -> bool {
+    const HEAD: usize = 27;
+    const END_OF_STREAM: u8 = 0x04;
+    let mut rest = bytes;
+    while let Some(head) = rest.get(..HEAD).filter(|head| head.starts_with(b"OggS")) {
+        let Some(lacing) = rest.get(HEAD..HEAD + usize::from(head[26])) else {
+            return false;
+        };
+        let body: usize = lacing.iter().copied().map(usize::from).sum();
+        let Some(next) = rest.get(HEAD + lacing.len() + body..) else {
+            return false;
+        };
+        if head[5] & END_OF_STREAM != 0 {
+            return true;
+        }
+        rest = next;
+    }
+    false
+}
+
 /// [`decode_ogg_to_mono`] with a ceiling of `max_out_samples` OUTPUT samples
 /// (v2.9.0, NF-05). It is converted to a source-sample ceiling at the stream's
 /// own rate, and also capped at [`MAX_TRACK_SECONDS`] and at `max_src_samples`
@@ -226,12 +248,11 @@ fn decode_ogg_capped(
     loop {
         let pck = match reader.read_dec_packet() {
             Ok(Some(pck)) => pck,
-            // Bytes behind the last page (a tag some tools append) or a file cut there: what
-            // was read is the track.
-            Ok(None)
-            | Err(VorbisError::OggError(
+            Ok(None) => break,
+            // Bytes behind the last page, a tag some tools append: what was read is the track.
+            Err(VorbisError::OggError(
                 OggReadError::NoCapturePatternFound | OggReadError::ReadError(_),
-            )) => break,
+            )) if has_its_last_page(bytes) => break,
             // Damaged inside. Until v3.8.4 the part before the damage was the track, and a
             // tune then looped a fragment of itself.
             Err(_) => return None,
@@ -711,6 +732,17 @@ mod tests {
             decode_ogg_to_mono(&tagged, 8_000).map(|t| t.len()),
             Some(whole)
         );
+        // Two of the fixture's sound pages, so that there is one to lose: it is cut anywhere
+        // in the last, or that one's head is damaged.
+        for len in last + 1..SILENCE_1S_8K.len() {
+            assert!(
+                decode_ogg_to_mono(&SILENCE_1S_8K[..len], 8_000).is_none(),
+                "{len}"
+            );
+        }
+        let mut headless = SILENCE_1S_8K.to_vec();
+        headless[last] = b'x';
+        assert!(decode_ogg_to_mono(&headless, 8_000).is_none());
     }
 
     /// NF-05 — a file declared N times is decoded ONCE and shared, and the
