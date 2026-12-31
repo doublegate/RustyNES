@@ -4449,6 +4449,12 @@ impl Nes {
         self.bus.debug_peek_cpu(addr)
     }
 
+    /// [`Self::cpu_bus_peek`] of an address that something answers, or `None` where the read
+    /// floats and the peek shows what the bus last carried (v3.8.4).
+    pub fn cpu_bus_peek_driven(&mut self, addr: u16) -> Option<u8> {
+        (!self.bus.floats(addr)).then(|| self.bus.debug_peek_cpu(addr))
+    }
+
     /// Side-effect-free PPU bus peek (for the hex viewer + visualizers).
     pub fn ppu_bus_peek(&mut self, addr: u16) -> u8 {
         self.bus.debug_peek_ppu(addr)

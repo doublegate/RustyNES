@@ -2067,7 +2067,7 @@ impl SystemBus {
                 // driven byte (v3.7.4: a VRC2 latch board's `$7000-$7FFF`).
                 // `notify_floating_read` is not called: a peek is not a bus
                 // cycle.
-                if (addr < 0x8000 || self.prg_may_unmap) && self.mapper.cpu_read_unmapped(addr) {
+                if self.floats(addr) {
                     return self.open_bus;
                 }
                 let raw = self.mapper.cpu_peek(addr);
@@ -2075,6 +2075,14 @@ impl SystemBus {
                 self.apply_genie(addr, raw)
             }
         }
+    }
+
+    /// Whether a cartridge address is one the board leaves floating now.
+    pub(crate) fn floats(&self, addr: u16) -> bool {
+        addr >= 0x4020
+            && !((0x6000..0x8000).contains(&addr) && self.vs_ram.is_fitted())
+            && (addr < 0x8000 || self.prg_may_unmap)
+            && self.mapper.cpu_read_unmapped(addr)
     }
 
     /// Side-effect-free PPU bus sample (`$0000-$3FFF`).
