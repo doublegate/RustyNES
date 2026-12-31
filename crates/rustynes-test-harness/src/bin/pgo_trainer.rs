@@ -78,16 +78,22 @@ fn console(bytes: &[u8]) -> Result<Nes, String> {
 }
 
 /// `--time`: nanoseconds for a frame of the two ROMs of the `full_frame` bench.
+///
+/// The sound is taken away after every frame, as every program does: left there, it grows
+/// over the run, and the time was in part that of the growing (until v3.8.4).
 fn time(root: &Path, frames: u32) {
+    let mut audio = vec![0.0f32; 8192];
     for (row, rom) in [("nestest", NESTEST), ("flowing_palette", FLOWING_PALETTE)] {
         let bytes = std::fs::read(root.join(rom)).expect("a committed ROM");
         let mut nes = console(&bytes).expect("a committed ROM parses");
         for _ in 0..60 {
             nes.run_frame();
+            let _ = nes.drain_audio_into(&mut audio);
         }
         let start = Instant::now();
         for _ in 0..frames {
             std::hint::black_box(nes.run_frame().len());
+            std::hint::black_box(nes.drain_audio_into(&mut audio));
         }
         println!("{row} {}", start.elapsed().as_nanos() / u128::from(frames));
     }
