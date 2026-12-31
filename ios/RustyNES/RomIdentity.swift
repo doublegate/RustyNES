@@ -32,6 +32,13 @@ enum RomIdentity {
         (try? romIdentityOfFile(rom: data)) ?? sha256Hex(data)
     }
 
+    /// The 32 bytes that `hex` writes out, or nil if it writes out something else.
+    static func bytes(ofHex hex: String) -> Data? {
+        let digits = hex.compactMap { $0.hexDigitValue }
+        guard hex.count == 64, digits.count == 64 else { return nil }
+        return Data(stride(from: 0, to: 64, by: 2).map { UInt8(digits[$0] << 4 | digits[$0 + 1]) })
+    }
+
     /// The raw 32-byte SHA-256 (for FFI calls that take the digest bytes, e.g.
     /// `NesController.raLoadGame` — not wired in the v1.9.0 MVP, kept for parity).
     static func sha256Bytes(_ data: Data) -> Data {

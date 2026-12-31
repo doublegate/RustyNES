@@ -169,11 +169,15 @@ final class CloudSaveStateSync: ObservableObject {
         Task {
             defer { background.end() }
             let uploadedAt = await performUpload(sha: sha, slot: slot)
+            let meta = saveStates.slot(sha: sha, index: slot)
+            // Deleted while it went up, and perhaps after the deletion had reached the cloud:
+            // it would come back at the next opening (v3.8.4). Also when the game has been
+            // closed since.
+            if meta.isEmpty, uploadedAt != nil { delete(sha: sha, slot: slot) }
             // Only reflect the result if the game hasn't changed underneath us.
             guard currentSha == sha else { return }
             // If the user cleared or overwrote the slot while the upload was in flight,
             // don't mark a now-absent (or changed) slot as synced/localOnly.
-            let meta = saveStates.slot(sha: sha, index: slot)
             guard !meta.isEmpty else { states[slot] = nil; return }
             if let uploadedAt, (meta.savedAt ?? .distantPast) == uploadedAt {
                 setState(slot, .synced)
@@ -192,11 +196,25 @@ final class CloudSaveStateSync: ObservableObject {
         let status = try? await Self.container?.accountStatus()
         accountAvailable = (status == .available)
         guard accountAvailable, let database = Self.database else { return nil }
-        let urls = saveStates.fileURLs(sha: sha, slot: slot)
-        let meta = saveStates.slot(sha: sha, index: slot)
-        guard !meta.isEmpty else { return nil }
+        // One state with its time, frame and picture, whatever is saved to the slot from here
+        // on (v3.8.4). CloudKit reads the files when it sends them.
+        let manager = saveStates
+        let copied = await Task.detached(priority: .utility) {
+            Result { try manager.copyForUpload(sha: sha, slot: slot) }
+        }.value
+        let upload: SaveStateManager.Upload
+        switch copied {
+        case .success(.some(let found)):
+            upload = found
+        case .success(.none):
+            return nil
+        case .failure(let error):
+            NSLog("%@", "RustyNES: iCloud slot \(slot) not copied for the upload: \(error)")
+            return nil
+        }
+        defer { try? FileManager.default.removeItem(at: upload.folder) }
 
-        let savedAt = meta.savedAt ?? Date()
+        let savedAt = upload.savedAt
         let id = recordID(sha: sha, slot: slot)
         // v2.7.4 (frontend audit IOS-10): never overwrite a newer save blindly.
         // The upload used `.allKeys` (client wins), so a device holding an OLDER
@@ -211,15 +229,17 @@ final class CloudSaveStateSync: ObservableObject {
         if let existing, let remoteSaved = existing["savedAt"] as? Date, remoteSaved > savedAt {
             return nil
         }
+        // Saved again or deleted while the cloud was asked: that change has its own say there.
+        guard saveStates.generation(sha: sha, slot: slot) == upload.generation else { return nil }
         let record = existing ?? CKRecord(recordType: Self.recordType, recordID: id)
         // String / Int64 / Date all conform to CKRecordValueProtocol, so assign directly.
         record["sha"] = sha
         record["slot"] = Int64(slot)
         record["savedAt"] = savedAt
-        record["frame"] = Int64(meta.frame ?? 0)
-        record["blob"] = CKAsset(fileURL: urls.state)
-        if FileManager.default.fileExists(atPath: urls.thumbnail.path) {
-            record["thumbnail"] = CKAsset(fileURL: urls.thumbnail)
+        record["frame"] = Int64(clamping: upload.frame)
+        record["blob"] = CKAsset(fileURL: upload.state)
+        if let thumbnail = upload.thumbnail {
+            record["thumbnail"] = CKAsset(fileURL: thumbnail)
         } else {
             // No local thumbnail: clear the field so a stale remote thumbnail doesn't
             // persist after a thumbnail-less re-save (the record overwrites all keys).
@@ -260,7 +280,7 @@ final class CloudSaveStateSync: ObservableObject {
     /// than by throwing, so both are checked. `.unknownItem` is not logged: it
     /// only means the slot was never uploaded.
     func delete(sha: String, slot: Int) {
-        states[slot] = nil
+        if currentSha == sha { states[slot] = nil }
         guard enabled, let database = Self.database else { return }
         let id = recordID(sha: sha, slot: slot)
         Task {
@@ -285,6 +305,10 @@ final class CloudSaveStateSync: ObservableObject {
     /// copy is newer than the local one. Silently no-ops when offline / unavailable.
     func reconcile(sha: String) async {
         guard enabled else { return }
+        // Before the first wait (v3.8.4): what the cloud answers is about the slots as they
+        // are now. One deleted while it was asked came back from the older answer.
+        let slots = 0..<SaveStateManager.slotCount
+        let asked = slots.map { saveStates.generation(sha: sha, slot: $0) }
         await refreshAccount()
         guard accountAvailable, let database = Self.database else {
             markAllUnavailable()
@@ -306,10 +330,10 @@ final class CloudSaveStateSync: ObservableObject {
             // The user may have switched games while the fetch was in flight; drop the
             // rest so we don't write files for a game we already navigated away from.
             guard currentSha == sha else { return }
-            guard let slot = slot(from: id) else { continue }
+            guard let slot = slot(from: id), asked.indices.contains(slot) else { continue }
             switch result {
             case .success(let record):
-                await reconcileSlot(sha: sha, slot: slot, record: record)
+                await reconcileSlot(sha: sha, slot: slot, record: record, since: asked[slot])
             case .failure:
                 // No remote record for this slot (unknownItem) -> it is local-only if a
                 // local save exists, else absent (no indicator).
@@ -323,7 +347,10 @@ final class CloudSaveStateSync: ObservableObject {
         }
     }
 
-    private func reconcileSlot(sha: String, slot: Int, record: CKRecord) async {
+    /// `generation` is the slot's from before the cloud was asked.
+    private func reconcileSlot(sha: String, slot: Int, record: CKRecord, since generation: UInt64) async {
+        // The player's change stands, and has gone up, or away, by itself.
+        guard saveStates.generation(sha: sha, slot: slot) == generation else { return }
         let localMeta = saveStates.slot(sha: sha, index: slot)
         let localSlotMissing = localMeta.isEmpty
         let remoteSaved = (record["savedAt"] as? Date) ?? .distantPast
@@ -353,7 +380,6 @@ final class CloudSaveStateSync: ObservableObject {
 
         // Copy the downloaded blob/thumbnail into the sandbox off the main thread.
         let manager = saveStates
-        let known = localMeta.savedAt
         enum Import { case done, slotChanged, failed }
         let outcome = await Task.detached(priority: .utility) { () -> Import in
             guard let data = try? Data(contentsOf: blobURL) else { return .failed }
@@ -361,7 +387,7 @@ final class CloudSaveStateSync: ObservableObject {
             do {
                 let written = try manager.importRemote(
                     stateData: data, sha: sha, slot: slot,
-                    frame: frame, savedAt: remoteSaved, thumbnailPNG: thumbData, over: known
+                    frame: frame, savedAt: remoteSaved, thumbnailPNG: thumbData, since: generation
                 )
                 return written ? .done : .slotChanged
             } catch {

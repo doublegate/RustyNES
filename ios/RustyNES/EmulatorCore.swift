@@ -179,11 +179,24 @@ final class EmulatorCore {
 
     // MARK: - Surface lifecycle
 
+    /// Told once when the renderer could not be built after several tries (v3.8.4).
+    var onRendererFailed: (() -> Void)?
+    /// Told when a later try has built it. A menu may have paused the game meanwhile.
+    var onRendererReady: (() -> Void)?
+
     /// Build the wgpu/Metal renderer for the host MTKView at the given drawable
-    /// size. The view must outlive the renderer.
-    func attach(view: UnsafeMutableRawPointer, width: UInt32, height: UInt32) {
+    /// size. The view must outlive the renderer. Returns whether there is one (v3.8.4):
+    /// without it no frame runs.
+    func attach(view: UnsafeMutableRawPointer, width: UInt32, height: UInt32) -> Bool {
         if gfx != nil { detachRenderer() }
         gfx = rustynes_ios_gfx_init(view, width, height)
+        guard let gfx else { return false }
+        // The settings are applied when the game opens, before there is a view (v3.8.4): the
+        // chosen filter was lost to the renderer until it was changed.
+        rustynes_ios_gfx_set_filter(
+            gfx, activeFilter.rawValue, filterParams.0, filterParams.1, filterParams.2, filterParams.3
+        )
+        return true
     }
 
     /// Reconfigure the renderer for a new drawable size (rotation / Stage Manager).
@@ -195,9 +208,13 @@ final class EmulatorCore {
     /// Apply a video filter (and its up-to-four shader params).
     func setFilter(_ filter: VideoFilter, p0: Float = 0, p1: Float = 0, p2: Float = 0, p3: Float = 0) {
         activeFilter = filter
+        filterParams = (p0, p1, p2, p3)
         guard let gfx else { return }
         rustynes_ios_gfx_set_filter(gfx, filter.rawValue, p0, p1, p2, p3)
     }
+
+    /// The parameters of `activeFilter`, for the next renderer.
+    private var filterParams: (Float, Float, Float, Float) = (0, 0, 0, 0)
 
     private func detachRenderer() {
         if let gfx {

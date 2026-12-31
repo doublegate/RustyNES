@@ -93,14 +93,6 @@ struct NetplayView: View {
             } label: {
                 Label("Host a session", systemImage: "wifi")
             }
-            if let port = netplay.hostedPort {
-                LabeledContent("Your address",
-                               value: "\(netplay.localIPv4 ?? "<this device's IP>"):\(port)")
-                    .textSelection(.enabled)
-                Text("Share this address with the other players, then have them Join.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
         } header: {
             Text("Host")
         } footer: {
@@ -139,19 +131,6 @@ struct NetplayView: View {
                 Label("Host a room", systemImage: "globe")
             }
             .disabled(!netplay.signalingConfigured)
-            if let code = netplay.hostedRoomCode {
-                LabeledContent("Room code", value: code)
-                    .textSelection(.enabled)
-                    .font(.body.monospaced())
-                // ShareLink handles the iPad popover anchoring itself (no manual
-                // UIActivityViewController popover config needed).
-                ShareLink(item: shareMessage(code: code)) {
-                    Label("Share room code", systemImage: "square.and.arrow.up")
-                }
-                Text("Share this code with the other player, then have them Join.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
         } header: {
             Text("Host")
         } footer: {
@@ -205,6 +184,9 @@ struct NetplayView: View {
                     LabeledContent("Step", value: status.detail)
                 }
                 LabeledContent("Role", value: status.isHost ? "Host (P1)" : "Joiner")
+                // What the others need to join. Hosting switches to this section at once, so it
+                // was never to be seen where it stands beside the button (v3.8.4).
+                if status.isHost, status.phase != .inGame, status.phase != .error { invitation }
                 if status.relayed {
                     Label("Connected via relay (TURN)", systemImage: "arrow.triangle.branch")
                         .font(.caption)
@@ -230,6 +212,32 @@ struct NetplayView: View {
             }
         } header: {
             Text("Session")
+        }
+    }
+
+    /// The address or the room code of the match that this device hosts.
+    @ViewBuilder
+    private var invitation: some View {
+        if let port = netplay.hostedPort {
+            LabeledContent("Your address",
+                           value: "\(netplay.localIPv4 ?? "<this device's IP>"):\(port)")
+                .textSelection(.enabled)
+            Text("Share this address with the other players, then have them Join.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+        if let code = netplay.hostedRoomCode {
+            LabeledContent("Room code", value: code)
+                .textSelection(.enabled)
+                .font(.body.monospaced())
+            // ShareLink handles the iPad popover anchoring itself (no manual
+            // UIActivityViewController popover config needed).
+            ShareLink(item: shareMessage(code: code)) {
+                Label("Share room code", systemImage: "square.and.arrow.up")
+            }
+            Text("Share this code with the other player, then have them Join.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
         }
     }
 

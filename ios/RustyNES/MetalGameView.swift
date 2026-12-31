@@ -116,11 +116,26 @@ struct MetalGameView: UIViewRepresentable {
                 return
             }
             let ptr = Unmanaged.passUnretained(view).toOpaque()
-            emulator.attach(view: ptr, width: UInt32(size.width), height: UInt32(size.height))
             lastDrawableSize = size
+            guard emulator.attach(view: ptr, width: UInt32(size.width), height: UInt32(size.height)) else {
+                // v3.8.4: until then this counted as attached, and the game stood still for
+                // good. Tried again by `step`, twice a second, and said after some of those.
+                failedBuilds += 1
+                nextBuild = CACurrentMediaTime() + 0.5
+                NSLog("%@", "RustyNES: no renderer (try \(failedBuilds))")
+                if failedBuilds == 5 { emulator.onRendererFailed?() }
+                return
+            }
+            let late = failedBuilds > 0
+            failedBuilds = 0
             attached = true
             emulator.start()
+            if late { emulator.onRendererReady?() }
         }
+
+        /// Renderers that could not be built in a row, and when to try the next.
+        private var failedBuilds = 0
+        private var nextBuild: CFTimeInterval = 0
 
         private func startDisplayLink() {
             guard displayLink == nil else { return }
@@ -151,6 +166,8 @@ struct MetalGameView: UIViewRepresentable {
                     lastDrawableSize = size
                 }
             }
+
+            if !attached, failedBuilds > 0, CACurrentMediaTime() >= nextBuild { attachAndStart() }
 
             // `targetTimestamp - timestamp` is the link's actual frame interval.
             let due = pacer.framesDue(

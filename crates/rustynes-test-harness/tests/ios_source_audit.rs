@@ -238,7 +238,7 @@ fn the_fds_disk_is_checked_once_a_second_while_a_game_runs() {
     // Started once the new game is the current one, stopped when it closes.
     let open = body(
         &app,
-        "func openGame(_ entry: LibraryEntry) async {",
+        "private func openNow(_ entry: LibraryEntry) async {",
         "\n    }\n",
     );
     let current = at(open, "currentEntry = entry", "openGame");
@@ -335,7 +335,7 @@ fn the_four_screen_switch_follows_the_console() {
     let app = swift("AppModel.swift");
     let open = body(
         &app,
-        "func openGame(_ entry: LibraryEntry) async {",
+        "private func openNow(_ entry: LibraryEntry) async {",
         "\n    }\n",
     );
     assert!(open.contains("loadFourScreens(core, sha: entry.sha)"));
@@ -425,7 +425,7 @@ fn the_external_display_is_wired_by_role_and_fed_from_the_core() {
     let model = swift("AppModel.swift");
     let open = body(
         &model,
-        "func openGame(_ entry: LibraryEntry) async {",
+        "private func openNow(_ entry: LibraryEntry) async {",
         "\n    }\n",
     );
     assert!(
@@ -481,7 +481,7 @@ fn the_widget_and_box_art_are_wired() {
     let model = swift("AppModel.swift");
     let open = body(
         &model,
-        "func openGame(_ entry: LibraryEntry) async {",
+        "private func openNow(_ entry: LibraryEntry) async {",
         "\n    }\n",
     );
     assert!(
@@ -530,7 +530,7 @@ fn the_eq_cheat_database_and_corrections_reach_the_bridge() {
     let model = swift("AppModel.swift");
     let open = body(
         &model,
-        "func openGame(_ entry: LibraryEntry) async {",
+        "private func openNow(_ entry: LibraryEntry) async {",
         "\n    }\n",
     );
     assert!(
@@ -575,20 +575,159 @@ fn an_import_does_not_replace_a_slot_that_changed_meanwhile() {
     let lock = at(import, "changes.lock()", "importRemote");
     let asked = at(
         import,
-        ".savedAt == known else { return false }",
+        "== generation else { return false }",
         "importRemote",
     );
     let written = at(import, "DurableWrite.write(stateData", "importRemote");
     assert!(lock < asked && asked < written, "{import}");
-    for change in ["func write(", "func clear("] {
+    for change in ["func write(", "func clear(", "func importRemote("] {
         let f = body(&slots, change, "\n    }\n");
-        assert!(f.contains("changes.lock()"), "{change}: {f}");
+        let lock = at(f, "changes.lock()", change);
+        assert!(
+            lock < at(f, "changed(sha: sha, slot: slot)", change),
+            "{change}: {f}"
+        );
+    }
+    // v3.8.4: whoever reads a slot holds the lock too, and asks for no second one.
+    for reader in ["func slot(sha", "func copyForUpload(", "func generation("] {
+        let f = body(&slots, reader, "\n    }\n");
+        assert!(f.contains("changes.lock()"), "{reader}: {f}");
+        let inside = f.split_once("changes.lock()").expect("there").1;
+        assert!(
+            !inside.contains(" slot(sha"),
+            "{reader} waits for itself: {f}"
+        );
     }
     let sync = swift("CloudSaveStateSync.swift");
     let f = body(&sync, "private func reconcileSlot(", "\n    }\n");
-    let known = at(f, "let known = localMeta.savedAt", "reconcileSlot");
-    assert!(known < at(f, "Task.detached", "reconcileSlot"), "{f}");
-    assert!(f.contains("over: known"), "{f}");
+    assert!(f.contains("since: generation"), "{f}");
+    // v3.8.4: asked before the cloud is, so that a slot deleted while it answers stays so.
+    let f = body(&sync, "func reconcile(sha: String) async {", "\n    }\n");
+    let asked = at(f, "saveStates.generation(", "reconcile");
+    assert!(asked < at(f, "await ", "reconcile"), "{f}");
+}
+
+/// v3.8.4: what goes up to iCloud is one state with its own time, frame and picture.
+#[test]
+fn an_upload_is_of_one_moment_of_the_slot() {
+    let sync = swift("CloudSaveStateSync.swift");
+    let f = body(
+        &sync,
+        "private func performUpload(sha: String, slot: Int) async -> Date? {",
+        "\n    }\n",
+    );
+    let copied = at(f, "manager.copyForUpload(", "performUpload");
+    let fetched = at(f, "database.record(for: id)", "performUpload");
+    let same = at(
+        f,
+        "== upload.generation else { return nil }",
+        "performUpload",
+    );
+    let sent = at(f, "database.modifyRecords(", "performUpload");
+    assert!(copied < fetched && fetched < same && same < sent, "{f}");
+    assert!(f.contains("removeItem(at: upload.folder)"), "{f}");
+    for asset in [
+        "CKAsset(fileURL: upload.state)",
+        "CKAsset(fileURL: thumbnail)",
+    ] {
+        assert!(f.contains(asset), "{asset}: {f}");
+    }
+    let slots = swift("SaveStateManager.swift");
+    assert!(
+        !slots.contains("func fileURLs("),
+        "the slot's own files change"
+    );
+    // The time beside a state is that state's.
+    let read = body(&slots, "private func slotUnlocked(", "\n    }\n");
+    assert!(
+        read.contains("meta.state == digest(of: stateURL)"),
+        "{read}"
+    );
+}
+
+/// v3.8.4: one opening at a time, and none over a save that did not get to its file.
+#[test]
+fn a_game_is_not_opened_over_a_save_that_was_not_written() {
+    let app = swift("AppModel.swift");
+    let queue = body(
+        &app,
+        "func openGame(_ entry: LibraryEntry) async {",
+        "\n    }\n",
+    );
+    let wait = at(queue, "await before?.value", "openGame");
+    assert!(
+        wait < at(queue, "await self.openNow(entry)", "openGame"),
+        "{queue}"
+    );
+    let open = body(
+        &app,
+        "private func openNow(_ entry: LibraryEntry) async {",
+        "\n    }\n",
+    );
+    let asked = at(open, "let lost = writeSaves()", "openNow");
+    let refused = at(open, "errorMessage = String(", "openNow");
+    let ending = at(open, "flushBatteryNow()", "openNow");
+    let read = at(open, "bootSavedDiskIfAny(core", "openNow");
+    assert!(
+        asked < refused && refused < ending && ending < read,
+        "{open}"
+    );
+    let migrate = body(&app, "private func migrateKey(", "\n    }\n");
+    assert!(
+        migrate.contains("moveFourScreens(from: legacy, to: identity)"),
+        "{migrate}"
+    );
+}
+
+/// v3.8.4: a renderer that could not be built is tried again, and one that was built has the
+/// filter that the settings chose before it.
+#[test]
+fn the_renderer_is_tried_again_and_has_the_filter() {
+    let core = swift("EmulatorCore.swift");
+    let attach = body(
+        &core,
+        "func attach(view: UnsafeMutableRawPointer",
+        "\n    }\n",
+    );
+    let made = at(attach, "guard let gfx else { return false }", "attach");
+    assert!(
+        made < at(attach, "rustynes_ios_gfx_set_filter(", "attach"),
+        "{attach}"
+    );
+    let set = body(&core, "func setFilter(", "\n    }\n");
+    let kept = at(set, "filterParams = (p0, p1, p2, p3)", "setFilter");
+    assert!(kept < at(set, "guard let gfx", "setFilter"), "{set}");
+    let view = swift("MetalGameView.swift");
+    let start = body(&view, "func attachAndStart() {", "\n        }\n");
+    let refused = at(start, "failedBuilds += 1", "attachAndStart");
+    assert!(
+        refused < at(start, "attached = true", "attachAndStart"),
+        "{start}"
+    );
+    let step = body(&view, "@objc private func step(", "\n        }\n");
+    assert!(
+        step.contains("if !attached, failedBuilds > 0"),
+        "nothing tries again: {step}"
+    );
+}
+
+/// v3.8.4: the host can read what the others need, and "off" ends the session that runs.
+#[test]
+fn the_netplay_and_the_achievement_sheets_do_what_they_say() {
+    let view = swift("NetplayView.swift");
+    let status = body(&view, "private var statusSection: some View {", "\n    }\n");
+    assert!(status.contains("invitation"), "{status}");
+    let invitation = body(&view, "private var invitation: some View {", "\n    }\n");
+    for shown in ["netplay.hostedPort", "netplay.hostedRoomCode"] {
+        assert!(invitation.contains(shown), "{shown}: {invitation}");
+    }
+    let ra = swift("RetroAchievementsModel.swift");
+    let off = body(&ra, "private func switchOff() {", "\n    }\n");
+    let saved = at(off, "saveProgress()", "switchOff");
+    assert!(saved < at(off, "raUnloadGame()", "switchOff"), "{off}");
+    assert!(off.contains("core?.raLogout()"), "{off}");
+    assert!(!off.contains("Keychain.delete"), "the login stays: {off}");
+    assert!(ra.contains("RomIdentity.bytes(ofHex: sha)"));
 }
 
 /// v3.8.3: what the paused, the muted and the netplay game do.

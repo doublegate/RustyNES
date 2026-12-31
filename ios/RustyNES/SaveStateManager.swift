@@ -31,10 +31,10 @@ struct SaveSlot: Identifiable {
 
 /// Reads/writes per-ROM save-state slots in the sandbox.
 ///
-/// SAFETY (`@unchecked Sendable`): instances are effectively stateless -- the only
-/// stored properties are `FileManager.default`, which Apple documents as safe to use
-/// concurrently from multiple threads for independent operations, and the lock that makes
-/// the changes of a slot one after another. This lets the CloudKit sync (v1.9.7) call it from a detached task to keep
+/// SAFETY (`@unchecked Sendable`): the stored properties are `FileManager.default`, which
+/// Apple documents as safe to use concurrently from multiple threads for independent
+/// operations; the lock that makes the changes of a slot one after another; and
+/// `generations`, which is touched only by who holds that lock. This lets the CloudKit sync (v1.9.7) call it from a detached task to keep
 /// blob file I/O off the main thread.
 final class SaveStateManager: @unchecked Sendable {
     /// Number of slots offered per game (matches the Android UI).
@@ -49,10 +49,19 @@ final class SaveStateManager: @unchecked Sendable {
     /// saves on the main actor while the iCloud import writes from a task of its own.
     private let changes = NSLock()
 
+    /// v3.8.4: how often each slot has changed since the app began, saved, imported or
+    /// deleted, by its file's path. Under `changes`. What the cloud sync has found out about a
+    /// slot is true of the slot as it was then; a time cannot say so of one that was deleted.
+    private var generations: [String: UInt64] = [:]
+
     /// Sidecar metadata persisted next to each `.rns` blob.
     private struct SlotMeta: Codable {
         var frame: UInt64
         var savedAt: TimeInterval
+        /// v3.8.4: the state it is about (SHA-256). The two are two files, and if the second
+        /// cannot be written the first is there with the older one's time beside it: the
+        /// cloud's copy then counted as newer and replaced it. Nil in a slot from before.
+        var state: String?
     }
 
     private var statesRoot: URL {
@@ -83,6 +92,14 @@ final class SaveStateManager: @unchecked Sendable {
 
     /// The current state of one slot.
     func slot(sha: String, index: Int) -> SaveSlot {
+        changes.lock()
+        defer { changes.unlock() }
+        return slotUnlocked(sha: sha, index: index)
+    }
+
+    /// The same for who holds `changes`: a slot's files are read as one change left them
+    /// (v3.8.4, `T-IOS-SLOT-READ-LOCK`).
+    private func slotUnlocked(sha: String, index: Int) -> SaveSlot {
         let stateURL = slotURL(sha: sha, slot: index)
         guard fileManager.fileExists(atPath: stateURL.path) else {
             return SaveSlot(index: index, savedAt: nil, frame: nil, thumbnail: nil)
@@ -90,7 +107,10 @@ final class SaveStateManager: @unchecked Sendable {
 
         // Prefer the sidecar metadata; fall back to the blob's modification date so
         // older slots (written before v1.9.3) still show a timestamp.
-        let meta = readMeta(sha: sha, slot: index)
+        // So does one whose metadata is of another state.
+        let meta = readMeta(sha: sha, slot: index).flatMap { meta in
+            meta.state == nil || meta.state == digest(of: stateURL) ? meta : nil
+        }
         let savedAt: Date?
         if let meta {
             savedAt = Date(timeIntervalSince1970: meta.savedAt)
@@ -108,13 +128,21 @@ final class SaveStateManager: @unchecked Sendable {
         changes.lock()
         defer { changes.unlock() }
         try fileManager.createDirectory(at: dir(for: sha), withIntermediateDirectories: true)
+        changed(sha: sha, slot: slot)
         try DurableWrite.write(data, to: slotURL(sha: sha, slot: slot))
 
-        // The sidecar's failure is the caller's to see (v3.6.0 review): its
-        // `savedAt` drives CloudKit's last-writer-wins, so a swallowed failure
-        // left the previous slot's timestamp paired with this state.
-        let meta = SlotMeta(frame: frame, savedAt: Date().timeIntervalSince1970)
-        try DurableWrite.write(try JSONEncoder().encode(meta), to: metaURL(sha: sha, slot: slot))
+        // Without its sidecar the state is still saved (v3.8.4), as one from before v1.9.3:
+        // with the time of its file. The older sidecar goes: one from before v3.8.4 does not
+        // say which state it is about.
+        let meta = SlotMeta(
+            frame: frame, savedAt: Date().timeIntervalSince1970, state: RomIdentity.sha256Hex(data)
+        )
+        do {
+            try DurableWrite.write(try JSONEncoder().encode(meta), to: metaURL(sha: sha, slot: slot))
+        } catch {
+            NSLog("%@", "RustyNES: the slot's details were not saved: \(error)")
+            try? fileManager.removeItem(at: metaURL(sha: sha, slot: slot))
+        }
 
         let thumb = thumbURL(sha: sha, slot: slot)
         if let png = thumbnailPNG {
@@ -131,33 +159,90 @@ final class SaveStateManager: @unchecked Sendable {
 
     // MARK: - CloudKit sync support (v1.9.7)
 
-    /// The on-disk URLs for a slot's blob / metadata / thumbnail. Exposed so the
-    /// CloudKit sync can hand the blob + thumbnail to `CKAsset(fileURL:)` directly
-    /// (no manual read into memory) when uploading.
-    func fileURLs(sha: String, slot: Int) -> (state: URL, meta: URL, thumbnail: URL) {
-        (slotURL(sha: sha, slot: slot), metaURL(sha: sha, slot: slot), thumbURL(sha: sha, slot: slot))
+    /// One state of a slot, in files that nothing changes, for `CKAsset(fileURL:)`.
+    struct Upload {
+        let savedAt: Date
+        let frame: UInt64
+        let state: URL
+        /// Nil for a state without a picture.
+        let thumbnail: URL?
+        let generation: UInt64
+        /// Holds the two; the caller removes it when the upload is over.
+        let folder: URL
+    }
+
+    /// Copy what the slot holds now, for an upload, or nil if it is empty (v3.8.4). The slot's
+    /// own files were handed to CloudKit until then, which reads them later: a state saved
+    /// meanwhile went up with the time of the one before.
+    func copyForUpload(sha: String, slot: Int) throws -> Upload? {
+        changes.lock()
+        defer { changes.unlock() }
+        let now = slotUnlocked(sha: sha, index: slot)
+        guard let savedAt = now.savedAt else { return nil }
+        let folder = fileManager.temporaryDirectory
+            .appendingPathComponent("upload-\(UUID().uuidString)", isDirectory: true)
+        try fileManager.createDirectory(at: folder, withIntermediateDirectories: true)
+        do {
+            let state = folder.appendingPathComponent("state.rns")
+            try fileManager.copyItem(at: slotURL(sha: sha, slot: slot), to: state)
+            var thumbnail: URL?
+            let picture = thumbURL(sha: sha, slot: slot)
+            if fileManager.fileExists(atPath: picture.path) {
+                let copy = folder.appendingPathComponent("picture.png")
+                try fileManager.copyItem(at: picture, to: copy)
+                thumbnail = copy
+            }
+            return Upload(
+                savedAt: savedAt, frame: now.frame ?? 0, state: state, thumbnail: thumbnail,
+                generation: generations[slotURL(sha: sha, slot: slot).path] ?? 0, folder: folder
+            )
+        } catch {
+            try? fileManager.removeItem(at: folder)
+            throw error
+        }
+    }
+
+    /// How often the slot has changed (`generations`).
+    func generation(sha: String, slot: Int) -> UInt64 {
+        changes.lock()
+        defer { changes.unlock() }
+        return generations[slotURL(sha: sha, slot: slot).path] ?? 0
+    }
+
+    /// Whoever holds `changes` is about to change the slot.
+    private func changed(sha: String, slot: Int) {
+        generations[slotURL(sha: sha, slot: slot).path, default: 0] += 1
     }
 
     /// Write a slot pulled from the cloud, PRESERVING the remote `savedAt` (unlike
     /// `write`, which stamps "now"). Keeping the original timestamp is what makes the
     /// last-writer-wins reconciliation stable across repeated launches.
     ///
-    /// Writes nothing and returns false unless the slot is still as it was at `known`,
-    /// the `savedAt` (nil for an empty slot) by which the remote copy was found to be the
-    /// newer one (v3.8.3). The player can save, or delete, between that and this.
+    /// Writes nothing and returns false unless the slot has not changed since `generation`,
+    /// asked for before the cloud was (v3.8.3; until v3.8.4 it was the slot's time, asked for
+    /// afterwards). The player can save, or delete, between that and this.
     func importRemote(
         stateData: Data, sha: String, slot: Int,
-        frame: UInt64, savedAt: Date, thumbnailPNG: Data?, over known: Date?
+        frame: UInt64, savedAt: Date, thumbnailPNG: Data?, since generation: UInt64
     ) throws -> Bool {
         changes.lock()
         defer { changes.unlock() }
-        guard self.slot(sha: sha, index: slot).savedAt == known else { return false }
+        guard generations[slotURL(sha: sha, slot: slot).path] ?? 0 == generation else { return false }
         try fileManager.createDirectory(at: dir(for: sha), withIntermediateDirectories: true)
+        changed(sha: sha, slot: slot)
         try DurableWrite.write(stateData, to: slotURL(sha: sha, slot: slot))
 
-        // As in `write`: the sidecar carries the timestamp reconciliation reads.
-        let meta = SlotMeta(frame: frame, savedAt: savedAt.timeIntervalSince1970)
-        try DurableWrite.write(try JSONEncoder().encode(meta), to: metaURL(sha: sha, slot: slot))
+        // The sidecar carries the timestamp reconciliation reads. If it fails the caller hears
+        // of it, and the slot has the time of its file, which is later than the cloud's.
+        let meta = SlotMeta(
+            frame: frame, savedAt: savedAt.timeIntervalSince1970, state: RomIdentity.sha256Hex(stateData)
+        )
+        do {
+            try DurableWrite.write(try JSONEncoder().encode(meta), to: metaURL(sha: sha, slot: slot))
+        } catch {
+            try? fileManager.removeItem(at: metaURL(sha: sha, slot: slot))
+            throw error
+        }
 
         let thumb = thumbURL(sha: sha, slot: slot)
         if let png = thumbnailPNG {
@@ -172,9 +257,14 @@ final class SaveStateManager: @unchecked Sendable {
     func clear(sha: String, slot: Int) {
         changes.lock()
         defer { changes.unlock() }
+        changed(sha: sha, slot: slot)
         try? fileManager.removeItem(at: slotURL(sha: sha, slot: slot))
         try? fileManager.removeItem(at: metaURL(sha: sha, slot: slot))
         try? fileManager.removeItem(at: thumbURL(sha: sha, slot: slot))
+    }
+
+    private func digest(of url: URL) -> String? {
+        (try? Data(contentsOf: url)).map { RomIdentity.sha256Hex($0) }
     }
 
     private func readMeta(sha: String, slot: Int) -> SlotMeta? {

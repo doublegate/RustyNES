@@ -26,7 +26,11 @@ import Foundation
 final class RetroAchievementsModel: ObservableObject {
     /// Master opt-in. Off by default; when off, no RA calls are made.
     @Published var enabled: Bool {
-        didSet { UserDefaults.standard.set(enabled, forKey: "raEnabled") }
+        didSet {
+            UserDefaults.standard.set(enabled, forKey: "raEnabled")
+            guard enabled != oldValue, core != nil, !isSigningIn else { return }
+            if enabled { begin() } else { switchOff() }
+        }
     }
     /// Hardcore mode (no save-state loading, no rewind). Off by default.
     @Published var hardcore: Bool {
@@ -73,6 +77,8 @@ final class RetroAchievementsModel: ObservableObject {
     /// `detachFromGame` unloads + persists regardless of the live `enabled` toggle
     /// (RA disabled mid-game must still flush + unload the loaded set).
     private var isGameLoaded = false
+    /// A login by password switches the setting on and does the rest itself.
+    private var isSigningIn = false
     /// The token currently persisted to the Keychain / UserDefaults. The 4 Hz poll
     /// only re-persists when the token actually changes, avoiding a per-tick Keychain
     /// write storm (delete+add = disk I/O + security-daemon IPC).
@@ -103,6 +109,13 @@ final class RetroAchievementsModel: ObservableObject {
         currentSha = sha
         currentRomData = romData
         guard enabled else { stopPolling(); return }
+        begin()
+    }
+
+    /// The session of the game that is there: also when the setting is switched on while it
+    /// runs (v3.8.4).
+    private func begin() {
+        guard let core, let sha = currentSha, let romData = currentRomData else { return }
         reconcileHardcore(core.raInit(hardcore: hardcore))
         if let token = Keychain.get(account: tokenAccount), !username.isEmpty {
             // Already in the Keychain — record it as the active token so the poll
@@ -114,10 +127,29 @@ final class RetroAchievementsModel: ObservableObject {
         startPolling()
     }
 
+    /// v3.8.4: off is off for the game that runs too. Its session went on, hardcore
+    /// included, with nobody looking. The progress is written first, and the stored login
+    /// stays for when it is switched on again.
+    private func switchOff() {
+        saveProgress()
+        if isGameLoaded { core?.raUnloadGame() }
+        isGameLoaded = false
+        core?.raLogout()
+        stopPolling()
+        status = .loggedOut
+        user = nil
+        hardcoreWaits = false
+        toasts = []
+        achievements = []
+        summary = []
+        richPresence = ""
+    }
+
     /// Begin identifying + loading the achievement set for the current ROM.
     private func loadGame(romData: Data, sha: String) {
         guard enabled, let core else { return }
-        let digest = RomIdentity.sha256Bytes(romData)
+        // The game's identity, as on Android (v3.8.4), and not the hash of the file it is in.
+        let digest = RomIdentity.bytes(ofHex: sha) ?? RomIdentity.sha256Bytes(romData)
         let sidecar = readSidecar(sha: sha) ?? Data()
         do {
             try core.raLoadGame(rom: romData, sha256: digest, sidecar: sidecar)
@@ -175,7 +207,9 @@ final class RetroAchievementsModel: ObservableObject {
             lastError = "Open a game first to sign in to RetroAchievements."
             return
         }
+        isSigningIn = true
         enabled = true // didSet persists raEnabled
+        isSigningIn = false
         username = user
         UserDefaults.standard.set(user, forKey: "raUsername")
         reconcileHardcore(core.raInit(hardcore: hardcore))

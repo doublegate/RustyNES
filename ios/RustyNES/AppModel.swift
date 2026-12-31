@@ -413,9 +413,25 @@ final class AppModel: ObservableObject {
 
     // MARK: - Session lifecycle
 
-    /// Open a library entry: read its bytes, build a fresh EmulatorCore, and start.
-    /// The ROM read runs off the main actor (see `ROMLibrary.romData`).
+    /// The last opening that was asked for, for the next one to wait for.
+    private var opening: Task<Void, Never>?
+
+    /// Open a library entry. One at a time and in the order asked for (v3.8.4, as on Android
+    /// since v3.8.3): an opening waits for files twice, and of two the first could be ready
+    /// last and take the place of the second.
     func openGame(_ entry: LibraryEntry) async {
+        let before = opening
+        let mine = Task { @MainActor in
+            await before?.value
+            await self.openNow(entry)
+        }
+        opening = mine
+        await mine.value
+    }
+
+    /// Read its bytes, build a fresh EmulatorCore, and start.
+    /// The ROM read runs off the main actor (see `ROMLibrary.romData`).
+    private func openNow(_ entry: LibraryEntry) async {
         do {
             audioSession.configure()
             let data = try await library.romData(for: entry)
@@ -439,6 +455,17 @@ final class AppModel: ObservableObject {
             // disk write (CodeRabbit on #605). `currentEntry` and `emulator` are
             // still the outgoing game's here (both change below), so the flush
             // keys and reads the outgoing disk, as it did when it ran later.
+            //
+            // v3.8.4: and if what it writes does not get to its file, the same game would
+            // begin from the older one, and its next save would replace what the running one
+            // has; a Datach game from the older memory of the adapter. The running game stays.
+            let lost = writeSaves()
+            if (lost.own && entry.sha == currentEntry?.sha) || (lost.shared && core.info.mapperId == 157) {
+                errorMessage = String(
+                    localized: "The running game's save could not be written, so the game was not opened again."
+                )
+                return
+            }
             flushBatteryNow()
             let diskNotice = bootSavedDiskIfAny(core, sha: entry.sha)
             core.isMuted = muted
@@ -447,6 +474,14 @@ final class AppModel: ObservableObject {
             // touches no main-actor state of this model.
             let pads = gamepads
             core.onFrameWillRun = { [weak pads] in pads?.advanceTurboFrame() }
+            core.onRendererReady = { [weak self] in Task { @MainActor in self?.applyRunState() } }
+            core.onRendererFailed = { [weak self] in
+                Task { @MainActor in
+                    self?.errorMessage = String(
+                        localized: "The picture could not be set up. The game waits, and the app goes on trying."
+                    )
+                }
+            }
             // v2.7.4 (MOB-05): the outgoing game's final battery write (done above,
             // with its disk), then the incoming game's `.sav`, loaded before its
             // first frame.
@@ -523,6 +558,7 @@ final class AppModel: ObservableObject {
         let files = await Task.detached(priority: .userInitiated) {
             RomKeyMigration.migrateFiles(legacy: legacy, identity: identity)
         }.value
+        moveFourScreens(from: legacy, to: identity)
         let overridesDone = overrides.rekey(from: legacy, to: identity)
         guard files.isComplete, overridesDone else {
             NSLog("%@", "RustyNES: key migration of \(identity) left \(files.pending) file(s) pending; retried on next open")
@@ -1147,6 +1183,16 @@ final class AppModel: ObservableObject {
         showFourScreens(core)
     }
 
+    /// v3.8.4: the setting goes with the game's key, whichever try moves that. Done twice it
+    /// changes nothing.
+    private func moveFourScreens(from legacy: String, to identity: String) {
+        var games = UserDefaults.standard.stringArray(forKey: Self.fourScreenGamesKey) ?? []
+        guard games.contains(legacy) else { return }
+        games.removeAll { $0 == legacy || $0 == identity }
+        games.append(identity)
+        UserDefaults.standard.set(games, forKey: Self.fourScreenGamesKey)
+    }
+
     private func showFourScreens(_ core: EmulatorCore) {
         fourScreens = core.fourScreensAvailable ? core.fourScreens : nil
     }
@@ -1262,6 +1308,15 @@ final class AppModel: ObservableObject {
             }
         }
         return notice
+    }
+
+    /// Write the running game's saves now and wait for them; the game goes on (v3.8.4).
+    /// Returns whether its own save or disk, and the memory it shares, are not in their files.
+    private func writeSaves() -> (own: Bool, shared: Bool) {
+        guard let core = emulator, let sha = currentEntry?.sha else { return (false, false) }
+        flushFdsDiskIfDirty(wait: true)
+        let failed = battery?.flushNow(core.batteryRam()) ?? (own: false, shared: false)
+        return (failed.own || fdsSaver.needsRetry(sha), failed.shared)
     }
 
     /// Write the running game's saves now, and wait for them, because the game goes

@@ -155,6 +155,8 @@ final class NetplayModel: ObservableObject {
         guard !inFlight else { lastError = busyHint; return }
         do {
             hostedPort = try core.npHost(localPort: port, numPlayers: players)
+            // Of a match before this one.
+            hostedRoomCode = nil
             lastError = nil
             startPolling()
         } catch {
