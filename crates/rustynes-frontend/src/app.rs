@@ -8189,7 +8189,7 @@ impl App {
     #[cfg(all(target_arch = "wasm32", feature = "script-wasm"))]
     fn apply_script_control_wasm(&mut self, cmd: &rustynes_script_wasm::ControlCmd) {
         use rustynes_script_wasm::ControlCmd;
-        let locked = self.netplay_is_active() || {
+        let writes_locked = self.netplay_is_active() || {
             let emu = self.emu.lock();
             emu.movie.is_playing() || emu.movie.is_recording()
         };
@@ -8197,12 +8197,12 @@ impl App {
             ControlCmd::Pause => self.set_paused(true),
             ControlCmd::SaveState(slot) => self.handle_save_state_wasm(*slot),
             ControlCmd::LoadState(slot) => {
-                if !locked {
+                if !writes_locked {
                     self.handle_load_state_wasm(*slot);
                 }
             }
             ControlCmd::SetInput { port, buttons } => {
-                if !locked
+                if !writes_locked
                     && let Some(held) = self
                         .emu
                         .lock()
@@ -17528,7 +17528,7 @@ mod tests {
         ordered(
             "spawn_web_battery_restore",
             &[
-                "restore_web_battery(sha, Records",
+                "restore_web_battery(sha, records)",
                 "if accepted",
                 "begin_session(home, session)",
                 "web_battery.is_armed_for(Home::Game(sha))",
@@ -17667,7 +17667,7 @@ mod tests {
             .matches("crate::emu::force_stock_timing(nes); let tick = self.netplay.tick(nes, ")
             .count()
             + app
-                .matches("crate::emu::force_stock_timing(nes); let consumed = driver.tick(nes, ")
+                .matches("crate::emu::force_stock_timing(nes); let ran = driver.tick(nes, ")
                 .count();
         assert_eq!(
             ticks, 2,
@@ -18342,10 +18342,7 @@ mod tests {
                 );
             }
         }
-        assert_eq!(
-            sites, 8,
-            "expected the eight browser save / load call sites"
-        );
+        assert_eq!(sites, 10, "expected the ten browser save / load call sites");
         for handler in [
             "fn handle_save_state_wasm(&self, slot: u8) {",
             "fn restore_read_states(&mut self) {",

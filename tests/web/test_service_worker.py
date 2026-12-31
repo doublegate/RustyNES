@@ -220,6 +220,8 @@ class ServiceWorker(unittest.TestCase):
         """v3.8.4. The first visit's page is on its way for so long that the next visit has made
         the version deployed meanwhile ready. A browser holds a second request for an address
         back while the first is open, Chromium for 20 seconds, so it takes longer than that."""
+        if harness.BROWSER == "firefox":
+            self.skipTest("Firefox holds it back until the first has ended: they come in order")
         self.first_visit()
         self.site.faults.shell_held, self.site.faults.shell_delay = True, 40
         asked = time.monotonic()

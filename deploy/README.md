@@ -242,7 +242,7 @@ the config exactly like this:
 | `stun_servers` | leave empty to use the built-in default (`stun.l.google.com:19302` + `stun1`), **or** point at your own: `["stun:<DOMAIN>:3478"]`. |
 | `turn_url` | `turn:<DOMAIN>:3478` (optional — enables the symmetric-NAT fallback). |
 | `turn_user` | `<TURN_USER>` (the username in your `.env`). |
-| `turn_secret` | `<TURN_SECRET>` (the long-term credential you replaced `changeme` with). |
+| `turn_secret` | `<TURN_SECRET>` (the long-term credential you set in your `.env`). |
 
 `turn_url` + `turn_user` + `turn_secret` are only wired up **when all three are
 present**; otherwise the session is punch-or-fail (cone-NAT only). An empty

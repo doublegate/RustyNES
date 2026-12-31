@@ -88,7 +88,7 @@ services:
     # + advertised realm are passed as CLI flags from env vars so a maintainer
     # never hand-edits the conf file. CLI flags override the conf. Substitute
     # these in a `.env` next to this file (see deploy/README.md):
-    #   TURN_USER (default rustynes), TURN_SECRET (default changeme), TURN_REALM.
+    #   TURN_USER (default rustynes), TURN_SECRET (no default), TURN_REALM.
     # If coturn sits behind 1:1 NAT and cannot self-detect its public address,
     # append another line here:  - "--external-ip=YOUR.PUBLIC.IP"
     command:
