@@ -467,11 +467,13 @@ class RunGates(unittest.TestCase):
         saw = self.run_gates(
             "test-workspace", RUSTYNES_COVERAGE_FILTER="x", RUSTYNES_MASK_DELAY="1", INSTA_UPDATE="always",
             INSTA_FORCE_PASS="1", RUSTYNES_BLESS_EPOCH_FINGERPRINT="1", RUSTYNES_COVERAGE_JOBS="2",
+            RUSTYNES_FDS_BIOS="/nowhere/a", RUSTYNES_DAP_FIXTURES="/nowhere/b",
         )  # fmt: skip
         names = {line.partition("=")[0] for line in saw.splitlines() if line.startswith(("RUSTYNES_", "INSTA_"))}
         self.assertEqual(
-            names, {"INSTA_UPDATE", "RUSTYNES_CONFIG_DIR", "RUSTYNES_DATA_DIR", "RUSTYNES_COVERAGE_JOBS"}
-        )
+            names, {"INSTA_UPDATE", "RUSTYNES_CONFIG_DIR", "RUSTYNES_DATA_DIR", "RUSTYNES_COVERAGE_JOBS",
+                    "RUSTYNES_FDS_BIOS", "RUSTYNES_DAP_FIXTURES"},
+        )  # fmt: skip
         self.assertIn("INSTA_UPDATE=no\n", saw)
 
     def test_a_test_with_a_setting_has_the_empty_home_too(self) -> None:

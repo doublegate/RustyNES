@@ -39,7 +39,7 @@ Both sides need the `RUSTFLAGS`, because it also replaces a user config's
 both use the release job's default linker. Compare with criterion
 baselines on a quiet host, as in `docs/performance.md`, "v3.7.5 release code
 alignment". If alignment is no longer a gain on `nes_run_frame_*`, delete all three
-entries (and the checker step) rather than carrying a loss. Placement also
+entries (`release.yml`, `pgo.yml`, `ci.yml`; and the checker step) rather than carrying a loss. Placement also
 shifts with ordinary code changes, not only toolchains, so read the release
 cut's `ab_check.sh` A/B at this configuration too (aligned, `x86-64`, default
 linker), not only at `native`. Also check whether

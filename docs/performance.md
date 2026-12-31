@@ -3696,8 +3696,8 @@ extending the flags or citing the 3-5% for it.
 `-C llvm-args`; rustc promises nothing about them. A toolchain bump can remove
 them (rustc then rejects the flag and the release build fails, which is loud)
 or change their effect (silent), so every bump re-measures them
-(`docs/agents/build-and-frontend.md`) and all three env entries go (one in
-`release.yml`, two in `pgo.yml`) if the gain is gone. A rejected option fails
+(`docs/agents/build-and-frontend.md`) and all three env entries go (one each in
+`release.yml`, `pgo.yml` and `ci.yml`) if the gain is gone. A rejected option fails
 CI's `lint` job on the bump's own PR, through `check-release-align.sh`. A stable `-C min-function-alignment` was proposed upstream
 (rust-lang/rust#142824); rustc 1.100.1 still rejects it as an unknown codegen
 option. When it lands it replaces `-align-all-functions`; the block alignment

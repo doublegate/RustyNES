@@ -157,7 +157,7 @@ local CONFIG = {
     --                   (DMC-event-driven stop; useful for AccuracyCoin's
     --                   long battery when you only need DMC coverage of
     --                   the relevant sub-test window).
-    PROTOCOL        = os.getenv("MESEN2_IRQ_TRACE_PROTOCOL") or "blargg",
+    PROTOCOL        = env_nonempty("MESEN2_IRQ_TRACE_PROTOCOL") or "blargg",
     -- AccuracyCoin watchdog: stop when this CPU-RAM address holds a
     -- non-zero result byte (the Pass/Fail/Skipped byte).  Default 0
     -- disables the watchdog and runs until MAX_FRAMES elapses.
