@@ -11,7 +11,11 @@ itself would show it before a release:
                       substitutes it before the shell parses the line, so quoting does
                       not help. Bind it in `env:` and read a shell variable.
   * bare-tag          A checkout of a tag by its short name. A branch of that name wins.
-  * download          A tool fetched without a pinned version, or without a checksum.
+  * download          A tool fetched without a pinned version, or without a checksum of the
+                      very file. Also in .github/scripts/, and by `trunk build`, which
+                      fetches two tools itself.
+  * trigger-path      A workflow that runs for some paths only, and whose paths lack a script
+                      or an action it runs: a change of that one is merged untried.
   * compiled-input    A text file that the Rust sources compile in, or that their tests
                       read, and that `ci.yml`'s `code` filter calls documentation: a
                       change of it alone skipped every Rust job.
@@ -33,6 +37,7 @@ by actionlint. A shape that is not recognised is an error, never "nothing found"
 
 from __future__ import annotations
 
+import itertools
 import os
 import posixpath
 import re
@@ -133,7 +138,14 @@ def shell_expressions(name: str, text: str) -> list[str]:
 def bare_tags(name: str, text: str) -> list[str]:
     """Checkouts whose `ref:` names a tag without `refs/tags/`."""
     found = []
-    for number, line in enumerate(text.split("\n"), 1):
+    lines = text.split("\n")
+    for number, line in enumerate(lines, 1):
+        # A value folded over several lines (`ref: >-`) is read as one.
+        if head := re.match(r"^(\s*)ref:\s*[>|][+-]?\s*$", line):
+            rest = itertools.takewhile(
+                lambda x: not x.strip() or len(x) - len(x.lstrip()) > len(head[1]), lines[number:]
+            )
+            line = "ref: " + " ".join(x.strip() for x in rest)
         m = re.match(r"^\s*ref:\s*(.*\btag\b.*)$", line)
         if m and "refs/tags/" not in m[1]:
             found.append(
@@ -146,24 +158,34 @@ def bare_tags(name: str, text: str) -> list[str]:
 # ---- download ----------------------------------------------------------------
 
 
-def downloads(name: str, text: str) -> list[str]:
+def fetched_file(line: str) -> str | None:
+    """The file that a curl or wget line writes, as the line spells it."""
+    m = re.search(r"(?:\s-(?:-output|[a-zA-Z]*o)|\s-O|>)\s+(\"[^\"]+\"|[^\s\"]+)", line)
+    return m[1].strip('"') if m else None
+
+
+def downloads(name: str, blocks: list[tuple[int, str]]) -> list[str]:
     found = []
 
     def bad(line: int, why: str) -> None:
         found.append(f"download: {name}:{line}: {why}")
 
-    for number, script in run_blocks(text):
+    whole = "\n".join(line for _, script in blocks for line in joined_lines(script))
+    for number, script in blocks:
         lines = joined_lines(script)
-        whole = "\n".join(lines)
-        # One check for each download. A list of sums can hold several, but none of ours does.
-        fetched = sum(bool(re.search(r"\b(curl|wget)\b", line)) for line in lines)
-        checked = len(re.findall(r"\b(?:sha256sum|shasum -a 256) -c\b", whole))
-        for line in lines:
+        for at, line in enumerate(lines):
+            if re.match(r"trunk build\b", line):
+                tools = whole.partition(line)[0]
+                if ".github/scripts/install-trunk-tools.sh" not in tools:
+                    bad(number, "`trunk build` without install-trunk-tools.sh before it")
             if re.search(r"\b(curl|wget)\b", line):
+                file = fetched_file(line)
+                # The check names the file, and comes behind the download.
+                checks = [x for x in lines[at + 1 :] if re.search(r"\b(sha256sum|shasum -a 256) -c\b", x)]
                 if re.search(r"\|\s*(sudo\s+)?(tar|bash|zsh|sh|python3?|perl|ruby|node|gunzip|unzip|xz)\b", line):
                     bad(number, f"unpacked or run as it arrives, unchecked: `{line}`")
-                elif checked < fetched:
-                    bad(number, f"{checked} checksums for {fetched} downloads in this step: `{line}`")
+                elif not file or not any(file in x for x in checks):
+                    bad(number, f"no checksum of the file it writes: `{line}`")
             if re.search(r"\bpip3? install\b", line) and "--require-hashes" not in line:
                 bad(number, f"pip without --require-hashes: `{line}`")
             if re.search(r"\bgem install\b", line):
@@ -198,11 +220,13 @@ def glob_regex(pattern: str) -> re.Pattern[str]:
 
 
 def filter_list(text: str, key: str) -> list[str]:
-    """The patterns under `key:` in one of ci.yml's paths-filter lists."""
-    m = re.search(rf"^( +){re.escape(key)}:[ ]*\n((?:\1 +[^\n]*\n)+)", text, re.M)
+    """The patterns under `key:` in one of ci.yml's paths-filter lists, `*shared`'s with them."""
+    m = re.search(rf"^( +){re.escape(key)}:[ ]*(?:&\w+)?\n((?:\1 +[^\n]*\n)+)", text, re.M)
     if not m:
         raise ValueError(f"no filter list `{key}:`")
     patterns = re.findall(r"^\s*- '([^']+)'\s*$", m[2], re.M)
+    for alias in re.findall(r"^\s*- \*(\w+)\s*$", m[2], re.M):
+        patterns += filter_list(text, alias)
     if not patterns:
         raise ValueError(f"filter list `{key}:` is empty")
     return patterns
@@ -340,7 +364,7 @@ GATES_ELSEWHERE = {
 CHECK = re.compile(
     r"^(bash scripts/ci/isolated-home\.sh |bash |env )*"
     r"(cargo (fmt|clippy|test|doc|build|check|deny) |python3 -\w+ \S+\.py\b"
-    r"|(\./)?\.github/scripts/\S+\.sh|(\./)?scripts/\S+\.(sh|py))"
+    r"|(\./)?\.github/scripts/\S+\.sh|(\./)?scripts/\S+\.(sh|py)|node \S)"
 )
 
 
@@ -352,20 +376,28 @@ def job(text: str, name: str) -> str:
 
 
 # Settings that decide what a check finds, by the commands they matter to.
-STRICTNESS = {"RUSTDOCFLAGS": "cargo doc", "WASM_OPT": "wasm_core_bench"}
+STRICTNESS = {"RUSTDOCFLAGS": "cargo doc", "RUSTYNES_REQUIRE_GPU": "frame_colours"}
 
 
-def strictness(jobs: str, line: int) -> str:
-    """The settings that the `env:` of a job and of its step at this line give a command."""
-    lines = jobs.split("\n")
+def env_of(lines: list[str], indent: int) -> dict[str, str]:
+    """The strict settings under each `env:` at this indentation; no line of a script is one."""
+    found, inside = {}, False
+    for text in lines:
+        own = len(text) - len(text.lstrip())
+        if text.strip() and own <= indent:
+            inside = bool(re.match(rf"^ {{{indent}}}env:\s*$", text.replace("- env:", "  env:", 1)))
+        elif inside and (m := re.match(rf"^ {{{indent + 2}}}({'|'.join(STRICTNESS)}):\s*(.+)$", text)):
+            found[m[1]] = plain_scalar(m[2])
+    return found
+
+
+def strictness(ci: str, name: str, line: int) -> str:
+    """The settings that the workflow, the job and its step at this line give a command."""
+    lines = job(ci, name).split("\n")
     steps = [n for n, text in enumerate(lines) if re.match(r"^      - ", text)] + [len(lines)]
     first = max((n for n in steps if n < line), default=0)
-    own = range(first, min(n for n in steps if n > first))
-    found = {}
-    for n, text in enumerate(lines):
-        m = re.match(rf"^( +)({'|'.join(STRICTNESS)}):\s*(.+)$", text)
-        if m and (len(m[1]) == 6 or n in own):
-            found[m[2]] = plain_scalar(m[3])
+    step = lines[first : min(n for n in steps if n > first)]
+    found = env_of(ci.partition("\njobs:")[0].split("\n"), 0) | env_of(lines, 4) | env_of(step, 8)
     return "".join(f"{name}={shlex.quote(value)} " for name, value in found.items())
 
 
@@ -407,7 +439,7 @@ def ci_checks(ci: str) -> dict[str, str]:
         for number, script in run_blocks(job(ci, name)):
             for line in joined_lines(script):
                 if CHECK.match(line) and not any(re.search(p, line) for p in GATES_ELSEWHERE):
-                    checks.setdefault(canonical(strictness(job(ci, name), number) + line), name)
+                    checks.setdefault(canonical(strictness(ci, name, number) + line), name)
     return checks
 
 
@@ -441,6 +473,56 @@ def gate_parity(ci: str, gates: str) -> list[str]:
         f"gate-parity: ci.yml's `{where}` runs `{command}`, and run_gates.sh does not"
         for command, where in wanted.items()
         if command not in have
+    ]
+
+
+# ---- trigger-path ------------------------------------------------------------
+
+
+def path_lists(text: str) -> list[list[str]]:
+    """The `paths:` lists of a workflow's events (one that is an alias is the other's)."""
+    events = text.partition("\njobs:")[0]
+    lists = []
+    for m in re.finditer(r"^( +)paths:[ ]*(&\S+)?[ ]*\n((?:\1 +[^\n]*\n|[ ]*#[^\n]*\n|\n)+)", events, re.M):
+        lists.append(re.findall(r"""^\s*- ["']([^"']+)["']\s*$""", m[3], re.M))
+    if len(lists) + len(re.findall(r"^ +paths: \*\S+$", events, re.M)) != len(
+        re.findall(r"^ +paths:", events, re.M)
+    ) or not all(lists):
+        raise ValueError("a `paths:` list in a form not read here")
+    return lists
+
+
+def used_files(text: str) -> set[str]:
+    """The actions and scripts of this repository that a workflow's jobs run."""
+    actions = re.findall(r"^\s*(?:- )?uses: \./(\.github/actions/[\w-]+)\s*$", text, re.M)
+    scripts = (
+        path
+        for _, script in run_blocks(text)
+        for path in re.findall(r"(?<![\w./-])(?:\./)?((?:\.github/)?scripts/[\w./-]+\.(?:sh|py|txt))\b", without_comments(script))
+    )
+    return {f"{a}/action.yml" for a in actions} | set(scripts)
+
+
+def trigger_paths(name: str, text: str) -> list[str]:
+    return [
+        f"trigger-path: {name} runs {path}, and a change of it alone does not start {name}"
+        for patterns in path_lists(text)
+        for path in sorted(used_files(text))
+        if not any(glob_regex(p).match(path) for p in patterns)
+    ]
+
+
+# What the jobs of ci.yml are made of.
+PLUMBING = (".github/workflows/ci.yml", ".github/actions/rust-setup/action.yml", ".github/scripts/x.sh")
+
+
+def filtered_jobs(ci: str) -> list[str]:
+    """Each list by which ci.yml leaves a job out has to hold ci.yml itself."""
+    return [
+        f"trigger-path: ci.yml's `{output}` filter lacks {path}"
+        for output in ("accuracy", "libretro", "nostd", "platform")
+        for path in PLUMBING
+        if not any(glob_regex(p).match(path) for p in filter_list(ci, output))
     ]
 
 
@@ -504,13 +586,20 @@ def audit(root: Path) -> list[str]:
         return ["no workflow found"]
     for path in [*workflows, *actions]:
         text, name = path.read_text(encoding="utf-8"), str(path.relative_to(root))
-        found += shell_expressions(name, text) + bare_tags(name, text) + downloads(name, text)
+        found += shell_expressions(name, text) + bare_tags(name, text)
+        found += downloads(name, run_blocks(text))
+        if path in workflows:
+            found += trigger_paths(name, text)
+    for path in sorted((root / ".github").glob("scripts/*.sh")):
+        script = path.read_text(encoding="utf-8")
+        found += downloads(str(path.relative_to(root)), [(1, script)])
     for path in sorted([*root.glob("scripts/**/*selftest*.sh"), *root.glob(".github/**/*selftest*.sh")]):
         found += lost_failures(str(path.relative_to(root)), path.read_text(encoding="utf-8"))
     ci = (root / ".github/workflows/ci.yml").read_text(encoding="utf-8")
     gates = (root / "scripts/release-automation/run_gates.sh").read_text(encoding="utf-8")
     auto = (root / ".github/workflows/release-auto.yml").read_text(encoding="utf-8")
     found += release_evidence(ci, auto, release_run.EVIDENCE)
+    found += filtered_jobs(ci)
     return found + compiled_inputs(root, ci) + prose_tests(root, ci) + gate_parity(ci, gates)
 
 

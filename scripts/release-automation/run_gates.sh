@@ -62,13 +62,27 @@ log_dir="${GATES_LOG_DIR:-${TMPDIR:-/tmp}/rustynes-gates}"
 mkdir -p "$log_dir"
 echo "HEAD $(git rev-parse --short HEAD) $(git branch --show-current), logs in $log_dir"
 
+# What was set while looking for a fault must not decide a release (v3.8.4): a coverage
+# filter runs one dump and passes, INSTA_UPDATE rewrites the snapshot that should have
+# failed, and other names change the emulated machine. Three say only how much to run at
+# once and where a file is. Whatever else a gate needs, it sets itself.
+while IFS= read -r name; do
+  case "$name" in RUSTYNES_COVERAGE_JOBS|RUSTYNES_FDS_BIOS|RUSTYNES_DAP_FIXTURES) continue ;; esac
+  echo "run_gates.sh: $name is set, and is left out of the gates"
+  unset "$name"
+done < <(compgen -e | grep -E '^(RUSTYNES|INSTA|PROPTEST|WASM_OPT|WASM_BENCH)' || true)
+export INSTA_UPDATE=no
+
 failed=0
 ran=0
 gate() {
   local name="$1"; shift
   if [ -n "$only" ] && ! [[ "$name" =~ $only ]]; then return; fi
   local t0=$SECONDS
-  if [ "$1 ${2:-}" = "cargo test" ]; then
+  # `cargo test`, also behind `env NAME=VALUE...`, whose settings go in with it.
+  local words=("$@")
+  while [ "${words[0]:-}" = env ] || [[ "${words[0]:-}" =~ ^[A-Z_]+= ]]; do words=("${words[@]:1}"); done
+  if [ "${words[0]:-} ${words[1]:-}" = "cargo test" ]; then
     set -- env "RUNNER_TEMP=$log_dir" bash scripts/ci/isolated-home.sh "$@"
   fi
   "$@" > "$log_dir/$name.log" 2>&1
@@ -169,7 +183,7 @@ gate rustdoc-cosim env RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --manifest
 # The fuzz targets run on nightly (CI's `fuzz` job), but they compile on the pinned
 # toolchain, and a changed signature breaks them there first (v3.8.2).
 gate check-fuzz cargo check --manifest-path fuzz/Cargo.toml
-gate wasm-core-bench env "WASM_BENCH_DIR=$log_dir/wasm-core-bench" WASM_OPT=none bash scripts/perf/wasm_core_bench/build.sh . ci debug-hooks
+gate wasm-core-bench env "WASM_BENCH_DIR=$log_dir/wasm-core-bench" bash scripts/perf/wasm_core_bench/check.sh
 gate no-std cargo build -p rustynes-core --target thumbv7em-none-eabihf --no-default-features
 # The iOS FFI is `#[cfg(target_os = "ios")]`, so no cargo invocation above
 # compiles it; this script type-checks it on the host against a stub renderer.
@@ -177,6 +191,8 @@ gate no-std cargo build -p rustynes-core --target thumbv7em-none-eabihf --no-def
 # lacked, and the one that failed (ffi.rs had moved to a zero-copy render).
 gate ios-host-typecheck scripts/ios-host-typecheck.sh
 gate deny cargo deny check
+gate deny-cosim cargo deny --manifest-path "$cosim" check
+gate deny-fuzz cargo deny --manifest-path fuzz/Cargo.toml check advisories bans sources
 gate test-workspace cargo test --workspace
 gate test-cosim cargo test --manifest-path "$cosim"
 gate test-cosim-ppu-trace cargo test --manifest-path "$cosim" --features ppu-state-trace
@@ -184,7 +200,8 @@ gate test-dap-no-lua cargo test -p rustynes-dap --no-default-features --test no_
 gate test-core-profiler cargo test -p rustynes-core --features guest-profiler --test guest_profiler
 gate test-servers-profiler cargo test -p rustynes-mcp -p rustynes-dap --features rustynes-mcp/guest-profiler,rustynes-dap/guest-profiler
 gate test-mappers-noaudio cargo test -p rustynes-mappers --no-default-features
-gate test-frame-colours cargo test -p rustynes-gfx-shaders --features frame-texture --test frame_colours
+# Without the setting the test passes on a machine that cannot draw. Mesa's lavapipe will do.
+gate test-frame-colours env RUSTYNES_REQUIRE_GPU=1 cargo test -p rustynes-gfx-shaders --features frame-texture --test frame_colours
 gate test-netplay-signaling cargo test -p rustynes-netplay --features signaling-server --test signaling_limits
 gate test-frontend-full cargo test -p rustynes-frontend --lib --features full
 gate test-core-features cargo test -p rustynes-core --features debug-hooks,hd-pack

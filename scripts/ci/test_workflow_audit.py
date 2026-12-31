@@ -68,6 +68,9 @@ class BareTags(unittest.TestCase):
             "          ref: ${{ github.event.workflow_run.head_sha }}",
         ):
             self.assertEqual(audit.bare_tags("w", good), [], good)
+        folded = "          ref: >-\n            {}\n          path: tag\n"
+        self.assertEqual(len(audit.bare_tags("w", folded.format("${{ inputs.tag }}"))), 1)
+        self.assertEqual(audit.bare_tags("w", folded.format("refs/tags/${{ inputs.tag }}")), [])
 
 
 class LostFailures(unittest.TestCase):
@@ -86,7 +89,7 @@ class LostFailures(unittest.TestCase):
 
 class Downloads(unittest.TestCase):
     def found(self, script: str) -> int:
-        return len(audit.downloads("w", step(script)))
+        return len(audit.downloads("w", audit.run_blocks(step(script))))
 
     def test_what_is_refused(self) -> None:
         for bad in (
@@ -107,8 +110,17 @@ class Downloads(unittest.TestCase):
         one = 'curl -o {0} https://x/{0}\n'
         check = 'echo "$SUM  {0}" | sha256sum -c -\n'
         both = one.format("a") + one.format("b")
-        self.assertEqual(self.found(both + check.format("a")), 2)
+        self.assertEqual(self.found(both + check.format("a")), 1)
+        # Two checks of one file, and a check before the download (v3.8.4: both passed).
+        self.assertEqual(self.found(both + check.format("a") * 2), 1)
+        self.assertEqual(self.found(check.format("a") + one.format("a")), 1)
         self.assertEqual(self.found(both + check.format("a") + check.format("b")), 0)
+
+    def test_trunk_fetches_two_tools_itself(self) -> None:
+        tools = "bash .github/scripts/install-trunk-tools.sh\n"
+        self.assertEqual(self.found("trunk build --release"), 1)
+        self.assertEqual(self.found("trunk build --release\n" + tools), 1)
+        self.assertEqual(self.found(tools + "trunk build --release"), 0)
 
     def test_what_is_pinned(self) -> None:
         for good in (
@@ -246,9 +258,18 @@ class GateParity(unittest.TestCase):
         strict = 'RUSTDOCFLAGS="-D warnings" '
         self.assertEqual(GATES.count(strict), 2)
         self.assertEqual(len(audit.gate_parity(CI, GATES.replace(strict, ""))), 2)
-        self.assertEqual(len(audit.gate_parity(CI, GATES.replace(" WASM_OPT=none", ""))), 1)
+        self.assertEqual(len(audit.gate_parity(CI, GATES.replace(" RUSTYNES_REQUIRE_GPU=1", ""))), 1)
         # And the other way round: one that CI has lost.
         self.assertTrue(audit.gate_parity(CI.replace("RUSTDOCFLAGS: -D warnings", "OTHER: x"), GATES))
+
+    def test_a_setting_is_read_where_yaml_has_it(self) -> None:
+        ci = "env:\n  RUSTDOCFLAGS: a\njobs:\n  lint:\n    steps:\n      - run: |\n          RUSTDOCFLAGS: b\n"
+        self.assertEqual(audit.strictness(ci, "lint", 3), "RUSTDOCFLAGS=a ")
+        self.assertEqual(audit.strictness(ci + "        env:\n          RUSTDOCFLAGS: c\n", "lint", 3), "RUSTDOCFLAGS=c ")
+
+    def test_a_program_run_by_node_counts(self) -> None:
+        more = CI.replace("      - name: rustfmt\n", "      - run: node scripts/x.mjs\n      - name: rustfmt\n")
+        self.assertEqual(len(audit.gate_parity(more, GATES)), 1)
 
     def test_a_new_step_in_ci_is_found(self) -> None:
         more = CI.replace(
@@ -256,6 +277,34 @@ class GateParity(unittest.TestCase):
         )
         self.assertNotEqual(more, CI)
         self.assertEqual(len(audit.gate_parity(more, GATES)), 1)
+
+
+class TriggerPaths(unittest.TestCase):
+    def workflow(self, name: str) -> str:
+        return (audit.ROOT / f".github/workflows/{name}.yml").read_text(encoding="utf-8")
+
+    def test_what_a_workflow_runs_starts_it(self) -> None:
+        # Each was missing until v3.8.4, but for the last.
+        for name, path, lists in (
+            ("android", "- '.github/actions/**'", 1),
+            ("android", "- 'scripts/check-uniffi-kotlin-java8.sh'", 1),
+            ("web", '- ".github/actions/**"', 2),
+            ("web", '- "scripts/render_privacy.py"', 2),
+        ):
+            text = self.workflow(name)
+            self.assertEqual(audit.trigger_paths(name, text), [], name)
+            self.assertIn(path, text)
+            self.assertEqual(len(audit.trigger_paths(name, text.replace(path, "# gone"))), lists, path)
+
+    def test_a_list_it_cannot_read_is_an_error(self) -> None:
+        with self.assertRaises(ValueError):
+            audit.path_lists("on:\n  push:\n    paths: [a, b]\njobs:\n")
+
+    def test_the_filters_of_ci_hold_its_plumbing(self) -> None:
+        self.assertEqual(audit.filtered_jobs(CI), [])
+        at = CI.index("            accuracy:\n")
+        less = CI[:at] + CI[at:].replace("              - '.github/workflows/ci.yml'\n", "", 1)
+        self.assertEqual(len(audit.filtered_jobs(less)), 1)
 
 
 class ReleaseEvidence(unittest.TestCase):
@@ -304,6 +353,36 @@ class RunGates(unittest.TestCase):
             self.assertIn(f"HOME={tmp}/logs/rustynes-test-home.", log)
             self.assertIn(f"CONFIG={tmp}/logs/rustynes-test-home.", log)
             self.assertIn(f"HOME={os.environ.get('HOME', '')} ", (Path(tmp) / "logs/fmt.log").read_text())
+
+
+    def run_gates(self, only: str, **settings: str) -> str:
+        """What a stand-in for cargo sees of the environment."""
+        with tempfile.TemporaryDirectory() as tmp:
+            stub = Path(tmp) / "cargo"
+            stub.write_text("#!/bin/sh\nenv\n")
+            stub.chmod(0o755)
+            env = dict(os.environ, PATH=f"{tmp}:{os.environ['PATH']}", GATES_LOG_DIR=f"{tmp}/logs", **settings)
+            subprocess.run(
+                ["bash", str(audit.ROOT / "scripts/release-automation/run_gates.sh"), "--only", f"^{only}$"],
+                env=env, check=True, capture_output=True, cwd=audit.ROOT,
+            )  # fmt: skip
+            return (Path(tmp) / f"logs/{only}.log").read_text()
+
+    def test_what_a_search_for_a_fault_left_behind_decides_nothing(self) -> None:
+        saw = self.run_gates(
+            "test-workspace", RUSTYNES_COVERAGE_FILTER="x", RUSTYNES_MASK_DELAY="1", INSTA_UPDATE="always",
+            INSTA_FORCE_PASS="1", RUSTYNES_BLESS_EPOCH_FINGERPRINT="1", RUSTYNES_COVERAGE_JOBS="2",
+        )  # fmt: skip
+        names = {line.partition("=")[0] for line in saw.splitlines() if line.startswith(("RUSTYNES_", "INSTA_"))}
+        self.assertEqual(
+            names, {"INSTA_UPDATE", "RUSTYNES_CONFIG_DIR", "RUSTYNES_DATA_DIR", "RUSTYNES_COVERAGE_JOBS"}
+        )
+        self.assertIn("INSTA_UPDATE=no\n", saw)
+
+    def test_a_test_with_a_setting_has_the_empty_home_too(self) -> None:
+        saw = self.run_gates("test-frame-colours")
+        self.assertIn("RUSTYNES_REQUIRE_GPU=1\n", saw)
+        self.assertRegex(saw, r"(?m)^HOME=.*rustynes-test-home\.")
 
 
 class Tree(unittest.TestCase):
