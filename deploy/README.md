@@ -55,6 +55,7 @@ here — they are the maintainer's manual steps:
 | `docker-compose.yml` | Wires `signaling` + `ra-proxy` + `caddy` (TLS proxy, `wss://` + `/ra/*`) + `coturn` (STUN/TURN). |
 | `Caddyfile` | Caddy config: terminate TLS, proxy WebSocket upgrades to the relay, and proxy `/ra/*` to the RA auth proxy. |
 | `turnserver.conf` | Minimal coturn STUN + TURN config (credential/realm injected from env). |
+| `start-turn.sh` | Starts coturn, if `TURN_SECRET` is one that you made (v3.8.4). |
 | `.env.example` | Template for the per-deploy values (`DOMAIN`, `TURN_*`, `RA_*`); copy to `.env`. |
 | `.dockerignore` lives at the **workspace root** | Keeps `target/`, ROMs, docs out of the build context. |
 
@@ -97,8 +98,10 @@ DOMAIN=localhost docker compose up --build
 
 - The signaling relay is reachable only through Caddy on the internal network.
 - coturn provides STUN/TURN on `:3478`, for the user `rustynes` (`TURN_USER`) with the
-  secret you have set. There is no default secret (v3.8.4): the stack does not start
-  without one.
+  secret you have set. There is no default secret (v3.8.4), and you have to make it: the
+  relay does not start without one, nor with one of fewer than 24 characters, a sample
+  value such as those of a template, or a character that a shell would change
+  (`start-turn.sh`; `docker compose logs coturn` says why).
 - coturn relays to public addresses only (v3.8.4, `turnserver.conf`). Two machines of one
   network reach each other without it; to test the relay itself between them, allow their
   range with an `allowed-peer-ip` line in a copy of your own.
@@ -116,7 +119,7 @@ Then build the wasm frontend pointing at it (below) and open it in two tabs.
    # then edit .env:
    #   DOMAIN=signaling.example.com      # your real hostname
    #   TURN_USER=rustynes                # any username
-   #   TURN_SECRET=<a-strong-secret>     # `openssl rand -hex 32`; no word of a template
+   #   TURN_SECRET=<a-strong-secret>     # make it: `openssl rand -hex 32`. A sample value is refused
    #   TURN_REALM=signaling.example.com  # your domain
    ```
 
@@ -292,7 +295,7 @@ tabs) to fullest (four players across machines).
 
 - [ ] DNS `A`/`AAAA` record points at the host (`signaling.example.com`).
 - [ ] `cp deploy/.env.example deploy/.env` and set `DOMAIN`, `TURN_USER`,
-      a strong `TURN_SECRET`, `TURN_REALM`.
+      a `TURN_SECRET` that you made with `openssl rand -hex 32`, `TURN_REALM`.
 - [ ] Real domain: removed `tls internal` from `Caddyfile` (Let's Encrypt).
 - [ ] `docker compose up --build -d`; `docker compose ps` shows all four
       services (`signaling`, `ra-proxy`, `caddy`, `coturn`) healthy.

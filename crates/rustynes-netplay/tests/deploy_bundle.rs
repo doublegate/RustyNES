@@ -105,3 +105,72 @@ fn the_bundle_has_no_secret_of_its_own() {
     let user = COMPOSE.lines().find(|l| l.contains("--user=")).expect("it");
     assert!(user.contains("${TURN_SECRET:?"), "{user}");
 }
+
+/// The relay starts with a secret that somebody made, and with no other. Its start script
+/// runs here in front of a program that says what it was started with.
+#[cfg(unix)]
+#[test]
+fn the_relay_starts_with_a_secret_that_was_made() {
+    use std::os::unix::fs::PermissionsExt as _;
+    for line in [
+        r#"entrypoint: ["/bin/sh", "/start-turn.sh"]"#,
+        "- ./start-turn.sh:/start-turn.sh:ro",
+    ] {
+        assert!(COMPOSE.lines().any(|l| l.trim() == line), "{line}");
+    }
+    let script = concat!(env!("CARGO_MANIFEST_DIR"), "/../../deploy/start-turn.sh");
+    let bin = std::env::temp_dir().join(format!("rustynes-start-turn-{}", std::process::id()));
+    std::fs::create_dir_all(&bin).expect("a folder");
+    let entry = bin.join("docker-entrypoint.sh");
+    std::fs::write(&entry, "#!/bin/sh\nprintf 'started %s' \"$*\"\n").expect("write");
+    std::fs::set_permissions(&entry, std::fs::Permissions::from_mode(0o755)).expect("mode");
+    let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
+    let start = |args: &[&str]| {
+        let out = std::process::Command::new("/bin/sh")
+            .arg(script)
+            .args(args)
+            .env("PATH", &path)
+            .output()
+            .expect("a shell");
+        let text = |b: Vec<u8>| String::from_utf8(b).expect("text");
+        (out.status.code(), text(out.stdout), text(out.stderr))
+    };
+    // As `openssl rand` makes them, and one of 24 characters.
+    let made = "3f9a0c7be1d24586";
+    for good in [
+        made.repeat(2),
+        made.repeat(4),
+        "k7+Q/x9ZbT2=mW4vR8nL5cYd".into(),
+    ] {
+        for option in ["--user=me:", "--static-auth-secret="] {
+            let secret = format!("{option}{good}");
+            let (code, out, _) = start(&["-c", "/conf", &secret, "--realm=r"]);
+            assert_eq!(code, Some(0), "{good}");
+            assert_eq!(out, format!("started -c /conf {secret} --realm=r"));
+        }
+    }
+    for bad in [
+        "",
+        "changeme",
+        "secret",
+        "3f9a0c7be1d24586abcdef0",
+        "ChangeMe-ChangeMe-ChangeMe",
+        "please_CHANGE_ME_before_you_start",
+        "<your-strong-secret-goes-here>",
+        "Pass-Word-for-the-relay-0123456789",
+        "PLACEHOLDER.0123456789.abcdef",
+        "abababababababababababababababab",
+        "3f9a0c7be1d24586$HOME3f9a0c7be1d24586",
+        "3f9a0c7be1d24586 3f9a0c7be1d24586",
+    ] {
+        for option in ["--user=me:", "--static-auth-secret="] {
+            let (code, out, why) = start(&["-c", "/conf", &format!("{option}{bad}")]);
+            assert_eq!((code, out.as_str()), (Some(78), ""), "{bad:?} was taken");
+            assert!(why.contains("openssl rand -hex 32"), "{why}");
+            assert!(bad.len() < 9 || !why.contains(bad), "it is printed: {why}");
+        }
+    }
+    let (code, ..) = start(&["-c", "/conf"]);
+    assert_eq!(code, Some(78), "no secret at all");
+    let _ = std::fs::remove_dir_all(&bin);
+}

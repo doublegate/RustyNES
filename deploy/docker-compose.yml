@@ -85,17 +85,22 @@ services:
     network_mode: host
     volumes:
       - ./turnserver.conf:/etc/coturn/turnserver.conf:ro
+      - ./start-turn.sh:/start-turn.sh:ro
+    # Refuses a TURN_SECRET that is short or a sample value, then runs the image's own
+    # entry point.
+    entrypoint: ["/bin/sh", "/start-turn.sh"]
     # Base config comes from turnserver.conf; the deploy-specific TURN credential
     # + advertised realm are passed as CLI flags from env vars so a maintainer
     # never hand-edits the conf file. CLI flags override the conf. Substitute
     # these in a `.env` next to this file (see deploy/README.md):
-    #   TURN_USER (default rustynes), TURN_SECRET (no default), TURN_REALM.
+    #   TURN_USER (default rustynes), TURN_SECRET (no default; make one:
+    #   `openssl rand -hex 32`), TURN_REALM.
     # If coturn sits behind 1:1 NAT and cannot self-detect its public address,
     # append another line here:  - "--external-ip=YOUR.PUBLIC.IP"
     command:
       - "-c"
       - "/etc/coturn/turnserver.conf"
-      - "--user=${TURN_USER:-rustynes}:${TURN_SECRET:?set TURN_SECRET in .env to a secret of your own}"
+      - "--user=${TURN_USER:-rustynes}:${TURN_SECRET:?set TURN_SECRET in .env to a secret of your own, for example from openssl rand -hex 32}"
       - "--realm=${TURN_REALM:-rustynes.local}"
 
 volumes:

@@ -594,7 +594,8 @@ and open it in two tabs.
 
 **Public deploy:** `cp deploy/.env.example deploy/.env`, set `DOMAIN` to a real
 hostname (Caddy auto-provisions a Let's Encrypt cert — drop `tls internal` from
-the `Caddyfile`), set a strong `TURN_SECRET` + `TURN_REALM`, and point
+the `Caddyfile`), make a `TURN_SECRET` (`openssl rand -hex 32`; the relay refuses
+a sample value) and set it + `TURN_REALM`, and point
 `[netplay] signaling_url` / `stun_servers` at your host. Full notes + the
 **manual verification checklist** (2-tab → 2-machine → 4-player matrix + the
 ops/DNS/TLS/TURN-bandwidth steps) live in `deploy/README.md`.
