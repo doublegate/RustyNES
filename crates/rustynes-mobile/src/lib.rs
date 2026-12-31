@@ -7275,7 +7275,7 @@ mod tests {
 
     /// v3.8.4. A disk's save that lost its end, and one that is whole.
     #[test]
-    fn a_disk_save_of_another_length_is_refused() {
+    fn a_disk_save_that_lost_its_end_is_refused() {
         let disk = synthetic_fds_disk(2);
         let load = || {
             NesController::new_with_fds_bios(
@@ -7289,7 +7289,7 @@ mod tests {
         for length in [whole.len() / 2, whole.len() - 1] {
             let ctrl = load();
             let why = ctrl.boot_saved_disk(whole[..length].to_vec()).unwrap_err();
-            assert!(why.to_string().contains(&length.to_string()), "{why}");
+            assert!(why.to_string().contains("sides of the disk: 2"), "{why}");
             assert_eq!(ctrl.disk_side_count(), 2, "the original disk stays");
         }
         load().boot_saved_disk(whole).expect("a whole one");
