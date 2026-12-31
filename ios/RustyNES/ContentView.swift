@@ -87,10 +87,12 @@ struct ContentView: View {
         .alert(
             "RustyNES",
             isPresented: Binding(
-                get: { model.errorMessage != nil || model.warningMessage != nil },
+                get: { model.unsaved != nil || model.errorMessage != nil || model.warningMessage != nil },
                 set: { presented in
                     if !presented {
-                        if model.errorMessage != nil {
+                        if model.unsaved != nil {
+                            model.putUnsavedAway()
+                        } else if model.errorMessage != nil {
                             model.errorMessage = nil
                         } else {
                             model.warningMessage = nil
@@ -98,8 +100,25 @@ struct ContentView: View {
                     }
                 }
             ),
-            actions: { Button("OK", role: .cancel) {} },
-            message: { Text(model.errorMessage ?? model.warningMessage ?? "") }
+            actions: {
+                if let game = model.unsaved {
+                    Button("Close and lose the progress", role: .destructive) {
+                        model.discardProgress(of: game)
+                    }
+                    Button("Keep playing", role: .cancel) {}
+                } else {
+                    Button("OK", role: .cancel) {}
+                }
+            },
+            message: {
+                if let game = model.unsaved {
+                    Text(game.why + " " + String(
+                        localized: "The game is still open. If you close it now, the new progress is lost."
+                    ))
+                } else {
+                    Text(model.errorMessage ?? model.warningMessage ?? "")
+                }
+            }
         )
     }
 

@@ -72,7 +72,8 @@ final class AppModel: ObservableObject {
                 showWaitingError()
                 return
             }
-            if shownError == nil, !alertIsGoing {
+            // The question of an unsaved game has the alert (v3.8.4): what comes meanwhile waits.
+            if shownError == nil, !alertIsGoing, unsaved == nil {
                 shownError = message
             } else if shownError != message, !waitingErrors.contains(message), waitingErrors.count < 8 {
                 waitingErrors.append(message)
@@ -456,16 +457,14 @@ final class AppModel: ObservableObject {
             // still the outgoing game's here (both change below), so the flush
             // keys and reads the outgoing disk, as it did when it ran later.
             //
-            // v3.8.4: and if what it writes does not get to its file, the same game would
-            // begin from the older one, and its next save would replace what the running one
-            // has; a Datach game from the older memory of the adapter. The running game stays.
-            let lost = writeSaves()
-            if (lost.own && entry.sha == currentEntry?.sha) || (lost.shared && core.info.mapperId == 157) {
-                errorMessage = String(
-                    localized: "The running game's save could not be written, so the game was not opened again."
-                )
+            // v3.8.4: and if what it writes does not get to its file, the game stays until the
+            // player has said that its progress may go.
+            if let why = unsavedProgress() {
+                askToDiscard(why, thenOpen: entry)
                 return
             }
+            // One that is still being asked was about the game that goes now.
+            putUnsavedAway()
             flushBatteryNow()
             let diskNotice = bootSavedDiskIfAny(core, sha: entry.sha)
             core.isMuted = muted
@@ -608,8 +607,61 @@ final class AppModel: ObservableObject {
         await openGame(entry)
     }
 
-    /// Close the running game and return to the library.
+    /// What of a game could not be saved when the player was about to end it (v3.8.4).
+    struct UnsavedGame {
+        /// What, and why.
+        let why: String
+        /// The game that was to be opened in its place, or nil to go back to the library.
+        let next: LibraryEntry?
+    }
+
+    /// Set while the player is asked whether that may be lost.
+    @Published private(set) var unsaved: UnsavedGame?
+
+    /// The player leaves the running game. If its progress cannot be saved the game stays, and
+    /// the player is asked: a game that is gone cannot be saved any more. (A write to its disk
+    /// that the game leaves half done is no such failure; it counts as lost, and is told.)
     func closeGame() {
+        if let why = unsavedProgress() {
+            askToDiscard(why, thenOpen: nil)
+        } else {
+            endGame()
+        }
+    }
+
+    /// Ask, unless the player is reading something else: then this is said after it, and the
+    /// game stays all the same.
+    private func askToDiscard(_ why: String, thenOpen next: LibraryEntry?) {
+        if shownError == nil, warningMessage == nil, !alertIsGoing {
+            unsaved = UnsavedGame(why: why, next: next)
+        } else {
+            errorMessage = why + " " + String(localized: "The game was not closed.")
+        }
+    }
+
+    /// The question is answered, and its alert goes.
+    func putUnsavedAway() {
+        guard unsaved != nil else { return }
+        unsaved = nil
+        // A notice that came meanwhile is shown when the alert is gone, as the errors are.
+        let notice = warningMessage
+        warningMessage = nil
+        showWaitingError()
+        guard let notice else { return }
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 600_000_000)
+            if self?.warningMessage == nil { self?.warningMessage = notice }
+        }
+    }
+
+    /// The answer was that `game`'s progress may go.
+    func discardProgress(of game: UnsavedGame) {
+        endGame()
+        if let next = game.next { Task { await openGame(next) } }
+    }
+
+    /// Close the running game and return to the library.
+    private func endGame() {
         // v2.7.4 (MOB-05): the final battery write while the core is still alive.
         flushBatteryNow()
         battery = nil
@@ -1322,13 +1374,18 @@ final class AppModel: ObservableObject {
         return notice
     }
 
-    /// Write the running game's saves now and wait for them; the game goes on (v3.8.4).
-    /// Returns whether its own save or disk, and the memory it shares, are not in their files.
-    private func writeSaves() -> (own: Bool, shared: Bool) {
-        guard let core = emulator, let sha = currentEntry?.sha else { return (false, false) }
-        flushFdsDiskIfDirty(wait: true)
-        let failed = battery?.flushNow(core.batteryRam()) ?? (own: false, shared: false)
-        return (failed.own || fdsSaver.needsRetry(sha), failed.shared)
+    /// Write all that the app keeps of the running game now, and wait for it; the game goes on
+    /// (v3.8.4). Returns what is not in its file and why, or nil. A session that does not save
+    /// at all has nothing that failed: the player was told when it began.
+    private func unsavedProgress() -> String? {
+        guard let core = emulator, let reports = saveReports else { return nil }
+        // The caller asks the player, so the reports do not tell the same beside it.
+        reports.quietly {
+            flushFdsDiskIfDirty(wait: true)
+            battery?.flushNow(core.batteryRam())
+            ra.saveProgress()
+        }
+        return reports.trouble
     }
 
     /// Write the running game's saves now, and wait for them, because the game goes

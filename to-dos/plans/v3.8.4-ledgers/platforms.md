@@ -23,7 +23,7 @@ used: iOS was read and checked by text only, and neither app ran on a device.
 | C-P 05, C-U 03, A-U 07: iCloud upload of two moments; unlocked reads | real | Fixed (iOS, not compiled here) |
 | C-P 06: a slot's details could not be written | real | Fixed (iOS): the details name their state |
 | C-CH 06: a deleted slot comes back | real | Fixed (iOS): changes are counted from before the cloud is asked |
-| A-CH 04: two openings at once, or over a failed save | real | Fixed (iOS). Closing the game with a save that fails still loses it, and says so |
+| A-CH 04: two openings at once, or over a failed save | real | Fixed (iOS). Closing it with a save that fails asks first; Android does not yet (`T-ANDROID-CLOSE-UNSAVED`) |
 | A-CH 06: a refused copy of a longer save outlives its game | real, no app meets it | Fixed |
 
 ## Online play

@@ -48,6 +48,8 @@ final class SaveReports: @unchecked Sendable {
     /// The last writes are under way: what fails now is not tried again. Nothing is told until
     /// `ended`, for a later one of them may still go the other way.
     private var isEnding = false
+    /// Somebody else tells of what fails now ([`quietly`]).
+    private var isQuiet = false
     private var hasEnded = false
     /// What was `said` while the session ended.
     private var held: [String] = []
@@ -72,6 +74,7 @@ final class SaveReports: @unchecked Sendable {
             failing.append((thing, error))
             guard !isEnding else { return }
             isOpen = true
+            guard !isQuiet else { return }
             let goesOn = String(
                 localized: "RustyNES will try again. If you close the game before that works, new progress is lost."
             )
@@ -93,6 +96,7 @@ final class SaveReports: @unchecked Sendable {
         if let failure {
             guard before == nil else { return }
             isOpen = true
+            guard !isQuiet else { return }
             tell("\(title): \(failure)", true)
         } else if before != nil {
             tellIfWritten()
@@ -105,6 +109,29 @@ final class SaveReports: @unchecked Sendable {
         defer { lock.unlock() }
         guard !hasEnded else { return }
         if isEnding { held.append(words) } else { tell("\(title): \(words)", true) }
+    }
+
+    /// Do `writes`, whose failures the caller tells of (`trouble`, v3.8.4). They count as told,
+    /// so that the player hears when they are made good.
+    func quietly(_ writes: () -> Void) {
+        setQuiet(true)
+        writes()
+        setQuiet(false)
+    }
+
+    private func setQuiet(_ quiet: Bool) {
+        lock.lock()
+        defer { lock.unlock() }
+        isQuiet = quiet
+    }
+
+    /// What is not written as things stand, and why, or nil.
+    var trouble: String? {
+        lock.lock()
+        defer { lock.unlock() }
+        var parts = failing.map { "\($0.thing.notWritten) (\(Self.reason($0.error)))" }
+        if let shared { parts.append(shared.hasSuffix(".") ? String(shared.dropLast()) : shared) }
+        return parts.isEmpty ? nil : "\(title): " + parts.joined(separator: ". ") + "."
     }
 
     /// The last writes come now. Then `ended`.

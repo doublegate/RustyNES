@@ -382,6 +382,26 @@
         "es" : { "stringUnit" : { "state" : "translated", "value" : "La película no se guardó: %@" } }
       }
     },
+    "Close and lose the progress" : {
+      "localizations" : {
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Cerrar y perder el progreso" } }
+      }
+    },
+    "Keep playing" : {
+      "localizations" : {
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Seguir jugando" } }
+      }
+    },
+    "The game was not closed." : {
+      "localizations" : {
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "El juego no se cerró." } }
+      }
+    },
+    "The game is still open. If you close it now, the new progress is lost." : {
+      "localizations" : {
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "El juego sigue abierto. Si lo cierras ahora, se pierde el progreso nuevo." } }
+      }
+    },
     "Movie import failed: %@" : {
       "localizations" : {
         "es" : { "stringUnit" : { "state" : "translated", "value" : "Falló la importación de la película: %@" } }

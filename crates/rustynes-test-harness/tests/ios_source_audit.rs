@@ -247,7 +247,7 @@ fn the_fds_disk_is_checked_once_a_second_while_a_game_runs() {
         current < start,
         "the poll starts before the new game is current"
     );
-    let close = body(&app, "func closeGame() {", "\n    }\n");
+    let close = body(&app, "private func endGame() {", "\n    }\n");
     assert!(close.contains("fdsTimer?.invalidate()"), "{close}");
     // The flush goes through the saver, keyed by the running game.
     let flush = body(
@@ -432,7 +432,7 @@ fn the_external_display_is_wired_by_role_and_fed_from_the_core() {
         open.contains("ExternalDisplayHub.shared.frameSource = { [weak core] in core?.lastFrame }"),
         "{open}"
     );
-    let close = body(&model, "func closeGame() {", "\n    }\n");
+    let close = body(&model, "private func endGame() {", "\n    }\n");
     assert!(
         close.contains("ExternalDisplayHub.shared.frameSource = nil"),
         "{close}"
@@ -562,7 +562,7 @@ fn the_background_waits_for_a_write_that_is_under_way() {
         "the flag says nothing of a write under way: {back}"
     );
     assert!(back.contains("ra.saveProgress()"), "{back}");
-    let close = body(&app, "func closeGame() {", "\n    }\n");
+    let close = body(&app, "private func endGame() {", "\n    }\n");
     assert!(close.contains("batteryTimer?.invalidate()"), "{close}");
 }
 
@@ -664,8 +664,8 @@ fn a_game_is_not_opened_over_a_save_that_was_not_written() {
         "private func openNow(_ entry: LibraryEntry) async {",
         "\n    }\n",
     );
-    let asked = at(open, "let lost = writeSaves()", "openNow");
-    let refused = at(open, "errorMessage = String(", "openNow");
+    let asked = at(open, "if let why = unsavedProgress() {", "openNow");
+    let refused = at(open, "askToDiscard(why, thenOpen: entry)", "openNow");
     let ending = at(open, "flushBatteryNow()", "openNow");
     let read = at(open, "bootSavedDiskIfAny(core", "openNow");
     assert!(
@@ -809,4 +809,59 @@ fn an_imported_movie_that_was_not_kept_is_told() {
     let plays = at(import, "try emulator.moviePlay(rnm)", "importForeignMovie");
     let told = at(import, "if let notKept {", "importForeignMovie");
     assert!(noted < plays && plays < told, "{import}");
+}
+
+/// v3.8.4: a game whose progress cannot be saved is ended by the player's word alone, and the
+/// button says what that costs.
+#[test]
+fn a_game_that_could_not_be_saved_stays_until_the_player_lets_it_go() {
+    let app = swift("AppModel.swift");
+    let close = body(&app, "func closeGame() {", "\n    }\n");
+    let asked = at(close, "if let why = unsavedProgress() {", "closeGame");
+    let asks = at(close, "askToDiscard(why, thenOpen: nil)", "closeGame");
+    let ends = at(close, "endGame()", "closeGame");
+    assert!(asked < asks && asks < ends, "{close}");
+    // Nobody ends a game past the question.
+    assert_eq!(
+        app.matches("endGame()").count(),
+        3,
+        "it, `closeGame`, the answer"
+    );
+    let answer = body(&app, "func discardProgress(of game", "\n    }\n");
+    assert!(answer.contains("endGame()"), "{answer}");
+
+    // All that is written of a game is asked about, and each write is waited for.
+    let asked = body(&app, "private func unsavedProgress()", "\n    }\n");
+    for write in [
+        "flushFdsDiskIfDirty(wait: true)",
+        "battery?.flushNow(",
+        "ra.saveProgress()",
+    ] {
+        let written = at(asked, write, "unsavedProgress");
+        assert!(
+            written < at(asked, "return reports.trouble", "unsavedProgress"),
+            "{asked}"
+        );
+    }
+    // What comes while it is asked waits, and a question about a game that has gone goes too:
+    // an alert whose condition stays true does not come up again.
+    assert!(app.contains("if shownError == nil, !alertIsGoing, unsaved == nil {"));
+    let open = body(&app, "private func openNow(", "\n    }\n");
+    let asks = at(open, "askToDiscard(why, thenOpen: entry)", "openNow");
+    let gone = at(open, "putUnsavedAway()", "openNow");
+    assert!(
+        asks < gone && gone < at(open, "flushBatteryNow()", "openNow"),
+        "{open}"
+    );
+    let away = body(&app, "func putUnsavedAway() {", "\n    }\n");
+    assert!(away.contains("warningMessage = nil"), "{away}");
+    let view = swift("ContentView.swift");
+    let lose = at(
+        &view,
+        "Button(\"Close and lose the progress\", role: .destructive)",
+        "view",
+    );
+    let stay = at(&view, "Button(\"Keep playing\", role: .cancel)", "view");
+    assert!(lose < stay);
+    assert!(view.contains("model.discardProgress(of: game)"));
 }

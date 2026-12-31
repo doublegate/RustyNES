@@ -33,15 +33,12 @@ enum SavedBattery {
 /// private serial queue, so the periodic flush (off the main thread) and the
 /// final flush on close (waited for) never overlap.
 ///
-/// SAFETY (`@unchecked Sendable`): `last`, `disabled` and the two `...Failed` are touched only on
+/// SAFETY (`@unchecked Sendable`): `last` and `disabled` are touched only on
 /// `queue`; `url` is immutable.
 final class BatterySaver: @unchecked Sendable {
     let url: URL
     private var last: Data?
     private var disabled = false
-    /// Whether the last try left the save, and the memory that is shared, in their files.
-    private var ownFailed = false
-    private var sharedFailed = false
     private let queue = DispatchQueue(label: "com.doublegate.rustynes.battery")
 
     /// Store the Datach's memory, which has a file of its own (v3.8.3); why not, if not.
@@ -119,15 +116,8 @@ final class BatterySaver: @unchecked Sendable {
 
     /// Write `current` if it differs from the last write, and wait for it. For
     /// the paths that end a session (close, a game switch, backgrounding).
-    ///
-    /// Returns what could not be written (v3.8.4). A session that does not save has nothing
-    /// that failed: the player was told when it began.
-    @discardableResult
-    func flushNow(_ current: Data) -> (own: Bool, shared: Bool) {
-        queue.sync {
-            writeIfChanged(current)
-            return (ownFailed, sharedFailed)
-        }
+    func flushNow(_ current: Data) {
+        queue.sync { writeIfChanged(current) }
     }
 
     /// Runs on `queue`. After a failed write the next flush writes whatever the RAM
@@ -138,8 +128,6 @@ final class BatterySaver: @unchecked Sendable {
         let trouble = storeShared()
         if let trouble { NSLog("%@", "RustyNES: \(trouble)") }
         onShared(trouble)
-        sharedFailed = trouble != nil
-        ownFailed = false
         guard !current.isEmpty else { return }
         guard current != last else {
             onWritten(nil)
@@ -157,7 +145,6 @@ final class BatterySaver: @unchecked Sendable {
             NSLog("%@", "RustyNES: battery save failed: \(error)")
             // It can fail after the new file is in place, so nobody knows what is there.
             last = nil
-            ownFailed = true
             onWritten(error)
         }
     }
