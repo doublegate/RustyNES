@@ -718,6 +718,8 @@ pub struct Mmc5 {
     /// the battery save lives and where older save states put it -- and this
     /// holds the pages a header under-declared. Saved as the v5 tail.
     prg_ram_extra: Box<[u8]>,
+    /// The header does not say how much of the RAM there is ([`Self::with_unstated_ram`]).
+    ram_unstated: bool,
     /// 2 KiB on-cart CIRAM (indexed via `nametable_address`).
     /// Sized to the maximum the bus exposes (2 KiB) — extra nametables go
     /// through ExRAM, not VRAM.
@@ -951,6 +953,7 @@ impl Mmc5 {
             prg_ram: vec![0u8; prg_ram_size].into_boxed_slice(),
             prg_ram_extra: vec![0u8; PRG_RAM_SUPERSET.saturating_sub(prg_ram_size)]
                 .into_boxed_slice(),
+            ram_unstated: false,
             vram: vec![0u8; 2 * NAMETABLE_SIZE].into_boxed_slice(),
             exram: [0u8; EXRAM_SIZE],
             prg_mode: 3,
@@ -1091,6 +1094,15 @@ impl Mmc5 {
     fn prg_ram_offset(&self, bank: u8, off_8k: usize) -> usize {
         let total = self.prg_ram.len() + self.prg_ram_extra.len();
         (usize::from(bank & 0x07) * PRG_RAM_BANK + (off_8k & (PRG_RAM_BANK - 1))) % total.max(1)
+    }
+
+    /// Of an iNES 1.0 header, whose 8 KiB are only nominal (v3.8.4). What is saved stays that
+    /// long, but a save of all 64 KiB loads too, bank 0 first: this project's `MiSTer` core
+    /// writes one where the header cannot say.
+    #[must_use]
+    pub(crate) const fn with_unstated_ram(mut self, unstated: bool) -> Self {
+        self.ram_unstated = unstated;
+        self
     }
 
     /// Read a byte of the 64 KiB PRG-RAM space.
@@ -1522,6 +1534,32 @@ impl Mapper for Mmc5 {
     fn sram_mut(&mut self) -> &mut [u8] {
         let n = self.battery_len();
         &mut self.prg_ram[..n]
+    }
+
+    fn accepts_save_len(&self, len: usize) -> bool {
+        len == self.save_data().len() || self.longer_save_len() == Some(len)
+    }
+    fn longer_save_len(&self) -> Option<usize> {
+        self.ram_unstated.then_some(PRG_RAM_SUPERSET)
+    }
+
+    /// All of a file of 64 KiB goes into the RAM, though the next save is 8 KiB again. A host
+    /// keeps the file beside it.
+    fn load_save_data(&mut self, bytes: &[u8]) -> bool {
+        if self.longer_save_len() != Some(bytes.len()) {
+            return crate::mapper::load_save_data_exact(self, bytes);
+        }
+        let (stated, extra) = bytes.split_at(self.prg_ram.len());
+        self.prg_ram.copy_from_slice(stated);
+        self.prg_ram_extra.copy_from_slice(extra);
+        true
+    }
+
+    /// The pages behind the saved ones too, which a file of 64 KiB may have filled: a movie
+    /// starts from a console without a save.
+    fn clear_save_data(&mut self) {
+        self.prg_ram.fill(0);
+        self.prg_ram_extra.fill(0);
     }
     // v2.8.0 Phase 4 — MMC5: CPU-cycle hook + IRQ (+ expansion audio under
     // `mapper-audio`). v3.7.4 (AO-1): no frame-event hook any more; the audio
@@ -4955,6 +4993,45 @@ mod tests {
         assert_eq!(with_ram(0x4000).sram().len(), 0x2000);
         assert_eq!(with_ram(0x8000).sram().len(), 0x8000);
         assert_eq!(with_ram(0x1_0000).sram().len(), 0x1_0000);
+    }
+
+    /// An iNES 1.0 header does not say how much RAM there is. The save of all of it, bank 0
+    /// first, loads then (the `MiSTer` core writes that); where NES 2.0 says 8 KiB it does not.
+    #[test]
+    fn a_save_of_all_the_ram_loads_where_the_header_does_not_say() {
+        let image = |nes2: bool| {
+            let mut v = vec![0u8; 16 + 0x8000 + 0x2000];
+            v[..8].copy_from_slice(&[b'N', b'E', b'S', 0x1A, 2, 1, 0x52, 0]);
+            if nes2 {
+                (v[7], v[10]) = (0x08, 0x70);
+            }
+            crate::parse(&v).expect("an MMC5").1
+        };
+        let all: Vec<u8> = (0..0x1_0000usize).map(|i| (i >> 13) as u8 | 0xA0).collect();
+        let banks = |m: &mut dyn Mapper| {
+            core::array::from_fn::<u8, 8, _>(|bank| {
+                m.cpu_write(0x5113, bank as u8);
+                m.cpu_read(0x7FFF)
+            })
+        };
+        let mut m = image(false);
+        assert_eq!(m.longer_save_len(), Some(all.len()));
+        assert!(m.accepts_save_len(all.len()) && m.load_save_data(&all));
+        assert_eq!(
+            banks(&mut *m),
+            [0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5, 0xA6, 0xA7]
+        );
+        // What is saved keeps its length, and a movie starts with none of the file left.
+        assert_eq!(m.save_data(), &all[..0x2000]);
+        m.clear_save_data();
+        assert_eq!(banks(&mut *m), [0; 8]);
+        assert!(m.load_save_data(&all[..0x2000]) && !m.load_save_data(&all[..0x4000]));
+        assert_eq!(banks(&mut *m), [0xA0, 0, 0, 0, 0, 0, 0, 0]);
+
+        let mut m = image(true);
+        assert_eq!(m.longer_save_len(), None);
+        assert!(!m.accepts_save_len(all.len()) && !m.load_save_data(&all));
+        assert!(m.load_save_data(&all[..0x2000]));
     }
 
     #[test]

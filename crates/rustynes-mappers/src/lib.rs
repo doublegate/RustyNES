@@ -812,7 +812,8 @@ pub fn parse(bytes: &[u8]) -> Result<(Cartridge, Box<dyn Mapper>), RomError> {
             };
             // `$5105` arranges the nametables; no MMC5 board has four of RAM.
             let mmc5 = Mmc5::new(prg_rom, chr_rom, h.mirroring.two_screen(), prg_ram_bytes)
-                .map_err(|e| RomError::InvalidConfig(e.to_string()))?;
+                .map_err(|e| RomError::InvalidConfig(e.to_string()))?
+                .with_unstated_ram(!h.is_nes2);
             Box::new(mmc5)
         }
         7 => {

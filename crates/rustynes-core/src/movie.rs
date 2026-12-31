@@ -874,7 +874,7 @@ pub enum StartPoint {
 pub const MAX_DECODED_MOVIE_BYTES: u64 = 1 << 30;
 
 /// v3.8.4 — the longest movie an importer of another emulator's format takes: over 19 hours
-/// at 60 frames a second.
+/// at NTSC's 60 frames a second, over 23 at the 50 of PAL and Dendy.
 ///
 /// Those files are untrusted too, and some are denser than ours: four bytes of an `.fcm` can
 /// stand for 16 million frames, which is most of a gibibyte once decoded. No published movie
@@ -882,7 +882,8 @@ pub const MAX_DECODED_MOVIE_BYTES: u64 = 1 << 30;
 pub const MAX_IMPORTED_FRAMES: usize = 1 << 22;
 
 /// What the importers say then.
-pub const TOO_LONG: &str = "longer than 19 hours";
+pub const TOO_LONG: &str =
+    "longer than 4,194,304 frames (19 hours on an NTSC console, 23 hours on a PAL one or a Dendy)";
 
 /// Whether the input log in `text`, a line that opens with `|` for each frame, is longer than
 /// [`MAX_IMPORTED_FRAMES`]. Asked before a frame is built, so that a refused file costs no more
@@ -2434,6 +2435,22 @@ mod tests {
         };
         movie.seek_to_start(&mut nes).unwrap();
         assert!(nes.sram().iter().all(|&b| b == 0), "cartridge RAM cleared");
+    }
+
+    /// The limit's text is right for the consoles of all regions.
+    #[test]
+    fn the_length_limit_is_told_for_every_region() {
+        for region in [Region::Ntsc, Region::Pal, Region::Dendy] {
+            // The PPU's clock over the dots of a picture; NTSC leaves half a dot out.
+            let (hz, dots) = match region {
+                Region::Ntsc => (5_369_318.0, 89_341.5),
+                _ => (5_320_342.5, 106_392.0),
+            };
+            let hours = f64::from(u32::try_from(MAX_IMPORTED_FRAMES).unwrap()) * dots / hz / 3600.0;
+            let said = alloc::format!("{hours:.0} hours");
+            assert!(TOO_LONG.contains(&said), "{region:?}: {said}");
+        }
+        assert!(TOO_LONG.contains("4,194,304 frames"));
     }
 
     /// The same rule on the RECORDING side: `power_on_for_movie` is what a

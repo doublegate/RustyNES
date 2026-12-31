@@ -655,6 +655,31 @@ mod tests {
         assert!(matches!(refused, Err(AttachError::Unreadable(..))));
     }
 
+    /// The 64 KiB that the `MiSTer` core saves for an MMC5 game whose iNES 1.0 header cannot say
+    /// how much there is: it loads, stays as it is while nothing changes, and is kept.
+    #[test]
+    fn a_mister_save_of_an_mmc5_loads_and_is_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut bytes = rom(true);
+        bytes[6] = 0x52;
+        let mut nes = Nes::from_rom(&bytes).unwrap();
+        let path = sav_path(dir.path(), nes.rom_sha256());
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let all: Vec<u8> = (0..8u8).flat_map(|bank| [0xA0 | bank; 0x2000]).collect();
+        std::fs::write(&path, &all).unwrap();
+        let mut save = BatterySave::attach(&mut nes, dir.path()).unwrap().unwrap();
+        assert_eq!(nes.save_data(), [0xA0; 0x2000]);
+        assert!(!save.flush(&mut nes, true).unwrap());
+        assert_eq!(std::fs::read(&path).unwrap(), all, "nothing changed yet");
+        nes.save_data_mut()[7] = 0x33;
+        assert!(save.flush(&mut nes, true).unwrap());
+        assert_eq!(std::fs::read(&path).unwrap().len(), 0x2000);
+        assert_eq!(
+            std::fs::read(longer_save::copy_path(&path, 0)).unwrap(),
+            all
+        );
+    }
+
     /// An MMC1 SOROM saves the second of its two RAM chips (v3.8.3). A file with both,
     /// from v3.8.2, gives its second half and is kept; the next write is 8 KiB.
     #[test]

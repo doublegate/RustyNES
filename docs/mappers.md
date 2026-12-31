@@ -1192,6 +1192,16 @@ in no save file (`Mmc1::with_one_battery_chip`).
   If a copy cannot be made, or no name is free, the file is left alone: the
   session plays without it, saves nothing, and the player is told. An 8 KiB file goes into bank 1. A v3.8.2 or older RustyNES refuses the 8 KiB file
   and leaves it alone; give it the kept copy.
+
+### An MMC5's save under an iNES 1.0 header (v3.8.4)
+
+The board has 64 KiB of RAM here whatever the header says, and what is saved is what the header
+states. An iNES 1.0 header states nothing: its 8 KiB are nominal, and that is what RustyNES saves.
+The MiSTer core writes all 64 KiB for such an image, bank 0 first. That file loads, all of it, and
+is kept as it was under the names above (`.before-v3.8.3` and on). The next save is 8 KiB, bank 0
+alone, so a game with a larger battery RAM needs an NES 2.0 header to have all of it saved. An NES
+2.0 header that states 8 KiB refuses the file.
+
 - **libretro** goes on showing the frontend 16 KiB. RetroArch loads a `.srm` by copying its
   start into the buffer, so with 8 KiB asked for, bank 0's half of an older file would have
   gone into the save. The 16 KiB are a buffer of the core's, zeros and then the save, and

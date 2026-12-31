@@ -601,10 +601,14 @@ pub fn apply_header_overrides(bytes: &mut [u8], entry: &GameDbEntry) -> bool {
     if bytes.len() < 16 || &bytes[0..4] != b"NES\x1A" {
         return false;
     }
-    // Numbers no header has room for correct nothing (v3.8.4; their low bits were written).
+    // Numbers no header has room for correct nothing (v3.8.4; their low bits were written). A
+    // submapper goes with its mapper: it says nothing about the board the header names.
+    let names_a_board = entry.mapper.is_none_or(|m| m <= MAX_MAPPER);
     let entry = &GameDbEntry {
-        mapper: entry.mapper.filter(|&m| m <= MAX_MAPPER),
-        submapper: entry.submapper.filter(|&s| s <= MAX_SUBMAPPER),
+        mapper: entry.mapper.filter(|_| names_a_board),
+        submapper: entry
+            .submapper
+            .filter(|&s| names_a_board && s <= MAX_SUBMAPPER),
         ..entry.clone()
     };
     let past_ines1 = entry.mapper.is_some_and(|m| m > 0xFF);
@@ -1439,6 +1443,13 @@ mod tests {
             submapper: Some(18),
             mirroring: None,
             title: String::new(),
+        };
+        assert!(!apply_header_overrides(&mut bytes, &entry));
+        assert_eq!(bytes, header);
+        // A submapper is one of its mapper, and does not go to the image's own without it.
+        let entry = GameDbEntry {
+            submapper: Some(3),
+            ..entry
         };
         assert!(!apply_header_overrides(&mut bytes, &entry));
         assert_eq!(bytes, header);

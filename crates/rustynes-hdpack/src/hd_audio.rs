@@ -189,12 +189,20 @@ pub fn decode_ogg_to_mono(bytes: &[u8], out_rate: u32) -> Option<Vec<f32>> {
     decode_ogg_capped(bytes, out_rate, u64::MAX, MAX_SOURCE_SAMPLES)
 }
 
-/// Whether the Ogg pages from the start of `bytes` on lead to one marked as the stream's last
-/// and all there. A file cut short, or damaged in a page's head, does not have it.
+/// Whether the Ogg pages from the start of `bytes` on are whole and end with one marked as its
+/// stream's last. A file cut short, or damaged in a page's head, does not have it.
+///
+/// Files may be chained, one stream behind the other: a page that begins a stream opens it, and
+/// the end has to be that stream's (v3.8.4). Of several that run side by side, the first is
+/// followed, as the decoder does.
 fn has_its_last_page(bytes: &[u8]) -> bool {
     const HEAD: usize = 27;
-    const END_OF_STREAM: u8 = 0x04;
+    const BEGINS_STREAM: u8 = 0x02;
+    const ENDS_STREAM: u8 = 0x04;
     let mut rest = bytes;
+    // The serial number of the stream that has begun and not ended.
+    let mut current = None;
+    let mut ended = false;
     while let Some(head) = rest.get(..HEAD).filter(|head| head.starts_with(b"OggS")) {
         let Some(lacing) = rest.get(HEAD..HEAD + usize::from(head[26])) else {
             return false;
@@ -203,12 +211,17 @@ fn has_its_last_page(bytes: &[u8]) -> bool {
         let Some(next) = rest.get(HEAD + lacing.len() + body..) else {
             return false;
         };
-        if head[5] & END_OF_STREAM != 0 {
-            return true;
+        let serial = &head[14..18];
+        if head[5] & BEGINS_STREAM != 0 && current.is_none() {
+            (current, ended) = (Some(serial), false);
+        }
+        if head[5] & ENDS_STREAM != 0 && current == Some(serial) {
+            (current, ended) = (None, true);
         }
         rest = next;
     }
-    false
+    // Behind the end something may stand, but not the head of another page, cut off.
+    ended && !rest.starts_with(b"OggS")
 }
 
 /// [`decode_ogg_to_mono`] with a ceiling of `max_out_samples` OUTPUT samples
@@ -713,6 +726,29 @@ mod tests {
         assert!(tracks[2].pcm.is_empty(), "over the cap");
     }
 
+    /// An Ogg file with another serial number, as the streams of a chained one have: in the head
+    /// of each page, and so with new checksums (polynomial `$04C1_1DB7`, not reflected).
+    fn with_serial(file: &[u8], serial: u32) -> Vec<u8> {
+        let mut out = file.to_vec();
+        let mut at = 0;
+        while at < out.len() {
+            let segments = usize::from(out[at + 26]);
+            let lacing = at + 27..at + 27 + segments;
+            let body: usize = out[lacing.clone()].iter().copied().map(usize::from).sum();
+            let page = &mut out[at..lacing.end + body];
+            page[14..18].copy_from_slice(&serial.to_le_bytes());
+            page[22..26].fill(0);
+            let crc = page.iter().fold(0u32, |crc, &byte| {
+                (0..8).fold(crc ^ u32::from(byte) << 24, |crc, _| {
+                    crc << 1 ^ if crc >> 31 == 1 { 0x04C1_1DB7 } else { 0 }
+                })
+            });
+            page[22..26].copy_from_slice(&crc.to_le_bytes());
+            at += page.len();
+        }
+        out
+    }
+
     /// A track damaged after some of its sound is inert, as a file damaged before it is; one
     /// with bytes behind its end plays.
     #[test]
@@ -742,6 +778,20 @@ mod tests {
         for len in last + 1..SILENCE_1S_8K.len() {
             assert!(
                 decode_ogg_to_mono(&SILENCE_1S_8K[..len], 8_000).is_none(),
+                "{len}"
+            );
+        }
+        // A second stream behind the first: both play, and the first one's end does not speak
+        // for the second, which is cut anywhere in its last page or in its first head.
+        let chained = [SILENCE_1S_8K, &with_serial(SILENCE_1S_8K, 7)].concat();
+        assert!(decode_ogg_to_mono(&chained, 8_000).is_some_and(|t| t.len() > whole));
+        for len in [
+            SILENCE_1S_8K.len() + 10,
+            SILENCE_1S_8K.len() + last + 1,
+            chained.len() - 1,
+        ] {
+            assert!(
+                decode_ogg_to_mono(&chained[..len], 8_000).is_none(),
                 "{len}"
             );
         }

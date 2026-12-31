@@ -99,6 +99,18 @@ epoch branch, which lands with emulation epoch 17; the others are on the main br
 | A cabinet's console without the shared RAM reads it as driven, for HD audio | real | It floats |
 | Checks of small ROMs in every board's constructor in place of the table in `parse` | not taken | A redesign over some 170 boards; the constructors are public, but nothing here builds a board past `parse` from a file. A ticket if it is wanted |
 
+## After #869
+
+| Point | What became of it |
+| --- | --- |
+| A chained Ogg file cut in its second stream plays, on the strength of the first one's end | Each stream needs its own end |
+| `small_rom_banks.rs` would not see a wrong offset inside a KiB | The chip's bytes depend on every address bit, and whole windows are compared |
+| An `auth` chunk with fewer than three strings takes the header's other names away | They stay |
+| "Longer than 19 hours" is NTSC's figure | The text has the frames, and the hours of 60 and of 50 frames a second |
+| A mapper out of range was dropped and its submapper written | Both are dropped |
+| The MiSTer core's 64 KiB save of an MMC5 with an iNES 1.0 header was refused | It loads, all of it; what is saved stays 8 KiB, and the file is kept |
+| Four bytes of an `.fcm` could claim the longest movie, 235 MB of it | A little over an hour, and a minute more for each byte, is as far as input goes without buttons |
+
 ## What was found on the way
 
 - **A sweep of save states** for every board, each byte changed: 2.2 million states. It found the
