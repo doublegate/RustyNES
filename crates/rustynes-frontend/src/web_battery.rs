@@ -64,7 +64,7 @@
 use std::time::Duration;
 
 use rustynes_core::Nes;
-use rustynes_core::shared_save::{DATACH_MAIN_UNIT, changed, image};
+use rustynes_core::shared_save::{DATACH_MAIN_UNIT, changed_since, image};
 use web_time::Instant;
 
 use crate::battery_policy::{BatteryPolicy, persists};
@@ -246,6 +246,9 @@ pub struct WebBattery {
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 struct Slot {
     state: State,
+    /// The browser has a record: this session read it or stored it (v3.8.4). Asked for the
+    /// Datach's memory only.
+    recorded: bool,
     /// Saves of games that are not there any more, or had been left once ([`Self::begin`]),
     /// that the browser has not said it stored. Written again until it does, and
     /// taken back by the game if it is loaded before that.
@@ -377,7 +380,11 @@ impl Slot {
                 home,
                 policy,
                 in_flight,
-            } => in_flight.is_none() && !policy.is_owed() && holds(*home, policy, live),
+            } => {
+                in_flight.is_none()
+                    && !policy.is_owed()
+                    && holds(*home, self.recorded, policy, live)
+            }
             State::Off => true,
             State::Pending { .. } => false,
         }
@@ -390,6 +397,7 @@ impl Slot {
         force: bool,
         ask: impl FnOnce(&mut BatteryPolicy) -> Option<Vec<u8>>,
     ) -> Option<WebBatteryWrite> {
+        let recorded = self.recorded;
         let State::Armed {
             home,
             policy,
@@ -401,7 +409,10 @@ impl Slot {
         let bytes = match in_flight {
             Some(pending) if force => (live != pending.as_slice()).then(|| live.to_vec())?,
             Some(_) => return None,
-            None if *home == Home::MainUnit && !policy.is_owed() && holds(*home, policy, live) => {
+            None if *home == Home::MainUnit
+                && !policy.is_owed()
+                && holds(*home, recorded, policy, live) =>
+            {
                 return None;
             }
             None => ask(policy)?,
@@ -412,6 +423,7 @@ impl Slot {
 
     /// See [`WebBattery::written`].
     fn written(&mut self, write: WebBatteryWrite, ok: bool) -> bool {
+        self.recorded |= ok;
         if let Some(i) = self.unstored.iter().position(|u| u.write == write) {
             if ok {
                 self.unstored.remove(i);
@@ -505,11 +517,11 @@ impl Slot {
 }
 
 /// Whether the record of `home` needs no write for `live`. Datach memory that nobody has
-/// used needs none either ([`changed`]).
-fn holds(home: Home, policy: &BatteryPolicy, live: &[u8]) -> bool {
+/// used needs none either while there is no record ([`changed_since`]).
+fn holds(home: Home, recorded: bool, policy: &BatteryPolicy, live: &[u8]) -> bool {
     match home {
         Home::Game(_) => policy.baseline() == live,
-        Home::MainUnit => !changed(policy.baseline(), live),
+        Home::MainUnit => !changed_since(recorded, policy.baseline(), live),
     }
 }
 
@@ -529,6 +541,7 @@ impl WebBattery {
     pub const fn new() -> Self {
         const OFF: Slot = Slot {
             state: State::Off,
+            recorded: false,
             unstored: Vec::new(),
             unusable: std::collections::BTreeSet::new(),
             retry_calls: 0,
@@ -641,6 +654,7 @@ impl WebBattery {
         }
         if len > 0 {
             let main = &mut nes.save_data_mut()[..len];
+            self.unit.recorded = matches!(records.unit, Ok(Some(_)));
             let refused = match records.unit {
                 Ok(Some(held)) if held.len() == len => {
                     main.copy_from_slice(&held);
@@ -1531,6 +1545,23 @@ pub(crate) mod tests {
         nes.save_data_mut()[..256].fill(0xFF);
         assert!(b.is_stored(&nes));
         assert_eq!(b.due(&mut nes, true), []);
+    }
+
+    /// v3.8.4: once there is a record, a change from one blank to the other goes to it: the
+    /// next game would find what this one erased.
+    #[test]
+    fn datach_memory_erased_in_the_record_is_stored() {
+        let (mut b, mut store) = (WebBattery::new(), Store::default());
+        store.0.insert(Home::MainUnit.key(), vec![0; 256]);
+        for blank in [0xFF, 0] {
+            let mut nes = datach(1);
+            store.open(&mut b, &mut nes);
+            nes.save_data_mut()[..256].fill(blank);
+            assert!(!b.is_stored(&nes));
+            let writes = b.due(&mut nes, true);
+            store.end(&mut b, writes, true);
+            assert_eq!(store.get(Home::MainUnit), Some(vec![blank; 256]));
+        }
     }
 
     /// The memory that was refused behind one game is the same as the next one's own old

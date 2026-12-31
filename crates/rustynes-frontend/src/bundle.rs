@@ -134,7 +134,7 @@ impl core::fmt::Display for BundleError {
             }
             Self::UnsupportedImage(p) => write!(
                 f,
-                "{} is not a .fds, .nes, .unf or .unif image",
+                "{} is not a .fds, .qd, .nes, .unf or .unif image",
                 p.display()
             ),
             Self::MixedKinds => {
@@ -183,7 +183,7 @@ fn stem_name(path: &Path) -> String {
 fn kind_of(path: &Path) -> Option<BundleKind> {
     let ext = path.extension()?.to_str()?.to_ascii_lowercase();
     match ext.as_str() {
-        "fds" => Some(BundleKind::Fds),
+        "fds" | "qd" => Some(BundleKind::Fds),
         "nes" | "unf" | "unif" => Some(BundleKind::Cartridge),
         _ => None,
     }

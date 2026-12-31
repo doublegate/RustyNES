@@ -40,13 +40,13 @@ fn reserve_hint(claimed: u64) -> usize {
 }
 
 /// The entry extensions the desktop loads from an archive.
-pub const DESKTOP_ROM_EXTENSIONS: &[&str] = &["nes", "fds", "nsf", "nsfe", "unf", "unif"];
+pub const DESKTOP_ROM_EXTENSIONS: &[&str] = &["nes", "fds", "qd", "nsf", "nsfe", "unf", "unif"];
 
 /// The entry extensions the browser builds load from an archive: the desktop's less music.
 ///
 /// The page's file picker and `drop_route::is_rom_name` leave it out too. A music file that is
 /// picked by itself all the same plays (`app::console_to_start`, v3.8.3).
-pub const WEB_ROM_EXTENSIONS: &[&str] = &["nes", "fds", "unf", "unif"];
+pub const WEB_ROM_EXTENSIONS: &[&str] = &["nes", "fds", "qd", "unf", "unif"];
 
 /// Whether `bytes` begin like a ZIP archive.
 ///
@@ -123,7 +123,7 @@ pub fn unpack_for_web(bytes: Vec<u8>) -> Result<(Vec<u8>, Option<String>), Strin
     extract_rom(&bytes, WEB_ROM_EXTENSIONS)
         .map(|(name, rom)| (rom, Some(name)))
         .ok_or_else(|| {
-            "No .nes, .fds, .unf or .unif image found inside the .zip archive \
+            "No .nes, .fds, .qd, .unf or .unif image found inside the .zip archive \
              (or the archive could not be read)"
                 .to_string()
         })
@@ -140,6 +140,11 @@ mod tests {
             &[("notes.txt", b"x"), ("tune.nsfe", b"NSFE")],
             zip::CompressionMethod::Stored,
         );
+        // A Quick Disk image too, on both hosts (v3.8.4).
+        let disk = archive(&[("side.qd", b"\x01")], zip::CompressionMethod::Stored);
+        for extensions in [DESKTOP_ROM_EXTENSIONS, WEB_ROM_EXTENSIONS] {
+            assert_eq!(extract_rom(&disk, extensions).expect("found").0, "side.qd");
+        }
         let (name, bytes) = extract_rom(&zip, DESKTOP_ROM_EXTENSIONS).expect("found");
         assert_eq!((name.as_str(), &bytes[..]), ("tune.nsfe", &b"NSFE"[..]));
     }

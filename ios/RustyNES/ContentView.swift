@@ -112,7 +112,7 @@ struct ContentView: View {
     /// them even before the system fully indexes the declarations.
     private var importableTypes: [UTType] {
         var types: [UTType] = [.zip]
-        for ext in ["nes", "fds", "nsf", "nsfe"] {
+        for ext in ["nes", "fds", "qd", "nsf", "nsfe"] {
             if let t = UTType(filenameExtension: ext) { types.append(t) }
         }
         return types

@@ -18,7 +18,7 @@
 //!
 //! | dropped file | route |
 //! |---|---|
-//! | `.nes`, `.fds`, `.unf`, `.unif`, `.zip` | a ROM: the same path as the picker |
+//! | `.nes`, `.fds`, `.qd`, `.unf`, `.unif`, `.zip` | a ROM: the same path as the picker |
 //! | `.rnm` | a movie: the same path as the F7 movie picker |
 //! | `.rom` / `.bin` of exactly 8 KiB | the FDS BIOS (`disksys.rom`) |
 //! | anything else | refused, with the name logged |
@@ -63,13 +63,13 @@ fn extension(name: &str) -> Option<String> {
 }
 
 /// Whether `name` carries one of the ROM extensions a drop accepts
-/// (`.nes`, `.fds`, `.unf`, `.unif`, or a `.zip` holding one;
+/// (`.nes`, `.fds`, `.qd`, `.unf`, `.unif`, or a `.zip` holding one;
 /// case-insensitive).
 #[must_use]
 pub fn is_rom_name(name: &str) -> bool {
     matches!(
         extension(name).as_deref(),
-        Some("nes" | "fds" | "unf" | "unif" | "zip")
+        Some("nes" | "fds" | "qd" | "unf" | "unif" | "zip")
     )
 }
 
@@ -95,6 +95,7 @@ mod tests {
         for name in [
             "Super Mario Bros.nes",
             "zelda.FDS",
+            "side.Qd",
             "board.unf",
             "board.Unif",
             "a.b.c.NES",

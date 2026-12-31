@@ -2282,6 +2282,27 @@ impl Nes {
         self.bus.debug_pcm_dac()
     }
 
+    /// Whether `saved`, a disk image a host kept, is of the disk in this drive: it parses and
+    /// has as many whole sides (v3.8.4). A host asks before it boots the save in place of the
+    /// disk. A save cut short parses too, with the sides that are left, and the next disk
+    /// write would put that over the rest.
+    ///
+    /// # Errors
+    ///
+    /// The parser's [`RomError`], or [`RomError::InvalidConfig`] with both side counts.
+    pub fn check_disk_save(&self, saved: &[u8]) -> Result<(), RomError> {
+        let (has, want) = (
+            rustynes_mappers::parse_fds(saved)?.side_count(),
+            self.disk_side_count(),
+        );
+        if has != want {
+            return Err(RomError::InvalidConfig(alloc::format!(
+                "the saved disk has {has} whole sides, the disk {want}"
+            )));
+        }
+        Ok(())
+    }
+
     /// Re-serialize the (possibly-modified) FDS disk image to the headerless
     /// `.fds` byte layout so the host can write it to a side-car `.fds.sav`
     /// (keyed by [`Self::rom_sha256`]; a console booted from that file reports
