@@ -530,6 +530,9 @@ mod tests {
         let long = |error| matches!(error, Fm2Error::Unsupported(TOO_LONG));
         assert!(!long(read(MAX_IMPORTED_FRAMES)));
         assert!(long(read(MAX_IMPORTED_FRAMES + 1)));
+        // What is counted is what is read as a frame: a line with a blank before it is none.
+        let blank = "version 3\n |0|........|........||\n";
+        assert!(import_fm2(blank, [0; 32]).map_or(true, |(movie, _)| movie.frames.is_empty()));
     }
 
     #[test]

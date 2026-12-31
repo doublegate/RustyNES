@@ -93,6 +93,11 @@ epoch branch, which lands with emulation epoch 17; the others are on the main br
 | A small chip filled up for every board changes images that ran | real | Above, `AG-BO-01` |
 | Sprite evaluation's byte index has to agree with the copy's place | refuted | A copy ends by the place, and with OAMADDR off a multiple of four every pair occurs. A test runs a line from each state that loads |
 | 1 to 7 bytes behind mandatory NSF2 metadata | real | Refused |
+| The size sweep never wrote below `$C000` but in `$4020-$7FFF`, and tried submappers 0 to 6 | real, a test's | It writes over all of `$4020-$FFFF` with all 16 submappers |
+| An `.fcm` cut inside its last record is taken as a shorter movie | real, new in this branch | Refused, as before |
+| After "Reset to Default" the database editor leaves out corrections the player's entry had replaced | real | Shown for an iNES 1.0 image. Where the player's entry itself made the header NES 2.0, they come back with the next load |
+| A cabinet's console without the shared RAM reads it as driven, for HD audio | real | It floats |
+| Checks of small ROMs in every board's constructor in place of the table in `parse` | not taken | A redesign over some 170 boards; the constructors are public, but nothing here builds a board past `parse` from a file. A ticket if it is wanted |
 
 ## What was found on the way
 

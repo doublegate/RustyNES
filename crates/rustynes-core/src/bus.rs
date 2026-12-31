@@ -2079,8 +2079,11 @@ impl SystemBus {
 
     /// Whether a cartridge address is one the board leaves floating now.
     pub(crate) fn floats(&self, addr: u16) -> bool {
+        if (0x6000..0x8000).contains(&addr) && self.vs_ram.is_fitted() {
+            // A cabinet's shared RAM answers one of its consoles at a time.
+            return !self.vs_ram_answers();
+        }
         addr >= 0x4020
-            && !((0x6000..0x8000).contains(&addr) && self.vs_ram.is_fitted())
             && (addr < 0x8000 || self.prg_may_unmap)
             && self.mapper.cpu_read_unmapped(addr)
     }

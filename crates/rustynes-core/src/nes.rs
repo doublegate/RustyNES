@@ -2299,7 +2299,7 @@ impl Nes {
         );
         if has != want {
             return Err(RomError::InvalidConfig(alloc::format!(
-                "the disk has {want} side(s), and {has} of them are whole in the save"
+                "whole sides in the save: {has}; sides of the disk: {want}"
             )));
         }
         Ok(())

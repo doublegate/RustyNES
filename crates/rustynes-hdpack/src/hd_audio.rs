@@ -248,6 +248,9 @@ fn decode_ogg_capped(
     loop {
         let pck = match reader.read_dec_packet() {
             Ok(Some(pck)) => pck,
+            // The end of the file at the end of a page. Whether that page was the last cannot be
+            // held against the file: not every encoder marks it, and a recorded stream has no
+            // mark, so such tracks have always played.
             Ok(None) => break,
             // Bytes behind the last page, a tag some tools append: what was read is the track.
             Err(VorbisError::OggError(
@@ -734,6 +737,8 @@ mod tests {
         );
         // Two of the fixture's sound pages, so that there is one to lose: it is cut anywhere
         // in the last, or that one's head is damaged.
+        // (Cut before it, it ends with a whole page like a stream that marks no last one.)
+        assert!(decode_ogg_to_mono(&SILENCE_1S_8K[..last], 8_000).is_some());
         for len in last + 1..SILENCE_1S_8K.len() {
             assert!(
                 decode_ogg_to_mono(&SILENCE_1S_8K[..len], 8_000).is_none(),

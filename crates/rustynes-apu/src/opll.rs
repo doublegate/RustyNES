@@ -2074,7 +2074,9 @@ impl Opll {
             // was too hostile in one dimension to expose a bug in another.
             s.eg_shift = r.u32()?.min(EG_SHIFT_MAX);
             // CLAMPED (v3.8.4): `calc_envelope` adds a decay step before it takes the
-            // minimum, so a value at the top of `u32` overflowed there.
+            // minimum, so a value at the top of `u32` overflowed there. Clamped and not
+            // refused, as every field of this chip is: a blob of an old version may hold
+            // anything here, and silence is a state the envelope reaches by itself.
             s.eg_out = r.u32()?.min(EG_MUTE);
             s.update_requests = r.u32()?;
         }

@@ -326,17 +326,28 @@ pub fn load_time_entry(crc: u32, header: &[u8]) -> Option<GameDbEntry> {
 /// The player's own entry is returned as it is. Of a vendored row only the columns that are in
 /// force: [`load_time_entry`] withholds some from an NES 2.0 image, and an editor that showed
 /// those would write them into the player's entry with the first edit of any other column,
-/// where they do apply. A column that is not what the game runs as was withheld (or could not
-/// be applied).
+/// where they do apply. In an NES 2.0 image a column that is not what the game runs as was
+/// withheld, and a submapper goes with its mapper. An iNES 1.0 image takes the whole row, and
+/// is still one here only if nothing in it asked for more: a column that differs is then one
+/// the player's entry had replaced, which has just been taken away.
+///
+/// Left: that entry can have made the image NES 2.0 itself (a PAL region, a submapper). What
+/// it had replaced is not shown then until the game is loaded again.
 #[must_use]
 pub fn entry_in_force(nes: &rustynes_core::Nes, crc: u32) -> Option<GameDbEntry> {
     if let Some(entry) = user_entry(crc) {
         return Some(entry);
     }
     let mut entry = vendored_entry(crc)?.clone();
-    entry.mapper = entry.mapper.filter(|&m| m == nes.mapper_id());
-    entry.submapper = entry.submapper.filter(|&s| s == nes.submapper());
-    entry.region = entry.region.filter(|&r| r == nes.bus().region());
+    let header = rustynes_core::BoardDescription::capture(nes).format;
+    if header.is_none_or(|format| format.is_nes2) {
+        let withheld = entry.mapper.is_some_and(|m| m != nes.mapper_id());
+        entry.mapper = entry.mapper.filter(|_| !withheld);
+        entry.submapper = entry
+            .submapper
+            .filter(|&s| !withheld && s == nes.submapper());
+        entry.region = entry.region.filter(|&r| r == nes.bus().region());
+    }
     Some(entry)
 }
 
@@ -1352,7 +1363,7 @@ mod tests {
         image[..9].copy_from_slice(&[b'N', b'E', b'S', 0x1A, 8, 4, 0xC1, 0x88, 0]);
         let nes = |image: &[u8]| rustynes_core::Nes::from_rom(image).unwrap();
         let entry = entry_in_force(&nes(&image), crc).unwrap();
-        assert_eq!((entry.mapper, entry.submapper), (None, Some(0)));
+        assert_eq!((entry.mapper, entry.submapper), (None, None));
         assert_eq!(entry.region, Some(Region::Ntsc));
         // Saved with another title, it leaves the header as it is.
         let edited = GameDbEntry {
@@ -1366,6 +1377,31 @@ mod tests {
         // An image the table did correct shows the correction.
         image[6..8].copy_from_slice(&[0x21, 0x40]);
         assert_eq!(entry_in_force(&nes(&image), crc).unwrap().mapper, Some(66));
+    }
+
+    /// v3.8.4 — with the player's own entry taken away, an editor shows the table's again,
+    /// though the game still runs as that entry had it.
+    #[test]
+    fn an_editor_shows_the_table_s_row_after_a_reset() {
+        // A PAL row, mapper 119, whose iNES 1.0 image the player had set to NTSC and mapper 4.
+        let crc = 0x9247_C38D;
+        let mut own = header_for(119, false).to_vec();
+        own.resize(16 + 0x2_0000 + 0x8000, 0);
+        let mut running = own.clone();
+        running[6..8].copy_from_slice(&[0x40, 0x00]);
+        let nes = rustynes_core::Nes::from_rom(&running).unwrap();
+        let entry = entry_in_force(&nes, crc).unwrap();
+        assert_eq!((entry.mapper, entry.region), (Some(119), Some(Region::Pal)));
+        // An edit of the title keeps the corrections at the next load.
+        let edited = GameDbEntry {
+            title: "mine".into(),
+            ..entry
+        };
+        let saved = parse_overlay_row(&serialize_row(&edited)).unwrap();
+        let (mut with_ours, mut with_theirs) = (own.clone(), own);
+        assert!(apply_header_overrides(&mut with_ours, &saved));
+        apply_header_overrides(&mut with_theirs, vendored_entry(crc).unwrap());
+        assert_eq!(with_ours, with_theirs);
     }
 
     /// v3.8.4 — a mapper or submapper no header has room for corrects nothing, and its row

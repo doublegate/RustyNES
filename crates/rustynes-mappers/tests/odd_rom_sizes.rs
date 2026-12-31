@@ -141,13 +141,15 @@ fn drive(m: &mut dyn Mapper) {
     read_both_buses(m);
     for round in 0..160u32 {
         let r = rng.next();
-        // Registers sit all over $4020-$FFFF; most of them at the bottom of a page.
-        let addr = 0x4020 | r as u16;
+        // Registers sit all over $4020-$FFFF; most of them at the bottom of a page, and most
+        // boards' in $8000-$FFFF.
+        let addr = r as u16;
         let addr = if r & 1 << 20 == 0 {
-            addr & 0xF0FF | 0x4020
+            addr & 0xF0FF
         } else {
             addr
         };
+        let addr = if addr < 0x4020 { addr | 0x8000 } else { addr };
         let value = match r >> 24 & 3 {
             0 => 0xFF,
             1 => 1 << (r >> 32 & 7),
@@ -190,7 +192,9 @@ fn no_board_reads_past_a_small_rom() {
             .chain(CHR.iter().map(|&c| (exp(17, 0), c)))
             .chain([(exp(13, 0), exp(9, 0)), (exp(13, 1), exp(10, 1))]);
         for (i, (p, c)) in pairs.enumerate() {
-            let img = image(mapper, (i % 7) as u8, p, c, (i % 2) as u8);
+            // All 16 submappers, each with other sizes from one mapper number to the next.
+            let submapper = ((i + usize::from(mapper)) % 16) as u8;
+            let img = image(mapper, submapper, p, c, (i % 2) as u8);
             let run = panic::catch_unwind(AssertUnwindSafe(|| match parse(&img) {
                 Ok((_cart, mut m)) => {
                     drive(&mut *m);
@@ -202,8 +206,7 @@ fn no_board_reads_past_a_small_rom() {
                 Ok(true) => ran += 1,
                 Ok(false) => refused += 1,
                 Err(e) => failures.push(format!(
-                    "{mapper}/{}: PRG {} CHR {}: {}",
-                    i % 7,
+                    "{mapper}/{submapper}: PRG {} CHR {}: {}",
                     size_of(p),
                     size_of(c),
                     e.downcast_ref::<String>()

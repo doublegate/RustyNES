@@ -226,14 +226,23 @@ const fn within_length(format: &'static str, frames: usize) -> Result<(), Legacy
     Ok(())
 }
 
-/// The frames an `.fcm` stream stands for: each record its delta and one. Stops where the
-/// stream does, or where a delta is cut off, which [`decode_fcm_stream`] then says.
-fn fcm_stream_length(stream: &[u8]) -> usize {
+/// The frames an `.fcm` stream stands for, each record its delta and one, or `wanted` if it
+/// has as many: what comes after those is not looked at.
+///
+/// # Errors
+///
+/// [`LegacyMovieError::Malformed`] if the stream ends inside a record before that.
+fn fcm_stream_length(stream: &[u8], wanted: usize) -> Result<usize, LegacyMovieError> {
     let mut length = 0usize;
     let mut rest = stream;
-    while let Some((&update, tail)) = rest.split_first() {
+    while length < wanted
+        && let Some((&update, tail)) = rest.split_first()
+    {
         let Some((delta, next)) = tail.split_at_checked(usize::from((update >> 5) & 0x3)) else {
-            break;
+            return Err(LegacyMovieError::Malformed {
+                format: "fcm",
+                reason: "delta bytes run past end of stream",
+            });
         };
         let advance = delta
             .iter()
@@ -242,7 +251,7 @@ fn fcm_stream_length(stream: &[u8]) -> usize {
         length = length.saturating_add(advance + 1);
         rest = next;
     }
-    length
+    Ok(length.min(wanted))
 }
 
 /// Decode the `.fcm` toggle/delta stream into a dense per-frame input log.
@@ -259,12 +268,11 @@ fn decode_fcm_stream(
 ) -> Result<Vec<FrameInput>, LegacyMovieError> {
     const FMT: &str = "fcm";
     // How long it gets is known before a frame of it is built.
-    let length = fcm_stream_length(stream);
-    let cap = if frame_hint == 0 {
-        length
-    } else {
-        length.min(frame_hint)
+    let wanted = match frame_hint {
+        0 => MAX_IMPORTED_FRAMES + 1,
+        said => said.min(MAX_IMPORTED_FRAMES + 1),
     };
+    let cap = fcm_stream_length(stream, wanted)?;
     within_length(FMT, cap)?;
     let mut frames: Vec<FrameInput> = Vec::with_capacity(cap);
     // Running held state for P1/P2.
@@ -817,6 +825,24 @@ mod tests {
             import_mc2(&[0u8; 16], TEST_SHA),
             Err(LegacyMovieError::Unsupported { format: "mc2", .. })
         ));
+    }
+
+    /// A stream that ends inside a record is damaged, unless the movie is over before it.
+    #[test]
+    fn fcm_cut_inside_a_record_is_refused() {
+        // One whole record, and one whose delta byte is missing.
+        let stream = [0x80, 0x20];
+        for count in [0, 2, 100, u32::MAX] {
+            assert!(
+                matches!(
+                    import_fcm(&synth_fcm(0x02, count, &stream), TEST_SHA),
+                    Err(LegacyMovieError::Malformed { .. })
+                ),
+                "{count} frames said"
+            );
+        }
+        let (movie, _) = import_fcm(&synth_fcm(0x02, 1, &stream), TEST_SHA).unwrap();
+        assert_eq!(movie.frames.len(), 1);
     }
 
     #[test]

@@ -182,3 +182,22 @@ fn a_peek_of_the_sound_status_is_a_read_of_it() {
     assert!(same >= 198, "{same} of {reads}");
     assert_eq!(seen & 0x11, 0x11, "pulse 1 and the DMC were on");
 }
+
+/// The shared RAM of a Vs. `DualSystem` answers one console at a time. For the other the
+/// address floats, and what the peek shows is no value of the RAM's.
+#[test]
+fn a_cabinet_s_ram_floats_for_the_console_without_it() {
+    let mut image = vec![0u8; 16 + 0x1_0000];
+    image[..16].copy_from_slice(&[
+        0x4E, 0x45, 0x53, 0x1A, 4, 0, 0x30, 0x69, 0, 0, 0, 7, 0, 0x50, 0, 0,
+    ]);
+    for half in image[16..].as_chunks_mut::<0x8000>().0 {
+        half[..3].copy_from_slice(&[0x4C, 0x00, 0x80]);
+        half[0x7FFD] = 0x80;
+    }
+    let mut dual = rustynes_core::VsDualSystem::from_rom(&image).expect("a cabinet");
+    dual.run_frame();
+    let main = dual.main_mut().cpu_bus_peek_driven(0x6000).is_some();
+    let sub = dual.sub_mut().cpu_bus_peek_driven(0x6000).is_some();
+    assert!(main != sub, "main {main}, sub {sub}");
+}

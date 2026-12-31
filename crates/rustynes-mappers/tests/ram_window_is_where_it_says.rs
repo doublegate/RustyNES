@@ -60,6 +60,7 @@ fn a_board_s_ram_is_at_the_address_it_names() {
                     seen += 1;
                     // As many bytes from there as it says are the RAM's, in its order.
                     let len = len.min(m.sram().len());
+                    assert!(len > 0, "{mapper}/{submapper} names an empty window");
                     let last = m.sram().get(len - 1).copied();
                     let end = named + (len - 1) as u16;
                     m.sram_mut()[len - 1] = 0xA6;

@@ -570,6 +570,9 @@ mod tests {
         let long = |error| matches!(error, Bk2Error::Unsupported(TOO_LONG));
         assert!(!long(read(MAX_IMPORTED_FRAMES)));
         assert!(long(read(MAX_IMPORTED_FRAMES + 1)));
+        // What is counted is what is read as a frame: a line with a blank before it is none.
+        let blank = parse_input_log("LogKey:#Reset|#P1 A|\n |.|.|\n").unwrap();
+        assert_eq!(blank, []);
     }
 
     #[test]
