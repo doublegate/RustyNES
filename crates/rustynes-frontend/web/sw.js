@@ -149,7 +149,12 @@ async function hashedFile(url, event) {
 // Make a version the offline one, once all of its files are here. This does not
 // wait for the page to ask for them: a browser may take a script it has just used
 // from its own memory, and the worker never hears of it.
-async function prepare({ resp, html }) {
+//
+// Not over one that was asked for later (v3.8.4): an answer that took its time can come
+// after the next visit has made a newer version ready, and it put the older one back.
+let asked = 0;
+let ready = 0;
+async function prepare({ resp, html, turn }) {
     if (html === null || !isShell(html)) {
         return;
     }
@@ -160,8 +165,9 @@ async function prepare({ resp, html }) {
     );
     await inTurn(async () => {
         // Another visit may have tidied up meanwhile. It prepares its own version.
-        if (await hasAll(cache, files)) {
+        if (turn > ready && (await hasAll(cache, files))) {
             await cache.put(SHELL, resp);
+            ready = turn;
         }
     });
 }
@@ -203,17 +209,19 @@ function tidyAndFindShell() {
 // browser keep the page for ten minutes, which would be ten minutes of the old one.
 // A redirect is for the browser to follow (`visit`).
 async function fetchShell() {
+    const turn = ++asked;
     const resp = await fetch(SHELL, { cache: "no-cache", redirect: "manual" });
-    return { resp, html: resp.status === 200 ? await resp.clone().text() : null };
+    return { resp, html: resp.status === 200 ? await resp.clone().text() : null, turn };
 }
 
 // The shell of a host that sends the bare address to index.html. A redirect to
 // anywhere else leads to a page that is not ours to keep. The answer to a redirected
 // request may not start a visit, so the page goes into a response of its own.
 async function fetchRedirectedShell() {
+    const turn = ++asked;
     const resp = await fetch(SHELL, { cache: "no-cache" });
     if (resp.status !== 200 || resp.url !== SHELL + "index.html") {
-        return { resp, html: null };
+        return { resp, html: null, turn };
     }
     const html = await resp.text();
     // With the host's headers: a policy it sends is the offline page's too. Not those
@@ -225,7 +233,7 @@ async function fetchRedirectedShell() {
     if (!headers.has("content-type")) {
         headers.set("content-type", "text/html");
     }
-    return { resp: new Response(html, { headers }), html };
+    return { resp: new Response(html, { headers }), html, turn };
 }
 
 // The version a fetched shell stands for, made ready for offline use.
@@ -278,7 +286,7 @@ async function visit(event) {
         }
     }
     if (got !== null && got.html !== null) {
-        const copy = { resp: got.resp.clone(), html: got.html };
+        const copy = { resp: got.resp.clone(), html: got.html, turn: got.turn };
         event.waitUntil(quietly(prepare(copy)));
         return got.resp;
     }

@@ -130,6 +130,7 @@ class Faults:
     index_delay: float = 0.0  # the same; seconds before it is sent
     index_stall: float = 0.0  # the same; seconds between its headers and the page
     shell_delay: float = 0.0  # seconds before the page is sent
+    shell_held: bool = False  # with the delay: the page as it was when it was asked for
     shell_status: int = 200
     redirect_to: str | None = None  # the bare address redirects to this name
     # {"times": n, "status": .., "type": .., "body": ..}, taken by `next_odd_wasm`.
@@ -224,6 +225,7 @@ class Site:
 
             def answer(self) -> None:
                 f, path = site.faults, self.path.split("?")[0]
+                held = site.build if f.shell_held else None
                 site.requests.append(self.path)
                 del self.headers["If-Modified-Since"]  # our copies share a time stamp
                 if (
@@ -263,6 +265,10 @@ class Site:
                     return
                 if name == "":
                     time.sleep(f.shell_delay)
+                    if held:
+                        page = (held.path / "index.html").read_bytes()
+                        self.reply(200, {"Content-Type": "text/html"}, page)
+                        return
                     if f.redirect_to is not None:
                         self.reply(302, {"Location": site.build.prefix + f.redirect_to})
                         return

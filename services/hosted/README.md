@@ -678,13 +678,13 @@ any Worker and Durable Object request; the kill switch is the stop for that.
 
 ### Deploying it
 
-**Live since 2026-12-30: v3.8.3**, version `0ec448f0`, deployed from the release commit
-`8e640e65`; `f2b96b7e` (2026-12-26, #844) is what a rollback returns to. It adds the machine (above) and keeps
+**Live since 2026-12-30: v3.8.3**, version `0ec448f0-e7ce-473e-bb60-991b2602434a`, deployed from the release commit
+`8e640e65`; `f2b96b7e-9d22-41b3-9baa-5365d379198a` (2026-12-26, #844) is what a rollback returns to. It adds the machine (above) and keeps
 a spectated match for its whole time after the publisher has left. A client of v3.8.3 works with an
 older service too: that ignores the machine and says none.
 
 Before it, all 42 settings in the dashboard equalled `wrangler.jsonc`, but for `RA_USER_AGENT`, which
-names the release. After it, steps 1 to 3 below passed, and so did `edge_live`, one viewer who watches
+names the release (`RustyNES/3.8.1` there and `RustyNES/3.8.3` in the file). After it, steps 1 to 3 below passed, and so did `edge_live`, one viewer who watches
 a match; a wrong spectate id was answered 400, `/spectate/x` 426 and a `GET` for TURN credentials 405.
 **Not tried live:** a session relayed between two networks, credentials that expire, and the switches
 (step 4).
@@ -754,7 +754,7 @@ challenge runs too.
   the deploy creates no Durable Object class. With a version from before v3.8.0, two things
   are then left in storage that the older code does not delete. One is the day's counts for each IPv6 /48
   (`net:<day>:...`, pseudonymous), which `PRIVACY.md` says are gone within an hour
-  after the day ends. They go when this version or a later one is deployed again, but
+  after the day ends. They go when v3.8.0 or later is deployed again, but
   each instance of `Budget` sweeps only once its own service is used: TURN for
   `global`, a new spectated match for `budget`, and the RetroAchievements proxy for
   `ra`. While `RA_ENABLED` is `"false"` nothing reaches `ra`: it then gains no counts,

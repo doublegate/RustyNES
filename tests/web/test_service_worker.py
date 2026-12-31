@@ -216,6 +216,24 @@ class ServiceWorker(unittest.TestCase):
         self.site.faults.down = True
         self.sees(self.b)
 
+    def test_a_late_answer_does_not_bring_an_older_version_back(self) -> None:
+        """v3.8.4. The first visit's page is on its way for so long that the next visit has made
+        the version deployed meanwhile ready. A browser holds a second request for an address
+        back while the first is open, Chromium for 20 seconds, so it takes longer than that."""
+        self.first_visit()
+        self.site.faults.shell_held, self.site.faults.shell_delay = True, 40
+        asked = time.monotonic()
+        self.sees(self.a)
+        self.site.faults.shell_held, self.site.faults.shell_delay = False, 0
+        self.site.build = self.b
+        self.visit()
+        self.ready(self.b)
+        before = time.monotonic() - asked
+        self.assertLess(before, 38, "the later answer has to come first")
+        self.page.wait_for_timeout((45 - before) * 1000)
+        self.site.faults.down = True
+        self.sees(self.b)
+
     def test_a_visit_broken_off_keeps_the_complete_version(self) -> None:
         self.first_visit()
         self.site.build = self.b
