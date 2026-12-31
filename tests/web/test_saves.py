@@ -167,7 +167,19 @@ window.__sounds = async () => {
 # first words about what it runs are lost, as its channel may lose any; `__epoch` makes it say that
 # it is of another emulation epoch; `__refuse` names a step of connecting that its browser refuses;
 # `__late` holds back the other one's description, in ms; `__stuck` is a connection that failed.
-RTC_FAULTS = """window.__lose = 0; window.__words = 0;
+# `__room` is the room it has asked the signalling server for, until it leaves.
+RTC_FAULTS = """window.__room = null;
+const line = WebSocket.prototype.send, hang = WebSocket.prototype.close;
+WebSocket.prototype.send = function (text) {
+  const said = String(text).match(/"type":"join","room":"([^"]*)"/);
+  if (said) window.__room = said[1];
+  return line.call(this, text);
+};
+WebSocket.prototype.close = function (...args) {
+  window.__room = null;
+  return hang.apply(this, args);
+};
+window.__lose = 0; window.__words = 0;
 const say = RTCDataChannel.prototype.send;
 RTCDataChannel.prototype.send = function (data) {
   const bytes = new Uint8Array(data.buffer ? data.slice().buffer : data.slice(0));
@@ -194,6 +206,28 @@ const state = Object.getOwnPropertyDescriptor(peer, "iceConnectionState").get;
 Object.defineProperty(peer, "iceConnectionState", {
   get() { return window.__stuck ? "failed" : state.call(this); },
 });"""
+# A signalling server that says more than it should; the page's own handler gets it.
+CHATTY_SERVER = """() => {
+  const Real = window.WebSocket;
+  window.__extra = 0;
+  window.WebSocket = class extends Real {
+    constructor(...args) {
+      super(...args);
+      const say = (text) => {
+        window.__extra++;
+        this.onmessage?.(new MessageEvent("message", { data: text }));
+      };
+      const left = (slot) => say(`{"type":"peer-left","slot":${slot}}`);
+      const came = (slot) => say(`{"type":"peer-joined","slot":${slot}}`);
+      this.addEventListener("open", () => { left(1); came(1); came(0); });
+      this.addEventListener("message", (e) => {
+        const said = JSON.parse(e.data);
+        if (said.type === "joined") { left(255); left(7); left(said.slot); came(said.slot); came(200); }
+        if (said.type === "peer-joined") came(said.slot);
+      });
+    }
+  };
+}"""
 NO_GRAPHICS = "wgpu init failed"  # what the page logs, and then goes on without a picture
 
 
@@ -210,6 +244,7 @@ class Player:
         self.test, self.name, self.log = test, name, []
         self.context = test.browser.new_context(viewport={"width": 1280, "height": 1000})
         self.page = self.context.new_page()
+        self.page.set_default_navigation_timeout(180000)
         self.page.add_init_script(WEBGL2_ONLY)
         self.page.add_init_script(REFUSABLE)
         self.page.add_init_script(LOCAL_FAULTS)
@@ -221,8 +256,9 @@ class Player:
     def open(self) -> None:
         self.log.clear()  # what an earlier page said is not about this one
         self.page.goto(self.test.site.url)
+        # The browser compiles the whole emulator: 65 s were measured on a machine at load 62.
         self.page.wait_for_function(
-            "() => window.rustynesStarted === true && !!window.wasmBindings", timeout=60000
+            "() => window.rustynesStarted === true && !!window.wasmBindings", timeout=180000
         )
         self.until(lambda: self.page.evaluate("() => !!window.__surface"), "a WebGL2 context")
         self.page.wait_for_timeout(1500)
@@ -254,28 +290,47 @@ class Player:
             self.page.wait_for_timeout(250)
         self.test.fail(f"{self.name}: waited {seconds} s for {what}; console: {self.log[-12:]}")
 
+    def drawn(self, frames: int = 3) -> None:
+        """Wait until the page has drawn some pictures more. It reads the pointer and the keys when
+        it draws one, so on a machine that draws two a second a click of a fixed time is lost, and
+        with the one that opens a window everything that is typed into it."""
+        self.page.evaluate(
+            """(n) => new Promise((done) => {
+              const next = () => (n-- > 0 ? requestAnimationFrame(next) : done());
+              next();
+            })""",
+            frames,
+        )
+
     def click(self, at: tuple[int, int]) -> None:
         box = self.page.locator("canvas").first.bounding_box()
         self.page.mouse.move(box["x"] + at[0], box["y"] + at[1])
         self.page.wait_for_timeout(120)
+        self.drawn()
+        # Let go at once: egui takes both out of one picture, and a button that is held for more
+        # than 0.8 s, which can be one picture here, for no click.
         self.page.mouse.down()
-        self.page.wait_for_timeout(120)  # egui reads the pointer once a frame
         self.page.mouse.up()
         self.page.wait_for_timeout(400)
+        self.drawn()
 
     def type(self, at: tuple[int, int], text: str) -> None:
         self.click(at)
         self.page.keyboard.press("Control+A")  # over what an earlier try left
         self.page.wait_for_timeout(200)
+        self.drawn()
         self.page.keyboard.type(text, delay=40)
+        self.drawn()
 
     def press_a(self, times: int) -> None:
         self.click(CLOSE_WELCOME)
         for _ in range(times):
             self.page.keyboard.down("z")
             self.page.wait_for_timeout(300)
+            self.drawn()
             self.page.keyboard.up("z")
             self.page.wait_for_timeout(300)
+            self.drawn()
 
     def save(self) -> list[int] | None:
         saves = self.page.evaluate(SAVES)
@@ -376,13 +431,32 @@ class Player:
         )
 
     def lobby(self, url: str, room: str, join: bool) -> None:
-        self.click(TOOLS_MENU)
-        self.click(NETPLAY_ITEM)
-        self.type(URL_FIELD, url)
-        self.type(ROOM_FIELD, room)
-        if join:
-            self.click(JOIN_ROLE)
-        self.click(CONNECT)
+        """Ask for `room`. A click can be lost on a machine that draws a picture in two seconds, so
+        what counts is what the page has said to the server."""
+        for _ in range(4):
+            ended = len(self.ended())
+            self.click(TOOLS_MENU)
+            self.click(NETPLAY_ITEM)
+            self.type(URL_FIELD, url)
+            self.type(ROOM_FIELD, room)
+            if join:
+                self.click(JOIN_ROLE)
+            self.click(CONNECT)
+            for _ in range(20):
+                if self.page.evaluate("() => window.__room") == room:
+                    return
+                if len(self.ended()) > ended:  # it has asked, and that is over already
+                    return
+                self.page.wait_for_timeout(250)
+            self.leave()  # a room with a letter less
+        self.test.fail(f"{self.name}: the lobby did not ask for {room}; {self.log[-12:]}")
+
+    def leave(self) -> None:
+        for _ in range(4):
+            if self.page.evaluate("() => window.__room") is None:
+                return
+            self.click(LEAVE)
+            self.click(LEAVE_LOWER)
 
     def ended(self) -> list[str]:
         """Why its session ended, if it did."""
@@ -831,8 +905,7 @@ class Saves(unittest.TestCase):
                     return
                 host.page.wait_for_timeout(250)
             for p in (host, guest):
-                p.click(LEAVE)
-                p.click(LEAVE_LOWER)
+                p.leave()
         self.fail(f"no session; consoles: {host.log[-12:]} {guest.log[-12:]}")
 
     @photographed
@@ -886,8 +959,7 @@ class Saves(unittest.TestCase):
                     return
                 host.page.wait_for_timeout(250)
             for p in (host, guest):
-                p.click(LEAVE)
-                p.click(LEAVE_LOWER)
+                p.leave()
         self.fail(f"it did not come to that; consoles: {host.log[-12:]} {guest.log[-12:]}")
 
     @photographed
@@ -927,6 +999,21 @@ class Saves(unittest.TestCase):
             self.assertEqual([said(host), said(guest)], words, "both have it and say it no more")
             self.assertEqual([host.ended(), guest.ended()], [[], []])
             self.assertFalse([x for x in host.log + guest.log if "candidate" in x])
+
+    @photographed
+    def test_a_match_begins_though_the_server_says_too_much(self) -> None:
+        """v3.8.4. A place that no room has, one before this player has its own, its own, and each
+        player who comes twice. The attempt ended with "player 0 left", or a leg to nobody."""
+        with self.server() as (_, url):
+            host, guest = self.pair()
+            for p in (host, guest):
+                p.page.evaluate(CHATTY_SERVER)
+            self.connect(host, guest, url, lambda: host.in_session() and guest.in_session())
+            for p in (host, guest):
+                self.assertGreater(p.page.evaluate("() => window.__extra"), 4)
+                self.assertEqual(p.ended(), [])
+            host.page.wait_for_timeout(2000)
+            self.assertTrue(host.in_session() and guest.in_session())
 
     @photographed
     def test_a_connection_that_cannot_be_made_ends_with_a_word(self) -> None:

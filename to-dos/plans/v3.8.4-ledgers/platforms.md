@@ -68,7 +68,7 @@ used: iOS was read and checked by text only, and neither app ran on a device.
 | C-U 16, A-U 01: a browser script's commands are dropped | real | Fixed |
 | C-P 15: an older page becomes the offline one | real | Fixed; browser test |
 | C-P 16: an answer that breaks off | real, low: the proxy is off | Fixed; not deployed |
-| A-P 01: the relay's ranges and default secret | real | Fixed and tried with coturn 4.19.2; test. `deploy/.env.example` could not be read here |
+| A-P 01: the relay's ranges and default secret | real | Fixed and tried with coturn 4.19.2; test. The maintainer took the sample secret out of `deploy/.env.example` |
 | C-P 10: the browser gives a relay no credentials | real | Fixed |
 | C-P 18: the page says that the signalling server is up | real | Fixed: text, and a check that asks |
 | A-P 11, A-CH 07: RetroArch deinit without unload | real, low | Fixed |

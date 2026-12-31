@@ -392,15 +392,20 @@ pub async fn put_state(rom_sha256: [u8; 32], slot: u8, blob: Vec<u8>) -> Result<
         local_read(&local_key),
         Err(StoreError::Shut | StoreError::Unread(_))
     );
-    if let Err(why) = retire_copy(&db, &key, &local_key, true).await {
-        log(&format!("save state: an older one stays ({why})"));
-        return Err(
-            "it is stored, but an older one could not be removed and may come first later".into(),
-        );
-    }
+    let noted = match retire_copy(&db, &key, &local_key, true).await {
+        Ok(noted) => noted.is_some(),
+        Err(why) => {
+            log(&format!("save state: an older one stays ({why})"));
+            return Err(
+                "it is stored, but an older one could not be removed and may come first later"
+                    .into(),
+            );
+        }
+    };
     // One that was saved while IndexedDB did not open says "the newest" of itself, and cannot
     // be named in the note while it cannot be read.
-    if unseen && !UNSEEN_SAID.replace(true) {
+    // One that could be removed all the same is no matter.
+    if unseen && noted && !UNSEEN_SAID.replace(true) {
         return Err(
             "it is stored, but the browser's other store cannot be read: an older one in it may \
              come first later"

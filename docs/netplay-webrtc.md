@@ -192,7 +192,8 @@ options (ADR 0044). From v3.0.0 (`PROTOCOL_VERSION` 6, magic `"RNE6"`, ADR
 0045) the identity also carries the emulation epoch. Of a disk game the
 disk in the drive is part of the configuration (v3.8.4): a disk is its own save, the match
 starts with it as it is, and two that differ are refused where their machines used to part.
-So v3.8.4 plays no disk game with v3.8.3, whatever the disks are. Another epoch, or an
+So v3.8.4 plays no disk game with v3.8.3, whatever the disks are; the epoch, which is
+compared first, says that it is another version. Another epoch, or an
 older RustyNES's `Sync` (`"RNES"`, `"RNE5"`, decoded at exactly its own length
 and magic, since v3.1.0's protocol 7 / `"RNE7"` also v3.0.x's `"RNE6"`, and since
 v3.2.0's protocol 8 / `"RNE8"` also v3.1.x's `"RNE7"`, each of which names its

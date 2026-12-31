@@ -204,9 +204,24 @@ impl Shared {
         self.max_players.clamp(2, 4)
     }
 
-    /// Whether another player of this room can have this place.
+    /// Whether another player of this room can have this place. Nobody has one before this
+    /// player knows its own.
     fn has_place(&self, peer: u8) -> bool {
-        peer < self.players() && peer != self.slot
+        self.joined.is_some() && peer < self.players() && peer != self.slot
+    }
+
+    /// The server's word for this player's place, once: the connections are made by it.
+    fn take_place(&mut self, slot: u8, max_players: u8) {
+        if self.joined.is_some() {
+            return;
+        }
+        self.slot = slot;
+        self.max_players = max_players;
+        self.joined = Some(Instant::now());
+        if slot >= self.players() {
+            // The session takes it for granted.
+            self.end("the server gave this player a place that the room does not have".into());
+        }
     }
 
     /// v3.8.4 — the part of connecting that needs no console: whether everybody is
@@ -247,12 +262,6 @@ impl Shared {
         if self.gate.is_none() {
             if self.legs.values().filter(|l| l.is_open()).count() != others {
                 return Ok(());
-            }
-            if self.slot >= self.players() {
-                // The server's word, and the session takes it for granted.
-                return Err(
-                    "the server gave this player a place that the room does not have".into(),
-                );
             }
             let links = self.legs.iter_mut();
             let links: Vec<_> = links
@@ -914,7 +923,7 @@ fn handle_signal(ws: &WebSocket, shared: &Rc<RefCell<Shared>>, msg: SignalMessag
     };
     let candidate = matches!(msg, SignalMessage::Candidate { .. });
     let peer = match &msg {
-        SignalMessage::PeerJoined { slot } => Some(*slot),
+        SignalMessage::PeerJoined { slot } | SignalMessage::PeerLeft { slot } => Some(*slot),
         SignalMessage::Offer { from, .. }
         | SignalMessage::Answer { from, .. }
         | SignalMessage::Candidate { from, .. } => Some(*from),
@@ -930,10 +939,7 @@ fn handle_signal(ws: &WebSocket, shared: &Rc<RefCell<Shared>>, msg: SignalMessag
     }
     match msg {
         SignalMessage::Joined { slot, max_players } => {
-            let mut s = shared.borrow_mut();
-            s.slot = slot;
-            s.max_players = max_players;
-            s.joined = Some(Instant::now());
+            shared.borrow_mut().take_place(slot, max_players);
         }
         SignalMessage::PeerJoined { slot: peer } => {
             // We are the existing (lower) peer: create the leg + offer to `peer`.
@@ -990,10 +996,8 @@ fn handle_signal(ws: &WebSocket, shared: &Rc<RefCell<Shared>>, msg: SignalMessag
             max_players,
         } => {
             let mut s = shared.borrow_mut();
-            s.slot = slot;
-            s.max_players = max_players;
-            s.joined = Some(Instant::now());
             s.message = format!("matched into room {room}");
+            s.take_place(slot, max_players);
         }
         // v2.2.0 "Capstone": the lobby directory reply. The browser lobby-browse
         // UI is not wired yet, so record the open-room count for display; the
@@ -1068,6 +1072,9 @@ fn ensure_leg(ws: &WebSocket, shared: &Rc<RefCell<Shared>>, peer: u8) -> Option<
 
 /// Lower-slot side of a pair: create a data channel to `peer` + send an offer.
 fn offer_to_peer(ws: &WebSocket, shared: &Rc<RefCell<Shared>>, peer: u8) {
+    if leg_pc(shared, peer).is_some() {
+        return; // It came once. The channel of a second offer would take the first one's place.
+    }
     let Some(pc) = ensure_leg(ws, shared, peer) else {
         return;
     };
@@ -1098,9 +1105,11 @@ fn create_unreliable_channel(pc: &RtcPeerConnection) -> RtcDataChannel {
 /// `peer`, and begin to receive.
 fn wire_channel_open(channel: &RtcDataChannel, shared: &Rc<RefCell<Shared>>, peer: u8) {
     let weak = Rc::downgrade(shared);
+    let generation = shared.borrow().generation;
     let chan = channel.clone();
     let on_open = Closure::<dyn FnMut(JsValue)>::wrap(Box::new(move |_ev: JsValue| {
         if let Some(shared) = weak.upgrade()
+            && shared.borrow().generation == generation
             && let Some(leg) = shared.borrow_mut().legs.get_mut(&peer)
         {
             leg.channel = Some(chan.clone());
@@ -1122,16 +1131,18 @@ fn wire_channel_open(channel: &RtcDataChannel, shared: &Rc<RefCell<Shared>>, pee
 /// adopt it for the leg to `peer` when it arrives. One is what a player has.
 fn wire_ondatachannel(pc: &RtcPeerConnection, shared: &Rc<RefCell<Shared>>, peer: u8) {
     let weak = Rc::downgrade(shared);
+    let generation = shared.borrow().generation;
     let on_dc = Closure::<dyn FnMut(JsValue)>::wrap(Box::new(move |ev: JsValue| {
         let ev: web_sys::RtcDataChannelEvent = ev.unchecked_into();
         let Some(shared) = weak.upgrade() else {
             return;
         };
-        let first = shared
-            .borrow()
-            .legs
-            .get(&peer)
-            .is_some_and(|l| l.wired.is_none());
+        // Of this attempt: the legs of a refused one stay for a moment ([`farewell`]).
+        let first = {
+            let s = shared.borrow();
+            let leg = s.legs.get(&peer).filter(|_| s.generation == generation);
+            leg.is_some_and(|l| l.wired.is_none())
+        };
         if first {
             wire_channel_open(&ev.channel(), &shared, peer);
         }
