@@ -94,6 +94,7 @@ gate workflow-audit-test python3 -B scripts/ci/test_workflow_audit.py
 gate workflow-audit python3 -B scripts/ci/workflow_audit.py
 gate platform-filter .github/scripts/check-platform-filter.sh
 gate release-align bash .github/scripts/check-release-align.sh
+gate release-run-test python3 -B scripts/ci/test_release_run.py
 gate pgo-gate-test python3 -B scripts/pgo/test_gate.py
 gate bench-ceiling-selftest bash scripts/bench_regression_check-selftest.sh
 gate review-helpers-selftest bash scripts/ci/review-helpers-selftest.sh

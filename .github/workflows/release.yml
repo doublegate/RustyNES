@@ -99,6 +99,24 @@ jobs:
           fi
           echo "tag=${tag}" >> "$GITHUB_OUTPUT"
           echo "Resolved tag: ${tag}"
+      # v3.8.4: the archives and the macOS bundle are named after the tag, and the program
+      # inside says the version of Cargo.toml. A tag on the wrong commit is refused here,
+      # before there is a release. The script of the workflow's own commit, the manifest of
+      # the tag's: a re-build of an old tag has no such script.
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: The tag names the version of its commit
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          tag: ${{ steps.tag.outputs.tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          manifest="$RUNNER_TEMP/tagged-Cargo.toml"
+          gh api -H "Accept: application/vnd.github.raw+json" \
+            "repos/${GITHUB_REPOSITORY}/contents/Cargo.toml?ref=refs/tags/${tag}" > "$manifest"
+          python3 -B scripts/ci/release_run.py tag "$tag" --manifest "$manifest"
       - name: Create the release if this tag has none
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

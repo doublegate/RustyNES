@@ -258,6 +258,33 @@ class GateParity(unittest.TestCase):
         self.assertEqual(len(audit.gate_parity(more, GATES)), 1)
 
 
+class ReleaseEvidence(unittest.TestCase):
+    AUTO = (audit.ROOT / ".github/workflows/release-auto.yml").read_text(encoding="utf-8")
+
+    def found(self, ci: str = CI, auto: str = "", name: str = audit.release_run.EVIDENCE) -> int:
+        return len(audit.release_evidence(ci, auto or self.AUTO, name))
+
+    def changed(self, old: str, new: str, text: str = CI) -> str:
+        self.assertIn(old, text)
+        return text.replace(old, new, 1)
+
+    def test_the_tree(self) -> None:
+        self.assertEqual(self.found(), 0)
+
+    def test_every_way_to_lose_the_evidence(self) -> None:
+        needs = "needs: [changes, setup, lint, test, full-build, test-roms, no_std"
+        at = CI.index("\n  every-gate:")
+        for less in (
+            CI[:at] + self.changed(needs, needs.replace(" test-roms,", ""), CI[at:]),
+            self.changed("    name: every gate ran\n", "    name: every gate ran\n    if: ${{ always() }}\n"),
+            self.changed("    name: every gate ran\n", "    name: all gates ran\n"),
+        ):
+            self.assertEqual(self.found(less), 1)
+        # A new job that nothing waits for is missing from both lists.
+        self.assertEqual(self.found(self.changed("\n  prose:\n", "\n  new-gate:\n    runs-on: x\n  prose:\n")), 2)
+        self.assertEqual(self.found(auto=self.AUTO.replace("release_run.py evidence", "true")), 1)
+
+
 class RunGates(unittest.TestCase):
     def test_a_test_runs_in_a_home_of_its_own(self) -> None:
         """`cargo test` from run_gates.sh must not see the settings of whoever runs it."""

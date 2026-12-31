@@ -18,6 +18,9 @@ itself would show it before a release:
   * gate-parity       A check that `ci.yml` runs and `run_gates.sh` does not, or runs
                       differently. `GATES_ELSEWHERE` names the ones left out, and why.
 
+  * release-evidence  `every gate ran`, the job that Auto Release asks for, has to need every
+                      other gate, or a release can be published without one of them.
+
   * lost-failure      A self-test whose `check` is the end of a pipe. It runs in a subshell
                       there, so the failure it notes is gone and the self-test passes.
 
@@ -37,6 +40,9 @@ import shlex
 import subprocess
 import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import release_run  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -438,6 +444,42 @@ def gate_parity(ci: str, gates: str) -> list[str]:
     ]
 
 
+# ---- release-evidence --------------------------------------------------------
+
+EVIDENCE_JOB = "every-gate"
+# Runs for a change of documents alone, when nothing else does; `test` runs its audits.
+NOT_IN_A_FULL_RUN = {"prose"}
+
+
+def job_names(text: str) -> set[str]:
+    return set(re.findall(r"^  ([\w-]+):[ ]*$", text[text.index("\njobs:") :], re.M))
+
+
+def needs(ci: str, name: str) -> set[str]:
+    m = re.search(r"^    needs: \[([^\]]*)\]$", job(ci, name), re.M)
+    if not m:
+        raise ValueError(f"ci.yml's `{name}` has no one-line list of needs")
+    return {x.strip() for x in m[1].split(",")}
+
+
+def release_evidence(ci: str, auto: str, name: str) -> list[str]:
+    """`name` is what release_run.py looks for among the names of the run's jobs."""
+    found = []
+    gates = job_names(ci) - {"ci-success", EVIDENCE_JOB}
+    for where, wanted in (("ci-success", gates), (EVIDENCE_JOB, gates - NOT_IN_A_FULL_RUN)):
+        if wrong := needs(ci, where) ^ wanted:
+            found.append(f"`{where}` needs every gate; to add or take out: {', '.join(sorted(wrong))}")
+    evidence = job(ci, EVIDENCE_JOB)
+    if re.search(r"^    (if|continue-on-error):", evidence, re.M):
+        found.append(f"`{EVIDENCE_JOB}` has a condition of its own, so a skipped gate no longer skips it")
+    if not re.search(rf"^    name: {re.escape(name)}$", evidence, re.M):
+        found.append(f"`{EVIDENCE_JOB}` is not named `{name}`, which release_run.py looks for")
+    asked = auto.find("scripts/ci/release_run.py evidence ")
+    if not 0 <= asked < auto.find("gh release create "):
+        found.append("release-auto.yml creates a release without asking for the evidence first")
+    return [f"release-evidence: {line}" for line in found]
+
+
 # ---- main --------------------------------------------------------------------
 
 
@@ -467,6 +509,8 @@ def audit(root: Path) -> list[str]:
         found += lost_failures(str(path.relative_to(root)), path.read_text(encoding="utf-8"))
     ci = (root / ".github/workflows/ci.yml").read_text(encoding="utf-8")
     gates = (root / "scripts/release-automation/run_gates.sh").read_text(encoding="utf-8")
+    auto = (root / ".github/workflows/release-auto.yml").read_text(encoding="utf-8")
+    found += release_evidence(ci, auto, release_run.EVIDENCE)
     return found + compiled_inputs(root, ci) + prose_tests(root, ci) + gate_parity(ci, gates)
 
 

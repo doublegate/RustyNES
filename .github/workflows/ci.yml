@@ -144,8 +144,9 @@ jobs:
       pull-requests: read
     outputs:
       # Forced on for `schedule` / `workflow_dispatch`: see the note above.
-      # Also on for the text files that ARE code (the `compiled` filter below).
-      code: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || steps.filter-targets.outputs.compiled == 'true') && 'true' || steps.filter-code.outputs.code }}
+      # Also on for the text files that ARE code (the `compiled` filter below), and for
+      # a push whose version has no tag yet: Auto Release publishes from that very run.
+      code: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || steps.candidate.outputs.full == 'true' || steps.filter-targets.outputs.compiled == 'true') && 'true' || steps.filter-code.outputs.code }}
       accuracy: ${{ steps.filter-accuracy.outputs.accuracy }}
       libretro: ${{ steps.filter-targets.outputs.libretro }}
       nostd: ${{ steps.filter-targets.outputs.nostd }}
@@ -169,6 +170,13 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      # v3.8.4: the first green run of an untagged version is what Auto Release tags, so
+      # that run tests everything, also when the push itself changed a sentence only
+      # (the sweep of the documents after a version bump is such a push).
+      - name: Is this push a release candidate?
+        id: candidate
+        if: ${{ github.event_name == 'push' }}
+        run: python3 -B scripts/ci/release_run.py candidate | tee -a "$GITHUB_OUTPUT"
       # TWO filter steps, not one, because `predicate-quantifier` is a STEP-level
       # input and the two filters need opposite settings.
       #
@@ -552,6 +560,8 @@ jobs:
           python3 -B scripts/ci/test_workflow_audit.py
           python3 -B scripts/ci/workflow_audit.py
       # v3.8.3: what decides whether a profile-guided build replaces the Linux file.
+      - name: release candidate rules
+        run: python3 -B scripts/ci/test_release_run.py
       - name: profile-guided build gate tests
         run: python3 -B scripts/pgo/test_gate.py
       # v3.8.3: the absolute frame-time ceiling refuses a result it cannot read.
@@ -1856,6 +1866,19 @@ jobs:
           echo "${#files[@]} tracked Markdown files (${#listed[@]} listed, symlinks left out)"
           test "${#files[@]}" -gt 0
           npx --yes "markdownlint-cli@$ver" --config .markdownlint.json -- "${files[@]}"
+
+  # v3.8.4: what Auto Release asks for (`scripts/ci/release_run.py evidence`). It has no
+  # `if:`, on purpose: GitHub then skips it as soon as one gate it needs failed or was
+  # skipped, so its success says that every gate ran on this commit. `CI success` cannot
+  # say that: it is green for a change of documents, which runs no Rust job at all. Needs
+  # every job but `prose`, whose audits `test` runs; `workflow_audit.py` holds the list.
+  every-gate:
+    name: every gate ran
+    needs: [changes, setup, lint, test, full-build, test-roms, no_std, wasm, libretro-cross, bench, fuzz, coverage, dap-fixtures, reuse, mermaid, markdownlint]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    steps:
+      - run: echo "Every gate ran on $GITHUB_SHA and passed."
 
   ci-success:
     name: CI success

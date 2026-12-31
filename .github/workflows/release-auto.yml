@@ -4,7 +4,8 @@ name: Auto Release
 # `main`. The flow:
 #
 #   PR merged to main (version bumped + CHANGELOG `[Unreleased]` -> `[X.Y.Z]`)
-#     -> CI runs on main and goes green (all bot threads adjudicated, fixes landed)
+#     -> CI runs EVERY gate on main and goes green (a version without a tag is never
+#        tested as documents only, `release_run.py`)
 #       -> this workflow fires (workflow_run: CI completed/success on main)
 #         -> if no `vX.Y.Z` tag exists yet for the workspace version, it:
 #              1. resolves the release notes (maintainer-authored) + title
@@ -76,6 +77,9 @@ jobs:
     # So adding one here is a hard syntax error, not the harmless no-op it would
     # be if the key were merely ignored.
     timeout-minutes: 15
+    permissions:
+      contents: write
+      actions: read  # the jobs of the CI run, for the evidence step
     outputs:
       should_release: ${{ steps.decide.outputs.should_release }}
       tag: ${{ steps.decide.outputs.tag }}
@@ -166,6 +170,25 @@ jobs:
               exit 1
               ;;
           esac
+
+      # v3.8.4: a green CI is not a tested commit. A push of documents alone skips every
+      # Rust job and is green, and could publish the version whose own run had failed.
+      # ci.yml runs everything for a version without a tag; this is the check that it did,
+      # in this run, on this commit. Red here: nothing was published. Start the CI run of
+      # this commit again (all jobs), and this workflow follows it.
+      - name: The CI run tested this commit, all of it
+        if: steps.decide.outputs.should_release == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CI_RUN: ${{ github.event.workflow_run.id }}
+          CI_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          CI_SHA: ${{ github.event.workflow_run.head_sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          jobs="$RUNNER_TEMP/ci-jobs.json"
+          gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${CI_RUN}/attempts/${CI_ATTEMPT}/jobs?per_page=100" > "$jobs"
+          python3 -B scripts/ci/release_run.py evidence "$jobs" --sha "$CI_SHA"
 
       - name: Resolve release notes + title
         if: steps.decide.outputs.should_release == 'true'
