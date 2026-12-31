@@ -220,6 +220,11 @@ NES Zapper on port 2 elsewhere. `Nes::wants_vs_zapper()` is true where the heade
 - **Movies** record it as `DeviceInput::VsZapper` (tag 12). A v3.8.3 build refuses such a
   movie.
 - **Netplay** carries pads only, as with every device: neither side has the gun.
+- **Who takes it off.** The gun stands where player 1's pad is read, and a state or a movie
+  brings the one it was made with. A host that has no gun for the player, or whose player chose
+  another device, therefore calls `Nes::unplug_vs_zapper` before a frame of live play. While a
+  movie plays the port is the movie's: one without devices, as an imported one,
+  plays with pads though the header asks for the gun, and the player's own comes back after it.
 
 Who connects it:
 

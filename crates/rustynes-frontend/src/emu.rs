@@ -650,8 +650,8 @@ pub struct FrameInputs {
     pub network_keys: u16,
 }
 
-/// v3.7.4 (review on #739) — the Network Controller is the one device on
-/// port 1. Leaving it, a stale one is unplugged from port 1; choosing it,
+/// v3.7.4 (review on #739) — the Network Controller is on port 1, as only the Vs.
+/// System's gun is besides ([`Nes::unplug_vs_zapper`]). Leaving it, a stale one is unplugged from port 1; choosing it,
 /// whatever is on port 2 is unplugged. Every other device is set on port 2
 /// by the caller, so with no Network Controller anywhere this is a no-op.
 #[cfg(not(target_arch = "wasm32"))]
@@ -2025,14 +2025,25 @@ impl EmuCore {
                     nes.set_buttons(port, Buttons::from_bits_truncate(*bits));
                 }
             }
+            // v3.8.4: a movie plays with the devices it has, and otherwise the Vs. System's
+            // gun is there only while the player has it. A state or a movie brings one.
+            let playing = self.movie.is_playing();
+            #[cfg(not(target_arch = "wasm32"))]
+            let device = device_for(inputs.expansion, nes);
+            #[cfg(target_arch = "wasm32")]
+            let device = ExpansionDevice::None; // no light gun in the browser
+            if !playing && device != ExpansionDevice::Zapper {
+                nes.unplug_vs_zapper();
+            }
             // v2.1.0 — feed the mouse into any attached non-standard device
             // on the player-2 port ($4017). Native-only (mouse input source).
             #[cfg(not(target_arch = "wasm32"))]
             {
                 let (nx, ny) = inputs.mouse_nes;
                 settle_network_controller_port(nes, inputs.expansion);
-                match device_for(inputs.expansion, nes) {
+                match device {
                     ExpansionDevice::None => {}
+                    ExpansionDevice::Zapper if playing && nes.is_vs_system() => {}
                     ExpansionDevice::Zapper => {
                         nes.set_light_gun(nx, ny, inputs.mouse_pressed);
                     }

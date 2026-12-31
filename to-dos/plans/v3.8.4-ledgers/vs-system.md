@@ -63,6 +63,10 @@ Built by `python3 tests/roms/vs/build.py`; what each byte means is in that file.
   a waiting message replaced, the buttons of one port only (two ways), a press and a movement
   of the pointer not taken, the settings' device named before the gun, the green of a success
   kept, and the exporter's gun with a disk or a music file.
+- From the second: a state's gun stayed on `$4016` and took player 1's pad away, on every host,
+  and a movie of pads alone was played with the live gun. Both red first. 10 mutants of
+  the hosts and 4 of the gun's report and state, each caught; a fifth, the signals not taken as
+  the strobe rises, changes nothing a game can read, since they are taken again as it falls.
 - `crates/rustynes-frontend/src/app/vs_tests.rs` (5), two tests in the libretro core, one in the
   phones' bridge, one in the exporter.
 - **Not tried:** a commercial game with this gun. None was at hand but one converted for the

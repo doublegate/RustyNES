@@ -535,6 +535,10 @@ fn start_raf_loop(canvas: &HtmlCanvasElement) -> Result<(), JsValue> {
                 if power_pad_active {
                     nes.set_power_pad(1, power_pad);
                 }
+                // v3.8.4: there is no light gun here, but a state may bring one.
+                if !emu.movie.is_playing() {
+                    nes.unplug_vs_zapper();
+                }
                 // v1.4.0 E1 — fold in the TAS movie hook at the SAME
                 // single-latch site (after `set_buttons`, before `run_frame`),
                 // exactly as the winit/native produce path does:

@@ -7,9 +7,17 @@ use rustynes_core::InputDevice;
 
 /// Our own gun ROM (`tests/roms/vs/build.py`), its Vs. hardware type set to `hardware`.
 fn opened(hardware: u8, expansion: ExpansionDevice) -> (App, tempfile::TempDir) {
+    opened_as(hardware, expansion, true)
+}
+
+/// [`opened`], and whether the header `asks` for the gun.
+fn opened_as(hardware: u8, expansion: ExpansionDevice, asks: bool) -> (App, tempfile::TempDir) {
     let rom = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/roms/vs/gun.nes");
     let mut rom = std::fs::read(rom).expect("the ROM");
     rom[13] |= hardware << 4;
+    if !asks {
+        rom[15] = 0;
+    }
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("game.nes");
     std::fs::write(&path, rom).unwrap();
@@ -124,19 +132,132 @@ fn the_mouse_is_the_gun() {
     }
 }
 
-/// A movie brings its own gun, whatever is chosen under Input; and the settings' device is
-/// named where there is none.
+/// The replay window and the input display name what is plugged in: a movie takes the
+/// chosen device off and brings its own.
 #[test]
-fn the_replay_window_names_the_gun_that_is_there() {
-    let (app, _dir) = opened(0, ExpansionDevice::NetworkController);
-    let port1 = |gun| {
-        app.build_replay_info((rustynes_core::Region::Ntsc, gun))
-            .port1
+fn what_is_plugged_in_is_named_and_not_the_setting() {
+    use crate::debugger::ExpansionMini;
+    let (app, _dir) = opened(0, ExpansionDevice::Vaus);
+    let named = |app: &App| {
+        let emu = app.emu.lock();
+        let (region, ports) = super::region_and_ports(emu.nes.as_ref());
+        drop(emu);
+        let info = app.build_replay_info((region, ports));
+        let pads = [rustynes_core::Buttons::empty(); 4];
+        let mini = app.input_miniatures_snapshot(pads, 2, super::on_ports(ports));
+        ((info.port1, info.port2), mini.expansion)
     };
-    assert_eq!(
-        (port1(true), port1(false)),
-        ("Vs. light gun", "Network Controller")
-    );
+    let (ports, mini) = named(&app);
+    assert_eq!(ports, ("Standard pad", "Arkanoid Vaus"));
+    assert!(matches!(mini, ExpansionMini::Vaus { .. }), "{mini:?}");
+    {
+        // As a movie with the gun and a pad leaves it.
+        let mut emu = app.emu.lock();
+        let nes = emu.nes.as_mut().unwrap();
+        nes.set_expansion_device(1, None);
+        nes.set_light_gun(1, 2, false);
+    }
+    let (ports, mini) = named(&app);
+    assert_eq!(ports, ("Vs. light gun", "Standard pad"));
+    assert!(matches!(mini, ExpansionMini::Zapper { .. }), "{mini:?}");
+    // With both ports taken the display has room for port 1's.
+    app.emu.lock().nes.as_mut().unwrap().set_paddle(1, 0, false);
+    let (ports, mini) = named(&app);
+    assert_eq!(ports, ("Vs. light gun", "Arkanoid Vaus"));
+    assert!(matches!(mini, ExpansionMini::Zapper { .. }), "{mini:?}");
+}
+
+/// The editor's movie is exported without devices, and played without the gun.
+#[test]
+fn the_tas_editor_begins_without_the_gun() {
+    let (app, _dir) = opened(0, ExpansionDevice::None);
+    app.latch_input();
+    assert!(ports(&app).0);
+    let mut emu = app.emu.lock();
+    let _ = crate::tastudio::TasEditor::new_from_power_on(emu.nes.as_mut().unwrap(), 1 << 20, 8);
+    drop(emu);
+    assert!(!ports(&app).0);
+}
+
+/// A state made with the gun, loaded where another device is chosen or where the header
+/// asks for none: the gun goes with the next frame, or player 1 had no pad for good.
+#[test]
+fn a_states_gun_does_not_stay_where_none_is_chosen() {
+    let gun = {
+        let (app, _dir) = opened(0, ExpansionDevice::Zapper);
+        app.latch_input();
+        assert_eq!(ports(&app), (true, false));
+        app.emu.lock().nes.as_ref().unwrap().snapshot()
+    };
+    for (asks, chosen, left) in [
+        (true, ExpansionDevice::None, (true, false)),
+        (true, ExpansionDevice::Zapper, (true, false)),
+        (true, ExpansionDevice::Vaus, (false, true)),
+        (false, ExpansionDevice::None, (false, false)),
+        (false, ExpansionDevice::Vaus, (false, true)),
+    ] {
+        let (app, _dir) = opened_as(0, chosen, asks);
+        app.emu.lock().nes.as_mut().unwrap().restore(&gun).unwrap();
+        assert!(ports(&app).0, "the state brings it");
+        app.latch_input();
+        assert_eq!(ports(&app), left, "asks {asks}, {chosen:?}");
+    }
+}
+
+/// A movie has its own devices. One of pads alone, as an imported one is, plays with pads,
+/// though the header asks for the gun; one with the gun plays with it; and the player's own
+/// comes back afterwards.
+#[test]
+fn a_movie_plays_with_its_own_devices() {
+    use rustynes_core::{Buttons, FrameInput};
+    for chosen in [ExpansionDevice::None, ExpansionDevice::Zapper] {
+        for with_gun in [false, true] {
+            let (app, _dir) = opened(0, chosen);
+            app.latch_input();
+            let mut emu = app.emu.lock();
+            let crate::emu::EmuCore { movie, nes, .. } = &mut *emu;
+            let nes = nes.as_mut().unwrap();
+            movie.start_recording_power_on(nes, false);
+            let mut recorded = movie.finish_recording().unwrap();
+            nes.set_light_gun(128, 112, true);
+            let extra = with_gun.then(|| rustynes_core::ExtraInput::capture(nes));
+            let mut input = FrameInput::new(Buttons::A, Buttons::empty());
+            input.extra = extra;
+            recorded.frames = vec![input; 12];
+            movie.start_playback(nes, recorded).unwrap();
+            drop(emu);
+            // Whole, with what the game has read of it: a gun plugged in anew has read
+            // nothing.
+            let on_port_1 = |app: &App| {
+                let emu = app.emu.lock();
+                format!("{:?}", emu.nes.as_ref().unwrap().expansion_device(0))
+            };
+            for frame in 0..12 {
+                let before = on_port_1(&app);
+                app.latch_input();
+                app.sync_expansion_device();
+                assert_eq!(on_port_1(&app), before, "{chosen:?}, frame {frame}");
+                let mut emu = app.emu.lock();
+                let crate::emu::EmuCore { movie, nes, .. } = &mut *emu;
+                let nes = nes.as_mut().unwrap();
+                assert!(movie.before_frame(nes));
+                nes.run_frame();
+                drop(emu);
+                assert_eq!(ports(&app).0, with_gun, "{chosen:?}, frame {frame}");
+            }
+            // The first of the ten bits is the pad's A, or nothing on the gun; the eighth
+            // is the pad's Right, or the trigger.
+            let mut emu = app.emu.lock();
+            let nes = emu.nes.as_mut().unwrap();
+            let read = [0x6001, 0x6008].map(|at| nes.cpu_bus_peek(at));
+            assert_eq!(read, if with_gun { [0, 1] } else { [1, 0] });
+            let crate::emu::EmuCore { movie, nes, .. } = &mut *emu;
+            movie.stop_playback(nes.as_mut());
+            drop(emu);
+            app.latch_input();
+            assert!(ports(&app).0, "the player's own again");
+        }
+    }
 }
 
 /// Netplay sends pads only, so neither side has a gun: a peer on another host has none.

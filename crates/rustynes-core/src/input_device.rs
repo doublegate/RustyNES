@@ -294,14 +294,25 @@ impl ZapperState {
         self.vs.is_some()
     }
 
+    /// Whether a write of `value` to `$4016` has the Vs. gun's shift register take the
+    /// gun's signals: the strobe is high, or falls. The write that banks a mapper 99 game
+    /// is neither, and nobody needs to ask what the gun sees then.
+    pub(crate) const fn takes_signals(&self, value: u8) -> bool {
+        match &self.vs {
+            Some(register) => register.strobe || value & 1 != 0,
+            None => false,
+        }
+    }
+
     /// `$4016` was written: the Vs. gun's shift register takes the gun's signals while
     /// the strobe is high, the last time as it falls. `light` is what the gun sees now.
     /// The NES variant has no register.
     pub(crate) const fn write_strobe(&mut self, value: u8, light: bool) {
+        let takes = self.takes_signals(value);
         let Some(register) = &mut self.vs else {
             return;
         };
-        if register.strobe || value & 1 != 0 {
+        if takes {
             let mut inputs = Buttons::UP.bits();
             if light {
                 inputs |= Buttons::LEFT.bits();

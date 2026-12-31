@@ -737,6 +737,34 @@ mod tests {
         w.into_vec().len()
     }
 
+    /// The Vs. gun's shift register, each field with a value of its own: a read that still
+    /// owes its shift is in no state of our test ROM.
+    #[test]
+    fn the_vs_guns_register_comes_back_as_it_was() {
+        let register = Controller {
+            buttons: crate::controller::Buttons::from_bits_retain(0xD0),
+            shift: 0x5A,
+            strobe: true,
+            pending_shift: true,
+        };
+        for (strobe, pending_shift) in [(true, false), (false, true), (true, true)] {
+            let mut gun = ZapperState::from_parts(0x0123, 0x00E7, true, false);
+            gun.vs = Some(Controller {
+                strobe,
+                pending_shift,
+                ..register
+            });
+            let mut w = BinWriter::new();
+            encode_expansion_device(&mut w, Some(&InputDevice::Zapper(gun)));
+            let bytes = w.into_vec();
+            let back = decode_expansion_device(&mut BinReader::new(&bytes)).unwrap();
+            assert_eq!(
+                alloc::format!("{back:?}"),
+                alloc::format!("{:?}", Some(InputDevice::Zapper(gun)))
+            );
+        }
+    }
+
     #[test]
     fn no_expansion_device_encodes_past_the_documented_maximum() {
         assert_eq!(

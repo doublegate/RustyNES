@@ -3465,7 +3465,7 @@ impl SystemBus {
         for port in 0..2 {
             // v3.8.4: a Vs. System's gun is read at the strobe, light and all.
             let light = match &self.expansion_device[port] {
-                Some(crate::input_device::InputDevice::Zapper(z)) if z.is_vs() => {
+                Some(crate::input_device::InputDevice::Zapper(z)) if z.takes_signals(value) => {
                     self.vs_gun_sees_light(*z)
                 }
                 _ => false,

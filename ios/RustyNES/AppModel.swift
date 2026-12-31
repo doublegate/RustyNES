@@ -124,6 +124,9 @@ final class AppModel: ObservableObject {
     /// v2.0.5 "Landfall": carries the drained `HostWarning` text (e.g. a pre-Timebase
     /// `.rnm` load), the iOS analogue of the Android warning toast.
     @Published var warningMessage: String?
+    /// What the running game was opened with ([`EmulatorCore/openingNotice`]), so that the
+    /// next game does not show it.
+    private var openingNotice: String?
 
     // Settings (persisted lightly via UserDefaults + mirrored to iCloud, v1.9.5).
     @Published var filter: VideoFilter = .none {
@@ -463,7 +466,10 @@ final class AppModel: ObservableObject {
             emulator = core
             startWarningPoll()
             for notice in [batteryNotice, diskNotice].compactMap({ $0 }) { errorMessage = notice }
-            if let notice = core.openingNotice { warningMessage = notice }
+            // The last game's goes with it, read or not.
+            if warningMessage == openingNotice { warningMessage = nil }
+            openingNotice = core.openingNotice
+            if let openingNotice { warningMessage = openingNotice }
             currentEntry = entry
             // After `emulator` and `currentEntry` name the new game, so the
             // first tick keys and reads its disk (v3.6.0).

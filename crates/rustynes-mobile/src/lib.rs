@@ -1437,6 +1437,11 @@ impl NesController {
             g.nes
                 .set_buttons(p, Buttons::from_bits_truncate(m.load(Ordering::Acquire)));
         }
+        // v3.8.4: the apps have no light gun, but a state or a movie may bring one, and
+        // it takes player 1's pad away.
+        if g.playback.is_none() {
+            g.nes.unplug_vs_zapper();
+        }
     }
 
     /// Run a frame path with its panics contained here, not in the bindings
@@ -5539,6 +5544,51 @@ mod tests {
                 "a refusal queues no warning"
             );
         }
+    }
+
+    /// v3.8.4 (second review on #871): a state or a movie from another host may bring the
+    /// Vs. System's gun, which stands where player 1's pad is read. The apps have none: it
+    /// goes with the next frame that is the player's; a movie begins without it.
+    #[test]
+    fn a_light_gun_from_elsewhere_does_not_stay() {
+        use rustynes_core::{ExtraInput, FrameInput, MovieRecorder, Nes};
+        let rom = include_bytes!("../../../tests/roms/vs/gun.nes");
+        let mut nes = Nes::from_rom(rom).unwrap();
+        let pads = {
+            let mut movie = MovieRecorder::power_on(&nes).finish();
+            movie.frames = vec![FrameInput::new(Buttons::A, Buttons::empty()); 3];
+            movie
+        };
+        nes.set_light_gun(128, 112, false);
+        let state = nes.snapshot();
+        let mut with_gun = pads.clone();
+        for frame in &mut with_gun.frames {
+            frame.extra = Some(ExtraInput::capture(&nes));
+        }
+        let ctrl = NesController::new(rom.to_vec(), 48_000).unwrap();
+        let gun = || ctrl.lock().nes.expansion_device(0).is_some();
+        let load = || {
+            ctrl.load_state(state.clone()).expect("the state");
+            assert!(gun(), "the state brings it");
+        };
+        load();
+        ctrl.run_frame();
+        assert!(!gun(), "the pad is back");
+        load();
+        ctrl.movie_play(pads.serialize()).expect("pads");
+        ctrl.run_frame();
+        assert!(!gun(), "a movie of pads plays with pads");
+        ctrl.movie_stop();
+        ctrl.movie_play(with_gun.serialize()).expect("the gun");
+        ctrl.run_frame();
+        assert!(gun(), "a movie with the gun has it");
+        let whole = || format!("{:?}", ctrl.lock().nes.expansion_device(0));
+        let before = whole();
+        ctrl.latch_input(&mut ctrl.lock());
+        assert_eq!(whole(), before, "and the app does not touch it");
+        ctrl.movie_stop();
+        ctrl.run_frame();
+        assert!(!gun(), "and takes it along");
     }
 
     /// v3.8.4: what a Vs. System game's player is told when it opens.

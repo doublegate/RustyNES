@@ -2518,6 +2518,17 @@ impl Nes {
         }
     }
 
+    /// Take the Vs. System's gun off `$4016`, if it is there, which gives the port back to
+    /// the pad. No other device is touched. v3.8.4.
+    ///
+    /// A save state brings the gun it was made with, and a movie its own. A host calls this
+    /// before a frame of live play in which no player holds one.
+    pub fn unplug_vs_zapper(&mut self) {
+        if matches!(self.expansion_device(0), Some(InputDevice::Zapper(gun)) if gun.is_vs()) {
+            self.set_expansion_device(0, None);
+        }
+    }
+
     /// Whether the cartridge's header says that the game is played with the Vs. System's
     /// light gun (NES 2.0 byte 15 = `$07`). Such a game cannot be played without it, so a
     /// host connects it ([`Self::set_light_gun`]) unless the player chose something else.

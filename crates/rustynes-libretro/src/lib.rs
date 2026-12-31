@@ -1291,31 +1291,33 @@ impl RustyNesLibretro {
             return;
         };
         *slot = device;
-        // v3.8.4: a Vs. System's one gun goes when no port is a light gun any more.
+        self.unplug_guns();
+    }
+
+    /// Take the light guns off the console that no port is any more. The Vs. System has one,
+    /// on `$4016`, for either of the console's two ports; elsewhere each port has its own.
+    /// Asked when a port changes, and when a state is loaded, which brings the guns that
+    /// were there when it was made (v3.8.4).
+    fn unplug_guns(&mut self) {
         let guns = self.lightgun_ports();
-        if let Some(nes) = self.nes.as_mut().filter(|nes| nes.is_vs_system()) {
-            if !guns[0]
-                && !guns[1]
-                && matches!(
-                    nes.expansion_device(0),
-                    Some(rustynes_core::InputDevice::Zapper(_))
-                )
-            {
-                nes.set_expansion_device(0, None);
+        let Some(nes) = self.nes.as_mut() else {
+            return;
+        };
+        if nes.is_vs_system() {
+            if !guns[0] && !guns[1] {
+                nes.unplug_vs_zapper();
             }
             return;
         }
-        // Only the console's two ports can carry a Zapper (`set_zapper` takes
-        // 0..=1), and a Vs. cabinet never gets one.
-        if device != RETRO_DEVICE_LIGHTGUN
-            && port < 2
-            && let Some(nes) = self.nes.as_mut()
-            && matches!(
-                nes.expansion_device(port as usize),
-                Some(rustynes_core::InputDevice::Zapper(_))
-            )
-        {
-            nes.set_expansion_device(port as usize, None);
+        for (port, is_gun) in guns.into_iter().enumerate().take(2) {
+            if !is_gun
+                && matches!(
+                    nes.expansion_device(port),
+                    Some(rustynes_core::InputDevice::Zapper(_))
+                )
+            {
+                nes.set_expansion_device(port, None);
+            }
         }
     }
 
@@ -1771,6 +1773,7 @@ impl RustyNesLibretro {
             );
             return false;
         }
+        self.unplug_guns();
         if let Some(recorded) = recorded
             && recorded != self.options
         {
@@ -2057,6 +2060,7 @@ impl RustyNesLibretro {
         };
         self.log(retro_log_level::RETRO_LOG_WARN, &notice);
         self.message = Some(match self.message.take() {
+            Some(first) if first.ends_with(['.', '!', '?']) => format!("{first} {notice}"),
             Some(first) => format!("{first}. {notice}"),
             None => notice,
         });
@@ -4348,7 +4352,7 @@ mod tests {
     /// Vs. notice, nor to its absence.
     #[test]
     fn the_vs_notice_takes_no_other_messages_place() {
-        let waiting = || Some("The save could not be read".to_owned());
+        let said_first = "The save could not be read";
         for (rom, gun) in [
             (&include_bytes!("../../../tests/roms/vs/gun.nes")[..], true),
             (
@@ -4356,15 +4360,62 @@ mod tests {
                 false,
             ),
         ] {
+            for stop in ["", ".", "!"] {
+                let mut core = RustyNesLibretro {
+                    nes: Some(Nes::from_rom(rom).expect("it loads")),
+                    message: Some(format!("{said_first}{stop}")),
+                    ..RustyNesLibretro::default()
+                };
+                core.say_vs_notice();
+                let said = core.message.expect("still there");
+                let rest = said.strip_prefix(said_first).expect("first");
+                let one = if stop.is_empty() && gun { "." } else { stop };
+                assert!(
+                    rest.starts_with(one) && !rest.starts_with(&format!("{one}.")),
+                    "{said}"
+                );
+                assert_eq!(
+                    rest.contains(" This game is played with the light gun"),
+                    gun,
+                    "{said}"
+                );
+            }
+        }
+    }
+
+    /// v3.8.4 (second review on #871): a state holds the guns that were connected when it was
+    /// made. Loaded where no port is a light gun, they go, or the pad did nothing for good.
+    #[test]
+    fn a_states_gun_goes_where_no_port_is_one() {
+        for rom in [
+            &include_bytes!("../../../tests/roms/vs/gun.nes")[..],
+            &include_bytes!("../../../tests/roms/nestest/nestest.nes")[..],
+        ] {
+            let nes = Nes::from_rom(rom).expect("it loads");
+            let (port, other) = if nes.is_vs_system() { (0, 1) } else { (1, 0) };
             let mut core = RustyNesLibretro {
-                nes: Some(Nes::from_rom(rom).expect("it loads")),
-                message: waiting(),
+                nes: Some(nes),
                 ..RustyNesLibretro::default()
             };
-            core.say_vs_notice();
-            let said = core.message.expect("still there");
-            assert!(said.starts_with("The save could not be read"), "{said}");
-            assert_eq!(said.contains("light gun"), gun, "{said}");
+            let guns = |core: &RustyNesLibretro| {
+                let nes = core.nes.as_ref().unwrap();
+                [0, 1].map(|p| nes.expansion_device(p).is_some())
+            };
+            core.nes.as_mut().unwrap().set_light_gun(10, 10, false);
+            let state = core.nes.as_ref().unwrap().snapshot();
+            core.nes.as_mut().unwrap().set_expansion_device(port, None);
+            for (gun_port, kept) in [
+                (None, false),
+                (Some(port), true),
+                (Some(other), core.nes.as_ref().unwrap().is_vs_system()),
+            ] {
+                core.port_devices = [RETRO_DEVICE_JOYPAD; 4];
+                if let Some(p) = gun_port {
+                    core.port_devices[p] = RETRO_DEVICE_LIGHTGUN;
+                }
+                assert!(core.unserialize(&state));
+                assert_eq!(guns(&core)[port], kept, "{gun_port:?}");
+            }
         }
     }
 
