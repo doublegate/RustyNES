@@ -2030,9 +2030,11 @@ impl EmuCore {
             let playing = self.movie.is_playing();
             #[cfg(not(target_arch = "wasm32"))]
             let device = device_for(inputs.expansion, nes);
+            #[cfg(not(target_arch = "wasm32"))]
+            let has_gun = device == ExpansionDevice::Zapper;
             #[cfg(target_arch = "wasm32")]
-            let device = ExpansionDevice::None; // no light gun in the browser
-            if !playing && device != ExpansionDevice::Zapper {
+            let has_gun = false; // the browser has none
+            if !playing && !has_gun {
                 nes.unplug_vs_zapper();
             }
             // v2.1.0 — feed the mouse into any attached non-standard device
