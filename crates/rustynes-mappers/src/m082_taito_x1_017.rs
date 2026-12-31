@@ -299,6 +299,11 @@ impl Mapper for TaitoX1017 {
     fn sram_mut(&mut self) -> &mut [u8] {
         &mut self.prg_ram
     }
+
+    /// The chip's 5 KiB end at `$73FF` (v3.8.4; it named all of `$6000-$7FFF`).
+    fn sram_cpu_window(&self) -> (u16, usize) {
+        (0x6000, 0x1400)
+    }
     // v2.8.0 Phase 4 — no per-cycle hooks (no IRQ, no audio): the bus
     // skips all four per-CPU-cycle dispatches for this board.
     fn caps(&self) -> MapperCaps {

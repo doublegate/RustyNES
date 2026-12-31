@@ -630,6 +630,15 @@ impl Mapper for Mmc3Board {
         &mut self.wram
     }
 
+    /// Mapper 195 has its 4 KiB at `$5000` (v3.8.4; it named `$6000`, as the others do).
+    fn sram_cpu_window(&self) -> (u16, usize) {
+        if self.board == Board::M195 {
+            (0x5000, 0x1000)
+        } else {
+            (0x6000, 0x2000)
+        }
+    }
+
     fn caps(&self) -> MapperCaps {
         MapperCaps::CYCLE_IRQ
     }

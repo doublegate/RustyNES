@@ -214,6 +214,11 @@ impl Mapper for TaitoX1005 {
         &mut self.ram
     }
 
+    /// The chip's 128 bytes at `$7F00` (v3.8.4; it named `$6000`).
+    fn sram_cpu_window(&self) -> (u16, usize) {
+        (0x7F00, 0x0080)
+    }
+
     // v2.8.0 Phase 4 — no per-cycle hooks (no IRQ, no audio): the bus
     // skips all four per-CPU-cycle dispatches for this board.
     fn caps(&self) -> MapperCaps {
