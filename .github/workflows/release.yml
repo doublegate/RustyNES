@@ -344,10 +344,11 @@ jobs:
   # lives inside pgo.yml instead):
   #
   #   * A GATE verdict (slower than the 3% bar, or a different output) is not
-  #     a failure at all. pgo.yml's two gate steps carry a step-level
-  #     `continue-on-error`, so the gate simply reports promotable=false, this
+  #     a failure at all. pgo.yml's two gate steps take a "no" for an answer,
+  #     so the gate simply reports promotable=false, this
   #     job stays green, and `pgo-linux-asset` below is skipped.
-  #   * An INFRASTRUCTURE failure (runner died, cargo-pgo unavailable) does mark
+  #   * An INFRASTRUCTURE failure (runner died, cargo-pgo unavailable, a training
+  #     program that crashed: v3.8.4) does mark
   #     this job — and therefore the run — red. That is deliberate: a broken PGO
   #     pipeline should be visible, not swallowed. The RELEASE is still correct
   #     either way: `build` has already attached the plain assets for all three

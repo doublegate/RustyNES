@@ -7,7 +7,7 @@
 # string could drift apart unnoticed. Checks:
 #
 #   1. release.yml sets CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS exactly
-#      once and pgo.yml exactly twice (its `pgo` and `bolt` jobs), every copy
+#      once and so does pgo.yml, every copy
 #      a double-quoted one-line string with at least one non-blank character,
 #      all of them identical. So does ci.yml, once, for the relative frame-time
 #      A/B (v3.8.2): it has to time the code as it ships, and unaligned builds
@@ -70,8 +70,8 @@ if [ "${#rel[@]}" -ne 1 ]; then
   echo "FAIL: expected exactly one ${key} in release.yml, found ${#rel[@]}" >&2
   exit 1
 fi
-if [ "${#pg[@]}" -ne 2 ]; then
-  echo "FAIL: expected ${key} in both pgo.yml jobs (pgo, bolt), found ${#pg[@]}" >&2
+if [ "${#pg[@]}" -ne 1 ]; then
+  echo "FAIL: expected exactly one ${key} in pgo.yml, found ${#pg[@]}" >&2
   exit 1
 fi
 flags="${rel[0]}"

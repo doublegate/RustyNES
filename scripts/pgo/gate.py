@@ -15,8 +15,11 @@
   gate.py same --plain BIN --pgo BIN [--frames 120]
       Both programs print a hash of picture, sound and cycles of every committed ROM.
 
-Exit 0: yes. 1: no, with the reason. 2: nothing was decided. `speed` prints
-`speedup_pct=N` on its last line, for the workflow.
+Exit 0: yes. 1: no, with the reason. 3: this machine was too busy to say (`speed`). 2: the
+question could not be asked: a program that crashed, output that is no result, a wrong
+argument. pgo.yml keeps the plain build on 1 and 3 and fails on 2 (v3.8.4; until then a
+crashed training program read as "not faster"). `speed` prints `speedup_pct=N` on its last
+line, for the workflow.
 """
 
 from __future__ import annotations
@@ -28,8 +31,11 @@ import statistics
 import subprocess
 import sys
 import tempfile
+import traceback
 from fractions import Fraction
 from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
 
 # The path every player runs: `nestest` renders, and decides. The other has rendering
 # off; it must not pay for the first.
@@ -42,10 +48,14 @@ MAX_SPREAD_PCT = 10
 CRATES = ("rustynes_cpu", "rustynes_ppu", "rustynes_apu", "rustynes_mappers", "rustynes_core")
 
 
+class Broken(Exception):
+    """The gate got no answer it could judge."""
+
+
 def run(*cmd: str) -> str:
     done = subprocess.run(cmd, capture_output=True, text=True)
     if done.returncode != 0:
-        raise SystemExit(f"gate.py: {cmd[0]} exited {done.returncode}: {done.stderr.strip()[-400:]}")
+        raise Broken(f"{cmd[0]} exited {done.returncode}: {done.stderr.strip()[-400:]}")
     return done.stdout
 
 
@@ -55,10 +65,10 @@ def parse_times(text: str) -> dict[str, int]:
     for line in text.splitlines():
         m = re.fullmatch(r"(\w+) (\d+)", line)
         if not m or m[1] in times or int(m[2]) == 0:
-            raise ValueError(f"not a timing: {line!r}")
+            raise Broken(f"not a timing: {line!r}")
         times[m[1]] = int(m[2])
     if set(times) != set(ROWS):
-        raise ValueError(f"rows {sorted(times)}, want {sorted(ROWS)}")
+        raise Broken(f"rows {sorted(times)}, want {sorted(ROWS)}")
     return times
 
 
@@ -121,25 +131,50 @@ def speed(args: argparse.Namespace) -> int:
     print("\n".join(said))
     if why := undecided(times):
         print("\n".join(why))
-        return 2
+        return 3
     print(f"speedup_pct={pct:.2f}")
     return 0 if ship else 1
 
 
-def judge_same(plain: str, pgo: str) -> list[str]:
-    a, b = plain.splitlines(), pgo.splitlines()
-    ran = [x for x in a if " refused " not in x]
-    if len(ran) < 300:
-        return [f"only {len(ran)} ROMs were run; the list is broken, or the reader of them"]
-    if len(a) != len(b):
-        return [f"{len(a)} ROMs against {len(b)}"]
-    return [f"differs: {x}  |  {y}" for x, y in zip(a, b) if x != y]
+def committed_roms() -> set[str]:
+    """Every test ROM that git tracks: asked of git, not of the program under test."""
+    listed = run("git", "-C", str(ROOT), "ls-files", "-z", "--", "tests/roms/*.nes")
+    if roms := set(listed.split("\0")) - {""}:
+        return roms
+    raise Broken("git names no test ROM")
+
+
+def parse_digest(text: str, roms: set[str]) -> dict[str, str]:
+    """`path hash` lines, one for each ROM. Both programs share the code that lists the ROMs
+    and prints the lines, so what it leaves out is left out on both sides (v3.8.4)."""
+    digest: dict[str, str] = {}
+    for line in text.splitlines():
+        m = re.fullmatch(r"(tests/roms/.+\.nes) ([0-9a-f]{16})", line)
+        if not m or m[1] in digest:
+            raise Broken(f"not the hash of one more ROM: {line!r}")
+        digest[m[1]] = m[2]
+    # More than git has is somebody's own folder of ROMs, and is compared too.
+    if missing := sorted(roms - digest.keys()):
+        raise Broken(f"{len(missing)} of {len(roms)} ROMs were not run, {missing[0]} among them")
+    return digest
+
+
+def judge_same(plain: dict[str, str], pgo: dict[str, str]) -> list[str]:
+    return [
+        f"differs: {rom}: {plain.get(rom)} | {pgo.get(rom)}"
+        for rom in sorted(plain.keys() | pgo.keys())
+        if plain.get(rom) != pgo.get(rom)
+    ]
 
 
 def same(args: argparse.Namespace) -> int:
-    outputs = [run(binary, "--digest", str(args.frames)) for binary in (args.plain, args.pgo)]
-    found = judge_same(*outputs)
-    print("\n".join(found) or f"{len(outputs[0].splitlines())} ROMs, byte for byte the same")
+    roms = committed_roms()
+    digests = [
+        parse_digest(run(binary, "--digest", str(args.frames)), roms)
+        for binary in (args.plain, args.pgo)
+    ]
+    found = judge_same(*digests)
+    print("\n".join(found) or f"{len(digests[0])} ROMs, byte for byte the same")
     return 1 if found else 0
 
 
@@ -207,9 +242,11 @@ def main() -> int:
     args = parser.parse_args()
     try:
         return args.run(args)
-    except ValueError as e:
+    except Broken as e:
         print(f"gate.py: {e}", file=sys.stderr)
-        return 2
+    except Exception:  # Python's own status for it is 1, which here is an answer
+        traceback.print_exc()
+    return 2
 
 
 if __name__ == "__main__":

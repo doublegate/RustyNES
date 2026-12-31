@@ -20,9 +20,9 @@ Toolchain is **Rust 1.101.0** pinned in `rust-toolchain.toml` (1.86 until v1.3.0
 **Every toolchain bump re-checks the x86-64 release code alignment (v3.7.5).**
 The release workflow passes two LLVM internal options through `-C llvm-args`
 (`-align-all-functions=6`, `-align-all-nofallthru-blocks=5`) as
-`CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS`, in three places in two files:
+`CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS`, in two files:
 `release.yml`'s `Build release binary` step (the Linux asset only; Windows
-stays plain) and in `pgo.yml`'s `pgo` and `bolt` jobs. They are deliberately not in
+stays plain) and `pgo.yml`'s `pgo` job. They are deliberately not in
 `.cargo/config.toml`, so local and CI builds do not get them. CI's `lint` job
 runs `.github/scripts/check-release-align.sh`, which fails if the values
 differ, if either workflow mentions a `RUSTFLAGS` variable outside a comment
