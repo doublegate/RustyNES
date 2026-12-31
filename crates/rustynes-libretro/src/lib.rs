@@ -500,7 +500,10 @@ pub struct RustyNesLibretro {
     /// What the disk's save file has held since the game was loaded, the present
     /// content last (v3.8.3; [`Self::persist_fds_disk`]). It begins with the disk that
     /// was booted, whether or not there is a file.
-    fds_filed: Vec<Vec<u8>>,
+    fds_filed: Vec<u64>,
+    /// v3.8.4 — digests of disks with a write that was not in the file yet when this
+    /// session made a state of them ([`Self::take_restored_disk`]).
+    fds_unfiled: std::collections::VecDeque<u64>,
     /// A state was loaded since the disk was last compared with its file.
     fds_restored: bool,
 
@@ -567,6 +570,7 @@ impl Default for RustyNesLibretro {
             chips: None,
             fds_flush_countdown: 0,
             fds_filed: Vec::new(),
+            fds_unfiled: std::collections::VecDeque::new(),
             fds_restored: false,
             vs_panel: VsPanel::new(),
             vs_dip_base: [0; 2],
@@ -1748,7 +1752,7 @@ impl RustyNesLibretro {
         }
         // With one content filed, there is no earlier one that the file could go back to,
         // and run-ahead loads a state every frame.
-        self.fds_restored |= self.fds_save_path.is_some() && self.fds_filed.len() > 1;
+        self.take_restored_disk();
         true
     }
 
@@ -1942,7 +1946,12 @@ impl RustyNesLibretro {
                 return (pristine, false);
             }
         };
-        match Nes::from_disk(&saved, bios) {
+        // A file that lost its end parses, as a disk with fewer sides (v3.8.4).
+        let whole =
+            rustynes_gamedb::disk_save::check_len(saved.len(), pristine.disk_image_bytes().len());
+        let booted =
+            whole.and_then(|()| Nes::from_disk(&saved, bios).map_err(|e| format!("{e:?}")));
+        match booted {
             Ok(nes) => {
                 self.log(
                     retro_log_level::RETRO_LOG_INFO,
@@ -1962,7 +1971,7 @@ impl RustyNesLibretro {
                 self.log(
                     retro_log_level::RETRO_LOG_ERROR,
                     &format!(
-                        "the disk save {} is damaged ({e:?}); booting the original disk. {then}",
+                        "the disk save {} is damaged ({e}); booting the original disk. {then}",
                         path.display()
                     ),
                 );
@@ -2075,7 +2084,8 @@ impl RustyNesLibretro {
         let Ok(Some((image, dirty))) = read else {
             return;
         };
-        let known = self.fds_filed.iter().position(|filed| *filed == image);
+        let digest = disk_digest(&image);
+        let known = self.fds_filed.iter().position(|&filed| filed == digest);
         let is_filed = known.is_some_and(|at| at + 1 == self.fds_filed.len());
         if !is_filed && (dirty || known.is_some()) {
             if let Err(e) = write_file_atomically(&path, &image) {
@@ -2086,13 +2096,7 @@ impl RustyNesLibretro {
                 );
                 return;
             }
-            if let Some(at) = known {
-                // The later ones stay known: a state of theirs may be loaded next.
-                self.fds_filed.remove(at);
-            } else if self.fds_filed.len() == FDS_FILED {
-                self.fds_filed.remove(0);
-            }
-            self.fds_filed.push(image);
+            remember_filed(&mut self.fds_filed, digest);
         }
         if dirty && let Some(nes) = self.nes.as_mut() {
             nes.clear_disk_dirty();
@@ -2128,12 +2132,56 @@ impl RustyNesLibretro {
         }
     }
 
+    /// A state is made while the drive has a write that is not in the file: remember the
+    /// disk, for [`Self::take_restored_disk`].
+    fn note_unfiled_disk(&mut self) {
+        let Some(digest) = self.dirty_disk() else {
+            return;
+        };
+        if !self.fds_unfiled.contains(&digest) {
+            if self.fds_unfiled.len() == FDS_FILED {
+                self.fds_unfiled.pop_front();
+            }
+            self.fds_unfiled.push_back(digest);
+        }
+    }
+
+    /// A state was loaded. What it says of a write that waits is about the file of the
+    /// session that made it (v3.8.4): if that was this one, the write is still to be filed;
+    /// if not, the file here has a save that this disk knows nothing of, and it stays until
+    /// the game writes again. Until v3.8.4 such a disk was written at once.
+    ///
+    /// Every state made here while a write waited is known by its disk, except where that
+    /// is so many writes ago that it has been filed since, or was only half a write, which
+    /// the game goes on with.
+    fn take_restored_disk(&mut self) {
+        if self.fds_save_path.is_none() {
+            return;
+        }
+        let ours = self.dirty_disk().is_none_or(|digest| {
+            self.fds_unfiled.contains(&digest) || self.fds_filed.contains(&digest)
+        });
+        if !ours && let Some(nes) = self.nes.as_mut() {
+            nes.clear_disk_dirty();
+        }
+        self.fds_restored |= self.fds_filed.len() > 1;
+    }
+
+    /// The digest of the disk, if it has a write that is not in the file.
+    fn dirty_disk(&self) -> Option<u64> {
+        let nes = self.nes.as_ref().filter(|_| self.fds_save_path.is_some())?;
+        nes.disk_is_dirty()
+            .then(|| disk_digest(&nes.disk_image_bytes()))
+    }
+
     /// The disk of the game that has just been loaded is what its file begins with.
     fn watch_fds_file(&mut self) {
         self.fds_flush_countdown = 0;
         self.fds_restored = false;
         let booted = self.nes.as_ref().filter(|_| self.fds_save_path.is_some());
-        self.fds_filed = booted.map(Nes::disk_image_bytes).into_iter().collect();
+        let booted = booted.map(|nes| disk_digest(&nes.disk_image_bytes()));
+        self.fds_filed = booted.into_iter().collect();
+        self.fds_unfiled.clear();
     }
 
     /// Before every frame: write the FDS disk [`FDS_FLUSH_FRAMES`] frames after
@@ -2476,9 +2524,32 @@ impl RustyNesLibretro {
 /// whole image dozens of times per in-game save.
 const FDS_FLUSH_FRAMES: u32 = 60;
 
-/// How many contents of the disk's save file are remembered. Each is a disk image, about
-/// 64 KiB a side.
-const FDS_FILED: usize = 8;
+/// How many contents of the disk's save file are remembered, by digest: more than an hour of
+/// a game that writes all the time. Until v3.8.4 the disks themselves were kept, eight of
+/// them, so a step back to before a write of eight seconds left the later content in the
+/// file.
+const FDS_FILED: usize = 4096;
+
+/// `digest` is what the file holds now.
+fn remember_filed(filed: &mut Vec<u64>, digest: u64) {
+    if let Some(at) = filed.iter().position(|&known| known == digest) {
+        // The later ones stay known: a state of theirs may be loaded next.
+        filed.remove(at);
+    } else if filed.len() == FDS_FILED {
+        // Not the first: a state from the start of the session is a likely one.
+        filed.remove(1);
+    }
+    filed.push(digest);
+}
+
+/// What a disk is known by in [`RustyNesLibretro::fds_filed`]. Only this session's own disks
+/// are compared, so nobody chooses the contents.
+fn disk_digest(image: &[u8]) -> u64 {
+    use std::hash::Hasher as _;
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    hasher.write(image);
+    hasher.finish()
+}
 
 /// The save file for the FDS disk whose ORIGINAL image hashes to `sha256`:
 /// `<save directory>/RustyNES/<sha256 in hex>.fds.sav`. `None` without a
@@ -3424,6 +3495,11 @@ impl Core for RustyNesLibretro {
         self.leave_shared_unit();
         self.nes = None;
         self.dual = None;
+        // As `on_unload_game` (v3.8.4): the frontend would still get the last game's save.
+        self.fds_filed = Vec::new();
+        self.fds_unfiled = std::collections::VecDeque::new();
+        self.fds_restored = false;
+        self.chips = None;
         self.poisoned = false;
         // The log interface is valid only until `retro_deinit`; the next init
         // cycle names the notices again.
@@ -3478,6 +3554,7 @@ impl Core for RustyNesLibretro {
         self.fds_save_path = None;
         self.leave_shared_unit();
         self.fds_filed.clear();
+        self.fds_unfiled.clear();
         self.chips = None;
         self.nes = None;
         self.dual = None;
@@ -3623,6 +3700,7 @@ impl Core for RustyNesLibretro {
             // and `SectionIter` recognises padding only by its being all zero.
             tail.fill(0);
             record.copy_from_slice(&core.options.trailer());
+            core.note_unfiled_disk();
             true
         })
     }
@@ -3793,6 +3871,7 @@ retro_core!(RustyNesLibretro {
     chips: None,
     fds_flush_countdown: 0,
     fds_filed: Vec::new(),
+    fds_unfiled: std::collections::VecDeque::new(),
     fds_restored: false,
     vs_panel: VsPanel::new(),
     vs_dip_base: [0; 2],

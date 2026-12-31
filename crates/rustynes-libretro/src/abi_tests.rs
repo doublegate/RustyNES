@@ -1471,6 +1471,26 @@ fn deinit_without_unload_withdraws_the_memory_maps() {
     );
 }
 
+/// v3.8.4: the same frontend asks for the save RAM of a game that is gone, one with two RAM
+/// chips. The pointer was still that game's buffer, beside a size of 0.
+#[test]
+fn deinit_without_unload_leaves_no_save_ram_behind() {
+    let _frontend = frontend();
+    assert!(load(two_chip_rom(0), true));
+    let save_ram = || {
+        // SAFETY: plain queries of the ABI; the pointer is not read.
+        unsafe {
+            (
+                rust_libretro::retro_get_memory_data(RETRO_MEMORY_SAVE_RAM).is_null(),
+                rust_libretro::retro_get_memory_size(RETRO_MEMORY_SAVE_RAM),
+            )
+        }
+    };
+    assert_eq!(save_ram(), (false, 0x4000), "fixture");
+    deinit_and_reinit();
+    assert_eq!(save_ram(), (true, 0));
+}
+
 /// v2.9.2 audit AUD-17. `retro_serialize_size` is answered from a snapshot
 /// taken at load, and that snapshot used to go into a throwaway `Vec`, so the
 /// first `retro_serialize` -- the first run-ahead or rollback frame -- grew
@@ -2222,7 +2242,7 @@ fn a_disk_write_that_was_taken_back_leaves_the_file_soon() {
     let mut core = RustyNesLibretro {
         nes: Some(nes),
         fds_save_path: Some(file.clone()),
-        fds_filed: vec![now.clone(), taken_back],
+        fds_filed: vec![disk_digest(&now), disk_digest(&taken_back)],
         fds_restored: true,
         ..RustyNesLibretro::default()
     };
@@ -2231,7 +2251,111 @@ fn a_disk_write_that_was_taken_back_leaves_the_file_soon() {
     }
     assert!(std::fs::read(&file).is_ok_and(|kept| kept == now));
     // The later one stays known, for a state of its time may be loaded next.
-    assert_eq!(core.fds_filed, [vec![1, 2, 3], now]);
+    assert_eq!(
+        core.fds_filed,
+        [disk_digest(&taken_back), disk_digest(&now)]
+    );
+    let _ = std::fs::remove_file(&file);
+}
+
+/// v3.8.4: the state says that its disk has a write that is not in the file. Of the session
+/// that made it that is true. In another one the file has a later save, which the state knows
+/// nothing of: it stays, until the game writes to the disk again.
+#[test]
+fn a_waiting_write_of_another_session_does_not_replace_the_save() {
+    let _frontend = frontend();
+    let disk = synthetic_disk(1);
+    let file = synthetic_disk_save(disk);
+    let _ = std::fs::remove_file(&file);
+    let on_file = || std::fs::read(&file).ok();
+    let marked = |b: &[u8]| b.get(15..15 + DISK_MARKER.len()) == Some(DISK_MARKER);
+
+    assert!(load(disk, true));
+    for _ in 0..50 {
+        run_frame();
+    }
+    let waiting = state();
+    assert!(on_file().is_none(), "fixture: not in the file yet");
+    // In its own session the write is kept, also when the state is loaded again at once.
+    assert!(unserialize(&waiting));
+    unload();
+    let mut later = on_file().expect("written");
+    assert!(marked(&later));
+
+    // Another save, as of a day later.
+    later[15..15 + DISK_MARKER.len()].fill(0x77);
+    std::fs::write(&file, &later).expect("write");
+    for frames in [0, 200] {
+        assert!(load(disk, true));
+        assert!(unserialize(&waiting));
+        for _ in 0..frames {
+            run_frame();
+        }
+        unload();
+        assert!(on_file().as_ref() == Some(&later), "after {frames} frames");
+    }
+    // The game writes again.
+    assert!(load(disk, true));
+    assert!(unserialize(&waiting));
+    // SAFETY: the ABI's reset, with a game loaded.
+    unsafe { rust_libretro::retro_reset() };
+    for _ in 0..200 {
+        run_frame();
+    }
+    unload();
+    assert!(marked(&on_file().expect("a file")), "what it wrote is kept");
+    let _ = std::fs::remove_file(&file);
+}
+
+/// v3.8.4: a long write fills no list so far that the start of the session is forgotten.
+#[test]
+fn the_disk_that_was_booted_stays_known() {
+    let mut filed = vec![7];
+    for digest in 100..100 + 2 * FDS_FILED as u64 {
+        remember_filed(&mut filed, digest);
+    }
+    assert_eq!((filed.len(), filed[0]), (FDS_FILED, 7));
+    remember_filed(&mut filed, 7);
+    assert_eq!((filed.len(), filed.last()), (FDS_FILED, Some(&7)));
+}
+
+/// v3.8.4: a save that lost its end is a disk without its last side to the parser, and the
+/// next write would have made it so for good.
+#[test]
+fn a_disk_save_that_lost_its_end_is_no_smaller_disk() {
+    let _frontend = frontend();
+    let disk = synthetic_disk(2);
+    let file = synthetic_disk_save(disk);
+    let whole = Nes::from_disk(disk, &synthetic_bios())
+        .expect("a disk")
+        .disk_image_bytes();
+    let copies = || {
+        let name = file.file_name().unwrap().to_string_lossy().into_owned();
+        let dir = std::fs::read_dir(file.parent().unwrap()).expect("the folder");
+        let beside = dir.map(|e| e.unwrap().path()).filter(|p| {
+            let other = p.file_name().unwrap().to_string_lossy();
+            other.starts_with(&name) && *other != *name
+        });
+        beside.collect::<Vec<_>>()
+    };
+    for length in [whole.len() / 2, whole.len() - 1] {
+        std::fs::create_dir_all(file.parent().unwrap()).expect("mkdir");
+        std::fs::write(&file, &whole[..length]).expect("write");
+        assert!(load(disk, true));
+        let sides = held(&DISK_EXT).expect("the extended callbacks were handed over");
+        let sides = sides.get_num_images.expect("get_num_images is registered");
+        // SAFETY: a plain query through the registered callback.
+        assert_eq!(unsafe { sides() }, 2, "the whole disk is there");
+        unload();
+        let kept = copies();
+        assert!(
+            kept.iter()
+                .any(|c| std::fs::read(c).is_ok_and(|b| b == whole[..length]))
+        );
+        for copy in kept {
+            let _ = std::fs::remove_file(copy);
+        }
+    }
     let _ = std::fs::remove_file(&file);
 }
 
