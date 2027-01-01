@@ -18,10 +18,7 @@ fn byte(at: usize) -> u8 {
 
 /// Which KiB of the chip the 1 KiB window at `base` shows, whole and in its order.
 fn kib_at(base: u16, mut read: impl FnMut(u16) -> u8) -> usize {
-    let seen: Vec<u8> = (base..base + 0x3FF)
-        .chain([base + 0x3FF])
-        .map(&mut read)
-        .collect();
+    let seen: Vec<u8> = (base..=base + 0x3FF).map(&mut read).collect();
     let is = |kib: &usize| (0..1024).all(|i| seen[i] == byte(kib * 1024 + i));
     (0..64)
         .find(is)

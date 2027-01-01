@@ -1846,7 +1846,11 @@ mod tests {
                 "{body:?}"
             );
         }
-        let nsf = parse_nsf(&file(2, 0, &chunk(b"auth", b"\0Somebody\0\0"))).unwrap();
+        let mut f = file(2, 0, &chunk(b"auth", b"\0Somebody\0\0"));
+        for at in [0x0E, 0x2E, 0x4E] {
+            f[at..at + 5].copy_from_slice(b"Named");
+        }
+        let nsf = parse_nsf(&f).unwrap();
         assert_eq!(names(&nsf), ["", "Somebody", ""].map(Box::from));
         // Unknown and mandatory, a VRC7 that is another chip, and a list cut short.
         let unknown = [auth, chunk(b"XTRA", &[1]), chunk(b"NEND", b"")].concat();
