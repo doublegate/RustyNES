@@ -14,16 +14,25 @@ so it takes minutes. Exit status: 0 nothing is gone, 1 something is, 2 a crate w
 compared, which includes a tool that did not run or ran no checks. Its predecessor, a
 script by hand, ended in the middle of the crates and was read as a success (v3.8.3).
 
+The tool has no lint for a parameter or a return value of another type, so the signatures
+are compared here too, from the two JSON files it builds (`api_signatures.py` says what that
+does not see).
+
 A break somebody decided on goes into ACCEPTED with its reason, for the release it is in.
 """
 
 from __future__ import annotations
 
 import argparse
+import json
+import os
 import re
 import subprocess
 import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import api_signatures  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -43,7 +52,7 @@ NOT_LIBRARIES = {
     "rustynes-test-harness": "test helpers",
 }
 
-# (base tag, crate, what the tool names): why it is accepted.
+# (base tag, crate, what the tool names, or the whole line on a signature): why it is accepted.
 _PROBE = "a measuring probe without a consumer, removed on purpose (ADR 0002)"
 _FEATURE = "feature mmc3-a12-phase-probe in the package's Cargo.toml"
 ACCEPTED = {
@@ -112,7 +121,7 @@ def read_report(status: int, report: str) -> tuple[int, list[str]]:
 def judge(base: str, crate: str, gone: list[str]) -> list[str]:
     """What is gone and was not accepted, and what was accepted and is still there."""
     accepted = {item for tag, name, item in ACCEPTED if (tag, name) == (base, crate)}
-    return [f"gone: {item}" for item in gone if item not in accepted] + [
+    return [f"gone or changed: {item}" for item in gone if item not in accepted] + [
         f"in ACCEPTED, and not gone: {item}" for item in sorted(accepted - set(gone))
     ]
 
@@ -124,6 +133,8 @@ def compare(crate: str, base: str) -> tuple[int, str]:
         run = subprocess.run(
             [*tool, "--release-type", "minor", "--color", "never"],
             cwd=ROOT,
+            # In one shared folder the second JSON file would be written over the first.
+            env={k: v for k, v in os.environ.items() if k != "CARGO_TARGET_DIR"},
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             text=True,
@@ -132,6 +143,34 @@ def compare(crate: str, base: str) -> tuple[int, str]:
     except OSError as e:
         raise NotCompared(f"cargo did not start: {e}") from e
     return run.returncode, run.stdout
+
+
+def documentation(crate: str, base: str | None) -> dict:
+    """rustdoc's JSON that the tool has just built: of the release, or of this tree."""
+    name = crate.replace("-", "_")
+    place = ROOT / "target/semver-checks"
+    if base:
+        place /= "git-" + re.sub(r"[^0-9A-Za-z]", "_", base)
+    # One folder for each version and set of features. The tool writes the manifest in it anew.
+    manifests = sorted(place.glob(f"local-{name}-*/Cargo.toml"), key=lambda p: p.stat().st_mtime_ns)
+    if not manifests:
+        raise NotCompared(f"no documentation of {crate} below {place}")
+    try:
+        text = (manifests[-1].parent / f"target/doc/{name}.json").read_text(encoding="utf-8")
+        return json.loads(text)
+    except (OSError, ValueError) as e:
+        raise NotCompared(f"no documentation of {crate}: {e}") from e
+
+
+def signatures(crate: str, base: str) -> tuple[int, list[str]]:
+    """How many public functions both have, and those with another signature."""
+    try:
+        both, other = api_signatures.changed(documentation(crate, base), documentation(crate, None))
+    except (api_signatures.Unreadable, KeyError, TypeError, ValueError) as e:
+        raise NotCompared(f"rustdoc's JSON is not read: {e!r}") from e
+    if not both:
+        raise NotCompared("no public function was compared")
+    return both, other
 
 
 def newest_tag() -> str:
@@ -145,7 +184,7 @@ def newest_tag() -> str:
         raise NotCompared(f"no release tag here; name one with --base ({e})") from e
 
 
-def main(argv: list[str], run=compare, had=libraries_at) -> int:
+def main(argv: list[str], run=compare, had=libraries_at, signed=signatures) -> int:
     args = argparse.ArgumentParser(description="What the library crates' public API has lost.")
     args.add_argument("--base", help="the release's tag (default: the newest one HEAD contains)")
     args.add_argument("crates", nargs="*", help="only these")
@@ -174,15 +213,17 @@ def main(argv: list[str], run=compare, had=libraries_at) -> int:
         try:
             status, report = run(crate, base)
             checks, gone = read_report(status, report)
+            functions, other = signed(crate, base)
         except NotCompared as e:
             missed += 1
             print(f"{crate}: NOT COMPARED: {e}")
             print("\n".join(f"    {line}" for line in report.splitlines()[-15:]))
             continue
-        complaints = judge(base, crate, gone)
+        complaints = judge(base, crate, gone + other)
         broken += bool(complaints)
         print(
-            f"{crate}: {checks} checks against {base}, {len(gone)} gone, {len(complaints)} to mend"
+            f"{crate}: {checks} checks and {functions} signatures against {base}, "
+            f"{len(gone)} gone, {len(other)} changed, {len(complaints)} to mend"
         )
         for line in complaints:
             print(f"    {line}")

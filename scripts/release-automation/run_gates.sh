@@ -118,6 +118,7 @@ gate mermaid-style python3 -IB docs/images/apply_mermaid_style.py --check
 gate web-perf-tools-test python3 -B scripts/perf/test_web_perf_tools.py
 gate coverage-test python3 -B scripts/ci/test_coverage.py
 gate api-compat-test python3 -B scripts/ci/test_api_compat.py
+gate api-signatures-test python3 -B scripts/ci/test_api_signatures.py
 # v3.8.3: minutes, and needs `cargo install cargo-semver-checks --version 0.52.0 --locked`.
 gate api-compat python3 -B scripts/ci/api_compat.py
 gate ra-proxy-test python3 -B scripts/cheevos/test_auth_proxy_stub.py
