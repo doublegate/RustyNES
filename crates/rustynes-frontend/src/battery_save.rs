@@ -224,10 +224,9 @@ impl BatterySave {
         // the board's to say (`Nes::accepts_save_len`): mapper 157 with the
         // cartridge's X24C01 also takes the shorter file v3.3.0 wrote, and an
         // MMC1 board with two RAM chips the longer one of up to v3.8.2, which
-        // is kept as it was.
-        let mut longest = expected;
+        // is kept as it was. v3.8.4: an MMC5 with an iNES 1.0 header takes one of
+        // 64 KiB, and goes on with that.
         if let Some(longer) = nes.longer_save_len() {
-            longest = expected.max(longer);
             let write = crate::atomic_write::write_atomic;
             match longer_save::keep(&path, longer, write) {
                 Ok(()) => {}
@@ -244,13 +243,13 @@ impl BatterySave {
                     expected,
                 });
             }
-            // Read through `take(longest + 1)`: a file that grows between the
+            // Read through `take(len + 1)`: a file that grows between the
             // metadata check and the read cannot allocate past one byte over,
             // and that byte is what shows it changed (agy round 3 on #551).
             // The board loads it (`Nes::load_save_data`), refusing a length it
             // does not take, so a file that changed size in between is caught
             // there.
-            Ok(_) => match read_at_most(&path, longest as u64 + 1) {
+            Ok(meta) => match read_at_most(&path, meta.len().saturating_add(1)) {
                 Ok(bytes) if nes.load_save_data(&bytes) => {}
                 // Changed size between the two calls.
                 Ok(bytes) => {
@@ -653,6 +652,43 @@ mod tests {
         std::fs::create_dir_all(&path).unwrap();
         let refused = BatterySave::attach(&mut nes, dir.path());
         assert!(matches!(refused, Err(AttachError::Unreadable(..))));
+    }
+
+    /// The 64 KiB that the `MiSTer` core saves for an MMC5 game whose iNES 1.0 header cannot say
+    /// how much there is: it loads, and every save from then on has all of it, the next
+    /// session's too. A game without one goes on with its 8 KiB.
+    #[test]
+    fn an_mmc5_save_keeps_the_length_it_came_with() {
+        const BANK: usize = 0x2000;
+        let mut bytes = rom(true);
+        bytes[6] = 0x52;
+        for len in [8 * BANK, BANK] {
+            let dir = tempfile::tempdir().unwrap();
+            let mut nes = Nes::from_rom(&bytes).unwrap();
+            let path = sav_path(dir.path(), nes.rom_sha256());
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            let mut file: Vec<u8> = (0..len)
+                .map(|at| (at ^ (at >> 8)).to_le_bytes()[0])
+                .collect();
+            std::fs::write(&path, &file).unwrap();
+            for session in 0..3u8 {
+                let mut save = BatterySave::attach(&mut nes, dir.path()).unwrap().unwrap();
+                assert!(nes.save_data() == file, "{len}, session {session}");
+                assert!(!save.flush(&mut nes, true).unwrap(), "nothing changed yet");
+                // One byte in the last bank there is, and nothing else.
+                let at = len - BANK + usize::from(session);
+                file[at] ^= 0xFF;
+                nes.save_data_mut()[at] ^= 0xFF;
+                assert!(save.flush(&mut nes, true).unwrap(), "{len}: a change");
+                assert!(std::fs::read(&path).unwrap() == file, "{len}");
+                // A power cycle takes nothing away from it.
+                nes.power_cycle();
+                assert!(!save.flush(&mut nes, true).unwrap());
+                nes = Nes::from_rom(&bytes).unwrap();
+            }
+            let files = std::fs::read_dir(path.parent().unwrap()).unwrap().count();
+            assert_eq!(files, 1, "no copy is needed");
+        }
     }
 
     /// An MMC1 SOROM saves the second of its two RAM chips (v3.8.3). A file with both,

@@ -1809,6 +1809,149 @@ fn the_volatile_chip_of_an_szrom_never_becomes_its_save() {
     assert_eq!(old, [[0u8; CHIP], [0x11; CHIP]].concat());
 }
 
+/// An MMC5 image with a battery: iNES 1.0, or NES 2.0 with 8 KiB of save RAM stated. The
+/// program unlocks the RAM, writes $C5 to `$6010` of bank 5 if told to, and stops.
+fn mmc5_rom(nes2: bool, writes: bool) -> &'static [u8] {
+    let mut rom = b"NES\x1A".to_vec();
+    rom.extend_from_slice(&[2, 1, 0x52, if nes2 { 8 } else { 0 }, 0, 0]);
+    rom.push(if nes2 { 0x70 } else { 0 });
+    rom.resize(16, 0);
+    let mut prg = vec![0xEAu8; 0x8000];
+    let mut code: Vec<u8> = Vec::new();
+    for (value, at) in [(2u8, 0x5102u16), (1, 0x5103), (5, 0x5113), (0xC5, 0x6010)] {
+        if writes {
+            let [lo, hi] = at.to_le_bytes();
+            code.extend_from_slice(&[0xA9, value, 0x8D, lo, hi]);
+        }
+    }
+    let [lo, hi] = (0xE000 + u16::try_from(code.len()).unwrap()).to_le_bytes();
+    code.extend_from_slice(&[0x4C, lo, hi]);
+    prg[0x6000..0x6000 + code.len()].copy_from_slice(&code);
+    for at in [0x7FFA, 0x7FFC, 0x7FFE] {
+        prg[at..at + 2].copy_from_slice(&[0x00, 0xE0]);
+    }
+    rom.extend_from_slice(&prg);
+    rom.resize(rom.len() + 0x2000, 0);
+    Box::leak(rom.into_boxed_slice())
+}
+
+/// The save RAM as a frontend sees it now: as much as the core says, from where it says.
+fn save_ram() -> &'static mut [u8] {
+    let len = memory_size(RETRO_MEMORY_SAVE_RAM);
+    // SAFETY: as in `two_chip_buffer`: the buffer stays in place while the game is loaded and
+    // has the size that was just asked, `frontend()` is held, and no caller keeps the slice
+    // across a call into the core.
+    unsafe { std::slice::from_raw_parts_mut(memory_data(RETRO_MEMORY_SAVE_RAM).cast(), len) }
+}
+
+/// What a frontend does with the file `srm`: it copies as much of it as there is room for.
+fn give(srm: &[u8]) {
+    let room = save_ram();
+    let len = srm.len().min(room.len());
+    room[..len].copy_from_slice(&srm[..len]);
+}
+
+/// v3.8.4. Under an iNES 1.0 header the room is all of an MMC5's RAM, from the load to the end,
+/// so a `.srm` of any length arrives whole, and what is written back is that file and zeros.
+/// Nothing else is ever in it: not for a frontend that keeps the first size it was told, nor for
+/// one that writes the file before the first frame.
+#[test]
+fn an_mmc5_srm_of_any_length_arrives_whole() {
+    const ALL: usize = 0x1_0000;
+    let _frontend = frontend();
+    let bytes: Vec<u8> = (0..ALL)
+        .map(|at| (at ^ (at >> 8)).to_le_bytes()[0] | 1)
+        .collect();
+    // None, 8 KiB of v3.8.3, other programs' 16 and 32, MiSTer's 64, and odd ones.
+    for len in [0, 0x2000, 0x4000, 0x8000, ALL, 1, 0x2001, 0xFFFF] {
+        assert!(load(mmc5_rom(false, true), true));
+        let (place, room) = (
+            memory_data(RETRO_MEMORY_SAVE_RAM),
+            memory_size(RETRO_MEMORY_SAVE_RAM),
+        );
+        assert_eq!(room, ALL);
+        give(&bytes[..len]);
+        let mut want = bytes[..len].to_vec();
+        want.resize(ALL, 0);
+        assert!(save_ram() == want, "{len}: before the first frame");
+        want[5 * 0x2000 + 0x10] = 0xC5;
+        for _ in 0..3 {
+            run_frame();
+            run_frame();
+            assert!(save_ram() == want, "{len}: in play");
+            assert_eq!(memory_data(RETRO_MEMORY_SAVE_RAM), place, "in its place");
+            let now = state();
+            assert!(unserialize(&now) && save_ram() == want, "{len}: a state");
+        }
+        // A frontend that writes later, as in netplay, reaches the game.
+        want[ALL - 1] = 0x3C;
+        save_ram()[ALL - 1] = 0x3C;
+        run_frame();
+        let stored = save_ram().to_vec();
+        unload();
+        assert!(stored == want, "{len}: what is written");
+        assert!(load(mmc5_rom(false, false), true));
+        give(&stored);
+        run_frame();
+        let again = save_ram().to_vec();
+        unload();
+        assert!(again == stored, "{len}: the next session");
+    }
+}
+
+/// A state has all of the RAM and nothing about the room: one of a console that saves 8 KiB, as
+/// every state of v3.8.3 and every other host's is, loads, and the room stays.
+#[test]
+fn an_mmc5_state_of_the_shorter_save_loads() {
+    let _frontend = frontend();
+    let rom = mmc5_rom(false, true);
+    let mut nes = Nes::from_rom(rom).expect("an MMC5");
+    nes.save_data_mut().fill(0x64);
+    nes.run_frame();
+    nes.run_frame();
+    assert_eq!(nes.save_data().len(), 0x2000);
+    let of_host = nes.snapshot();
+    assert!(load(rom, true));
+    give(&[0x11; 0x4000]);
+    run_frame();
+    assert!(unserialize(&of_host));
+    let now = save_ram().to_vec();
+    unload();
+    let mut want = vec![0x64u8; 0x2000];
+    want.resize(0x1_0000, 0);
+    want[5 * 0x2000 + 0x10] = 0xC5;
+    assert!(now == want);
+}
+
+/// Where the header says 8 KiB, that is the room there is, and so for a board without a battery
+/// there is none. The memory map is the same under both headers.
+#[test]
+fn an_mmc5_that_states_its_ram_has_room_for_that() {
+    let _frontend = frontend();
+    let mut maps = Vec::new();
+    for (nes2, room) in [(true, 0x2000), (false, 0x1_0000)] {
+        assert!(load(mmc5_rom(nes2, false), true));
+        maps.push(
+            held(&LAST_MAP)
+                .iter()
+                .map(|d| (d.offset, d.start, d.select, d.len))
+                .collect::<Vec<_>>(),
+        );
+        let first = memory_size(RETRO_MEMORY_SAVE_RAM);
+        run_frame();
+        let later = memory_size(RETRO_MEMORY_SAVE_RAM);
+        unload();
+        assert_eq!((first, later), (room, room));
+    }
+    assert_eq!(maps[0], maps[1]);
+    let mut rom = mmc5_rom(false, false).to_vec();
+    rom[6] &= !0x02;
+    assert!(load(Box::leak(rom.into_boxed_slice()), true));
+    let none = memory_size(RETRO_MEMORY_SAVE_RAM);
+    unload();
+    assert_eq!(none, 0);
+}
+
 /// libretro re-audit NL-06. The save-RAM descriptor was
 /// `{start: $6000, select: 0, len: sram_len}` whatever the size: 64 KiB
 /// claimed `$6000-$15FFF`, past the 16-bit bus; 32 KiB claimed PRG-ROM at

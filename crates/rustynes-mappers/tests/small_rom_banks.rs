@@ -7,7 +7,25 @@
 
 use rustynes_mappers::{Mapper, parse};
 
-/// An NES 2.0 image whose sizes are `2^e * (2m + 1)`: every 1 KiB is full of its own number.
+/// The byte at `at` of either chip. It depends on every bit of the address, so that a read
+/// from another place shows, inside a KiB too.
+fn byte(at: usize) -> u8 {
+    u32::try_from(at)
+        .unwrap()
+        .wrapping_mul(0x9E37_79B1)
+        .to_be_bytes()[0]
+}
+
+/// Which KiB of the chip the 1 KiB window at `base` shows, whole and in its order.
+fn kib_at(base: u16, mut read: impl FnMut(u16) -> u8) -> usize {
+    let seen: Vec<u8> = (base..=base + 0x3FF).map(&mut read).collect();
+    let is = |kib: &usize| (0..1024).all(|i| seen[i] == byte(kib * 1024 + i));
+    (0..64)
+        .find(is)
+        .expect("the window shows one KiB of the chip")
+}
+
+/// An NES 2.0 image whose sizes are `2^e * (2m + 1)`, filled with [`byte`].
 fn board(mapper: u16, submapper: u8, prg: (u8, u8), chr: (u8, u8)) -> Box<dyn Mapper> {
     let [lo, hi] = mapper.to_le_bytes();
     let mut v = vec![0u8; 16];
@@ -21,7 +39,7 @@ fn board(mapper: u16, submapper: u8, prg: (u8, u8), chr: (u8, u8)) -> Box<dyn Ma
     v[10] = 7;
     for (e, m) in [prg, chr] {
         let kib = (1usize << (e - 10)) * (2 * usize::from(m) + 1);
-        v.extend((0..kib).flat_map(|k| [u8::try_from(k % 251).unwrap(); 1024]));
+        v.extend((0..kib * 1024).map(byte));
     }
     parse(&v).expect("a board").1
 }
@@ -30,11 +48,11 @@ fn board(mapper: u16, submapper: u8, prg: (u8, u8), chr: (u8, u8)) -> Box<dyn Ma
 #[test]
 fn an_mmc3_shows_three_banks_as_before() {
     let mut m = board(4, 0, (15, 0), (10, 1));
-    let seen: Vec<u8> = (0..8)
+    let seen: Vec<usize> = (0..8)
         .map(|bank| {
             m.cpu_write(0x8000, 2);
             m.cpu_write(0x8001, bank);
-            m.ppu_read(0x1000)
+            kib_at(0x1000, |at| m.ppu_read(at))
         })
         .collect();
     assert_eq!(seen, [0, 1, 2, 2, 0, 1, 2, 2]);
@@ -44,10 +62,10 @@ fn an_mmc3_shows_three_banks_as_before() {
 #[test]
 fn a_vrc_shows_three_banks_as_before() {
     let mut m = board(23, 3, (15, 0), (10, 1));
-    let seen: Vec<u8> = (0..6)
+    let seen: Vec<usize> = (0..6)
         .map(|bank| {
             m.cpu_write(0xB000, bank);
-            m.ppu_read(0)
+            kib_at(0, |at| m.ppu_read(at))
         })
         .collect();
     assert_eq!(seen, [0, 1, 2, 0, 1, 2]);
@@ -67,9 +85,12 @@ fn a_small_chip_keeps_its_offsets() {
 #[test]
 fn a_chip_that_is_filled_up_is_mirrored() {
     let mut m = board(46, 0, (15, 0), (10, 1));
-    let seen: Vec<u8> = (0..8u16).map(|k| m.ppu_read(k * 0x400)).collect();
+    let seen: Vec<usize> = (0..8u16)
+        .map(|k| kib_at(k * 0x400, |at| m.ppu_read(at)))
+        .collect();
     assert_eq!(seen, [0, 1, 2, 2, 0, 1, 2, 2]);
     let mut m = board(0, 0, (13, 0), (13, 0));
-    let seen = [0x8000, 0xA000, 0xBC00, 0xC000, 0xE000, 0xFC00].map(|at| m.cpu_read(at));
+    let seen =
+        [0x8000, 0xA000, 0xBC00, 0xC000, 0xE000, 0xFC00].map(|at| kib_at(at, |at| m.cpu_read(at)));
     assert_eq!(seen, [0, 0, 7, 0, 0, 7]);
 }

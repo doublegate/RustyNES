@@ -1205,6 +1205,36 @@ in no save file (`Mmc1::with_one_battery_chip`).
 - **Save states** of before load. An SZROM's has the state version 3 now; one of version 2
   gives both banks what bank 0 had, which is what its program saw in both.
 
+### An MMC5's save under an iNES 1.0 header (v3.8.4)
+
+The board has 64 KiB of RAM here whatever the header says, and what is saved is what the header
+states. An iNES 1.0 header states nothing. RustyNES takes it for 8 KiB, bank 0, and the MiSTer core
+for all 64 KiB, bank 0 first. So the file decides:
+
+- **A game that loaded 64 KiB** saves 64 KiB, for as long as it is open and, since the file is then
+  that long, whenever it is opened again. Every byte of every bank is in it, and a change in any bank
+  is written. Nothing is lost, so no copy is kept.
+- **A game that loaded 8 KiB, or had no save,** saves 8 KiB, as up to v3.8.3. Its program can write
+  to the other banks, and that is not in the file, as it never was.
+
+Any other length is refused. Under an NES 2.0 header that states less the 64 KiB load too: the save file
+goes by the ROM without its header, and headers are wrong about this board's RAM and get corrected, by
+the player or by the game database.
+
+- `Nes::save_data` is the save, of either length. `Nes::sram`, which the memory maps,
+  RetroAchievements, the debugger and the race checkpoints go by, is the same 8 KiB in both cases.
+- **A save state** holds all 64 KiB in both cases, as it has since v2.7.2, in the same layout. It says
+  nothing about the file: loading one brings its bytes, and the save stays as long as it was.
+- **A power cycle** keeps the save and its length. **A start without the save** (a movie, a netplay
+  match, a race) clears all 64 KiB, and the length is 8 KiB again until the host gives the player's
+  save back, so the start is the same whatever file a player has.
+- **libretro** is not told how long a `.srm` is: a frontend copies as much of it as there is room for, and
+  nothing in the interface gives the file's size. So with an iNES 1.0 header the room is all 64 KiB, from
+  the load to the end (`save_all_ram` in the libretro core). A file of 8, 16, 32 or 64 KiB arrives whole,
+  with zeros behind it. The price: the `.srm` of such a game is 64 KiB from its next save on, and has in
+  it what the game leaves in the other banks, as the MiSTer core's file has. Every other host of RustyNES
+  takes that file. With an NES 2.0 header the room is what the header states.
+
 ### Mapper 157 — Bandai Datach Joint ROM System (v3.2.0)
 
 Written from `nesdev_wiki/INES_Mapper_157.xhtml` and the pages it links

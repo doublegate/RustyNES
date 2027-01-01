@@ -226,13 +226,30 @@ const fn within_length(format: &'static str, frames: usize) -> Result<(), Legacy
     Ok(())
 }
 
+/// How long an `.fcm` may be without any input to speak of: over an hour in any region.
+const FCM_IDLE_FRAMES: u32 = 1 << 18;
+/// And how many more frames each byte of its stream may stand for: over four seconds'. A press
+/// takes four bytes, so after that hour there has to be one in every 17 seconds on average, and
+/// the longest movie that is taken, 224 MiB in memory, needs 15 KB of input.
+const FCM_FRAMES_PER_BYTE: u32 = 1 << 8;
+/// How many frames a stream of `bytes` may stand for. In 32 bits on every machine, so that it
+/// is the same on each, and at most all of them: a product that wraps would refuse a long movie.
+fn fcm_frames_for(bytes: usize) -> u32 {
+    u32::try_from(bytes)
+        .unwrap_or(u32::MAX)
+        .saturating_mul(FCM_FRAMES_PER_BYTE)
+        .saturating_add(FCM_IDLE_FRAMES)
+}
+/// What is said of one that is longer.
+const TOO_IDLE: &str = "hours of frames in a few bytes of input";
+
 /// The frames an `.fcm` stream stands for, each record its delta and one, or `wanted` if it
-/// has as many: what comes after those is not looked at.
+/// has as many: what comes after those is not looked at. And how many bytes those take.
 ///
 /// # Errors
 ///
 /// [`LegacyMovieError::Malformed`] if the stream ends inside a record before that.
-fn fcm_stream_length(stream: &[u8], wanted: usize) -> Result<usize, LegacyMovieError> {
+fn fcm_stream_length(stream: &[u8], wanted: usize) -> Result<(usize, usize), LegacyMovieError> {
     let mut length = 0usize;
     let mut rest = stream;
     while length < wanted
@@ -251,7 +268,7 @@ fn fcm_stream_length(stream: &[u8], wanted: usize) -> Result<usize, LegacyMovieE
         length = length.saturating_add(advance + 1);
         rest = next;
     }
-    Ok(length.min(wanted))
+    Ok((length.min(wanted), stream.len() - rest.len()))
 }
 
 /// Decode the `.fcm` toggle/delta stream into a dense per-frame input log.
@@ -259,8 +276,9 @@ fn fcm_stream_length(stream: &[u8], wanted: usize) -> Result<usize, LegacyMovieE
 /// The running state of both controllers is held across records; a controller
 /// update flips one button bit, a control command (bit7 set) is consumed but not
 /// represented. `frame_hint` is the header's frame count; the movie ends there, or
-/// where the stream does. Without one (0) only the stream says how long it is, and a
-/// movie of more than [`MAX_IMPORTED_FRAMES`] is refused (until v3.8.4 it was cut at
+/// where the stream does. Without one (0) only the stream says how long it is. A
+/// movie of more than [`MAX_IMPORTED_FRAMES`], or of hours with hardly a byte for them
+/// ([`TOO_IDLE`]), is refused (until v3.8.4 it was cut at
 /// 16.7 million frames, 900 MB, which four bytes could ask for).
 fn decode_fcm_stream(
     stream: &[u8],
@@ -272,8 +290,17 @@ fn decode_fcm_stream(
         0 => MAX_IMPORTED_FRAMES + 1,
         said => said.min(MAX_IMPORTED_FRAMES + 1),
     };
-    let cap = fcm_stream_length(stream, wanted)?;
+    let (cap, bytes) = fcm_stream_length(stream, wanted)?;
     within_length(FMT, cap)?;
+    // A frame takes 56 bytes in memory, and three bytes of a delta can stand for four million.
+    // A movie that long has input in it, or it is made to cost memory. Bytes behind its end are
+    // none.
+    if usize::try_from(fcm_frames_for(bytes)).is_ok_and(|most| cap > most) {
+        return Err(LegacyMovieError::Unsupported {
+            format: FMT,
+            reason: TOO_IDLE,
+        });
+    }
     let mut frames: Vec<FrameInput> = Vec::with_capacity(cap);
     // Running held state for P1/P2.
     let mut held = [Buttons::empty(); 2];
@@ -875,13 +902,84 @@ mod tests {
         let b = synth_fcm(0x02, 1000, &stream);
         let (movie, _) = import_fcm(&b, TEST_SHA).expect("fcm import");
         assert_eq!(movie.frames.len(), 1000);
-        // The longest one taken: an advance, and the record's own frame.
-        let [lo, mid, hi, ..] = (MAX_IMPORTED_FRAMES - 1).to_le_bytes();
-        let b = synth_fcm(0x02, 0, &[0xE0, lo, mid, hi]);
+        // The longest one taken: records of an advance and their own frame.
+        let longest = [0xA0, 0xFF].repeat(MAX_IMPORTED_FRAMES / 0x100);
+        let b = synth_fcm(0x02, 0, &longest);
         let (movie, _) = import_fcm(&b, TEST_SHA).expect("fcm import");
         assert_eq!(movie.frames.len(), MAX_IMPORTED_FRAMES);
-        let b = synth_fcm(0x02, 0, &[0xE0, lo, mid, hi, 0x80]);
+        let b = synth_fcm(0x02, 0, &[&longest[..], &[0x80]].concat());
         assert!(import_fcm(&b, TEST_SHA).is_err());
+    }
+
+    /// A few bytes cannot ask for the memory of a movie of the full length.
+    #[test]
+    fn fcm_of_a_few_bytes_and_many_hours_is_refused() {
+        let one_record = |frames: usize, count: u32| {
+            let [lo, mid, hi, ..] = (frames - 1).to_le_bytes();
+            import_fcm(&synth_fcm(0x02, count, &[0xE0, lo, mid, hi]), TEST_SHA)
+        };
+        for frames in [MAX_IMPORTED_FRAMES, 1 << 20, fcm_frames_for(5) as usize] {
+            for count in [0, u32::MAX, u32::try_from(frames).unwrap()] {
+                assert!(
+                    matches!(
+                        one_record(frames, count),
+                        Err(LegacyMovieError::Unsupported {
+                            reason: TOO_IDLE,
+                            ..
+                        })
+                    ),
+                    "{frames}, {count}"
+                );
+            }
+        }
+        // What stands behind a movie is no input in it.
+        let [lo, mid, hi, ..] = (MAX_IMPORTED_FRAMES - 1).to_le_bytes();
+        let padded = [&[0xE0, lo, mid, hi][..], &[0; 16_000]].concat();
+        assert!(fcm_frames_for(padded.len()) as usize > MAX_IMPORTED_FRAMES);
+        let count = u32::try_from(MAX_IMPORTED_FRAMES).unwrap();
+        assert!(matches!(
+            import_fcm(&synth_fcm(0x02, count, &padded), TEST_SHA),
+            Err(LegacyMovieError::Unsupported {
+                reason: TOO_IDLE,
+                ..
+            })
+        ));
+        // More than an hour without a button is taken, and a header that ends the movie.
+        let idle = fcm_frames_for(0) as usize;
+        let (movie, _) = one_record(idle, 0).unwrap();
+        assert_eq!(movie.frames.len(), idle);
+        let (movie, _) = one_record(MAX_IMPORTED_FRAMES, 60).unwrap();
+        assert_eq!(movie.frames.len(), 60);
+    }
+
+    /// The more bytes of input, the longer it may be, also where a `usize` has 32 bits, as in the
+    /// browser: there the product went past it at 1 MiB, and the movie was refused.
+    #[test]
+    fn a_large_fcm_may_be_long() {
+        let mut last = 0;
+        for bytes in [
+            0,
+            5,
+            1 << 10,
+            (1 << 20) - 1,
+            1 << 20,
+            3 << 20,
+            1 << 24,
+            usize::try_from(1u64 << 32).unwrap_or(usize::MAX),
+            usize::MAX,
+        ] {
+            let most: u32 = fcm_frames_for(bytes);
+            assert!(most >= last, "{bytes}");
+            last = most;
+        }
+        assert_eq!(fcm_frames_for(5), 263_424);
+        // A button pressed and let go, two records of two bytes, every 17 seconds.
+        assert!(fcm_frames_for(4 * 1000) >= FCM_IDLE_FRAMES + 1000 * 17 * 60);
+        assert!(fcm_frames_for(1 << 20) as usize > MAX_IMPORTED_FRAMES);
+        // A button in every other byte, for 1 MiB.
+        let busy = [0x20, 0x01].repeat(1 << 19);
+        let (movie, _) = import_fcm(&synth_fcm(0x02, 0, &busy), TEST_SHA).unwrap();
+        assert_eq!(movie.frames.len(), 1 << 20);
     }
 
     /// The formats with a byte per pad and frame have the same limit. The longest movie they

@@ -271,9 +271,7 @@ pub fn parse_nsf(bytes: &[u8]) -> Result<Nsf, MapperError> {
     }
     if len != 0 && len < prg.len() {
         let mandatory = bytes[0x05] >= 2 && bytes[0x7C] & NSF2_MANDATORY != 0;
-        if let Some(auth) = read_metadata(&prg[len..], mandatory)? {
-            names = auth;
-        }
+        read_metadata(&prg[len..], mandatory, &mut names)?;
         prg.truncate(len);
     }
     let [song_name, artist, copyright] = names;
@@ -394,29 +392,38 @@ fn nsfe_unreadable(tag: &[u8], body: &[u8]) -> Option<alloc::string::String> {
     }
 }
 
-/// The first three of an `auth` chunk's four NUL-terminated UTF-8 strings: game, artist,
-/// copyright. (The fourth is the ripper.)
-fn read_auth(body: &[u8]) -> [Box<str>; 3] {
-    let mut parts = body.split(|&b| b == 0);
-    core::array::from_fn(|_| {
-        alloc::string::String::from_utf8_lossy(parts.next().unwrap_or(&[]))
+/// Put the first three of an `auth` chunk's four NUL-terminated UTF-8 strings into `names`:
+/// game, artist, copyright. (The fourth is the ripper.) A string that is not there leaves the
+/// name it stands for as it is, so a chunk with the game alone does not take the artist of an
+/// NSF's header away (v3.8.4).
+fn read_auth(body: &[u8], names: &mut [Box<str>; 3]) {
+    // Nothing follows the last NUL, and what is cut off before its own is a string still.
+    let strings = body
+        .split_inclusive(|&b| b == 0)
+        .map(|s| s.strip_suffix(&[0]).unwrap_or(s));
+    for (name, string) in names.iter_mut().zip(strings) {
+        *name = alloc::string::String::from_utf8_lossy(string)
             .into_owned()
-            .into_boxed_str()
-    })
+            .into_boxed_str();
+    }
 }
 
 /// Read the `NSFe` chunks behind an NSF's program (`nesdev_wiki/NSF2.xhtml`, "Metadata";
-/// v3.8.4, they were skipped). Gives the `auth` names, which are longer than the header's.
+/// v3.8.4, they were skipped). The `auth` names, which may be longer, replace the header's in
+/// `names`.
 ///
 /// `mandatory` is bit 7 of `$7C`: "parsing the metadata becomes mandatory". A chunk with a
 /// capital letter that this player cannot read, or a list that ends inside a chunk, is then
 /// the reason not to play the file. Without the bit whatever cannot be read is passed over.
 /// `RATE` needs nothing: the header has the two speeds, and the chunk adds the Dendy's, on
 /// which no tune plays here.
-fn read_metadata(meta: &[u8], mandatory: bool) -> Result<Option<[Box<str>; 3]>, MapperError> {
+fn read_metadata(
+    meta: &[u8],
+    mandatory: bool,
+    names: &mut [Box<str>; 3],
+) -> Result<(), MapperError> {
     let cut =
         || MapperError::Invalid("the NSF's metadata, which it needs to play, is cut short".into());
-    let mut names = None;
     let mut rest = meta;
     while let Some((head, tail)) = rest.split_first_chunk::<8>() {
         let size = u32::from_le_bytes([head[0], head[1], head[2], head[3]]) as usize;
@@ -427,8 +434,8 @@ fn read_metadata(meta: &[u8], mandatory: bool) -> Result<Option<[Box<str>; 3]>, 
             break;
         };
         match &head[4..] {
-            b"NEND" => return Ok(names),
-            b"auth" => names = Some(read_auth(body)),
+            b"NEND" => return Ok(()),
+            b"auth" => read_auth(body, names),
             // "Chunks that are already part of the NSF format must not be included": the
             // header is what counts.
             b"RATE" | b"INFO" | b"DATA" | b"BANK" | b"NSF2" => {}
@@ -444,7 +451,7 @@ fn read_metadata(meta: &[u8], mandatory: bool) -> Result<Option<[Box<str>; 3]>, 
     if mandatory && !rest.is_empty() {
         return Err(cut());
     }
-    Ok(names)
+    Ok(())
 }
 
 /// Parse an extended `NSFE` (chunked) music file into the shared [`Nsf`].
@@ -480,11 +487,7 @@ fn parse_nsfe(bytes: &[u8]) -> Result<Nsf, MapperError> {
     let mut banks = None;
     let mut rate = [0u16; 2];
     let mut nsf2 = 0;
-    let (mut song_name, mut artist, mut copyright) = (
-        Box::<str>::default(),
-        Box::<str>::default(),
-        Box::<str>::default(),
-    );
+    let mut names: [Box<str>; 3] = Default::default();
 
     while pos + 8 <= bytes.len() {
         let size = u32::from_le_bytes([bytes[pos], bytes[pos + 1], bytes[pos + 2], bytes[pos + 3]])
@@ -521,9 +524,7 @@ fn parse_nsfe(bytes: &[u8]) -> Result<Nsf, MapperError> {
             }
             // The byte an NSF2 header has at $07C.
             b"NSF2" => nsf2 = body.first().copied().unwrap_or(0) & NSF2_FEATURES,
-            b"auth" => {
-                [song_name, artist, copyright] = read_auth(body);
-            }
+            b"auth" => read_auth(body, &mut names),
             _ => {
                 if let Some(why) = nsfe_unreadable(tag, body) {
                     return Err(inval(&why));
@@ -567,6 +568,7 @@ fn parse_nsfe(bytes: &[u8]) -> Result<Nsf, MapperError> {
         prg = image;
     }
 
+    let [song_name, artist, copyright] = names;
     Ok(Nsf {
         total_songs,
         starting_song,
@@ -1824,6 +1826,32 @@ mod tests {
             assert_eq!(names(&nsf), ["A game", "Somebody", "A year"].map(Box::from));
             assert_eq!(nsf.prg.len(), parse_nsf(&synth_nsf()).unwrap().prg.len());
         }
+        // Strings that are not there leave the header's; an empty one is there.
+        for (body, given) in [
+            (&b"A game\0"[..], 1),
+            (b"A game", 1),
+            (b"A game\0Somebody\0", 2),
+            (b"A game\0Somebody", 2),
+            (b"", 0),
+        ] {
+            let mut f = file(2, 0, &chunk(b"auth", body));
+            for (at, name) in [(0x0E, b"Title"), (0x2E, b"Maker"), (0x4E, b"Owner")] {
+                f[at..at + 5].copy_from_slice(name);
+            }
+            let mut want = ["Title", "Maker", "Owner"];
+            want[..given].copy_from_slice(&["A game", "Somebody"][..given]);
+            assert_eq!(
+                names(&parse_nsf(&f).unwrap()),
+                want.map(Box::from),
+                "{body:?}"
+            );
+        }
+        let mut f = file(2, 0, &chunk(b"auth", b"\0Somebody\0\0"));
+        for at in [0x0E, 0x2E, 0x4E] {
+            f[at..at + 5].copy_from_slice(b"Named");
+        }
+        let nsf = parse_nsf(&f).unwrap();
+        assert_eq!(names(&nsf), ["", "Somebody", ""].map(Box::from));
         // Unknown and mandatory, a VRC7 that is another chip, and a list cut short.
         let unknown = [auth, chunk(b"XTRA", &[1]), chunk(b"NEND", b"")].concat();
         let opll = chunk(b"VRC7", &[1]);

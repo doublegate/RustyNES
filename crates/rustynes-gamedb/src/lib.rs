@@ -601,10 +601,14 @@ pub fn apply_header_overrides(bytes: &mut [u8], entry: &GameDbEntry) -> bool {
     if bytes.len() < 16 || &bytes[0..4] != b"NES\x1A" {
         return false;
     }
-    // Numbers no header has room for correct nothing (v3.8.4; their low bits were written).
+    // Numbers no header has room for correct nothing (v3.8.4; their low bits were written). A
+    // submapper goes with its mapper: it says nothing about the board the header names.
+    let names_a_board = entry.mapper.is_none_or(|m| m <= MAX_MAPPER);
     let entry = &GameDbEntry {
-        mapper: entry.mapper.filter(|&m| m <= MAX_MAPPER),
-        submapper: entry.submapper.filter(|&s| s <= MAX_SUBMAPPER),
+        mapper: entry.mapper.filter(|_| names_a_board),
+        submapper: entry
+            .submapper
+            .filter(|&s| names_a_board && s <= MAX_SUBMAPPER),
         ..entry.clone()
     };
     let past_ines1 = entry.mapper.is_some_and(|m| m > 0xFF);
@@ -1442,6 +1446,13 @@ mod tests {
         };
         assert!(!apply_header_overrides(&mut bytes, &entry));
         assert_eq!(bytes, header);
+        // A submapper is one of its mapper, and does not go to the image's own without it.
+        let entry = GameDbEntry {
+            submapper: Some(3),
+            ..entry
+        };
+        assert!(!apply_header_overrides(&mut bytes, &entry));
+        assert_eq!(bytes, header);
     }
 
     #[test]
@@ -1520,6 +1531,34 @@ mod tests {
                 rustynes_core::Region::Pal,
                 "mapper {mapper}: the PAL row must reach the core"
             );
+        }
+    }
+
+    /// A correction writes an MMC5's iNES 1.0 header as NES 2.0, with 8 KiB of RAM: the save of all 64 KiB loads as before, also after a
+    /// power cycle, which reads the image again (v3.8.4).
+    #[test]
+    fn a_corrected_mmc5_still_takes_a_save_of_all_its_ram() {
+        let correct = |rom: &mut Vec<u8>, entry: &GameDbEntry| {
+            assert!(apply_header_overrides(rom, entry));
+            assert!(!apply_header_overrides(rom, entry), "once is enough");
+            assert_eq!(rom[7] & 0x0C, 0x08, "NES 2.0 now");
+        };
+        let sub = GameDbEntry {
+            region: None,
+            submapper: Some(1),
+            ..region_entry(Region::Ntsc)
+        };
+        for entry in [region_entry(Region::Pal), region_entry(Region::Dendy), sub] {
+            let mut rom = ines1_rom(5, 2, 1);
+            rom[6] |= 0x02;
+            correct(&mut rom, &entry);
+            let mut nes = rustynes_core::Nes::from_rom(&rom).expect("parses");
+            assert_eq!(nes.save_data().len(), 0x2000);
+            let save = vec![0x42u8; 0x1_0000];
+            assert!(nes.load_save_data(&save), "{entry:?}");
+            nes.power_cycle();
+            assert!(nes.save_data() == save);
+            assert!(nes.load_save_data(&save[..0x2000]));
         }
     }
 

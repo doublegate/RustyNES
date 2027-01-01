@@ -1167,6 +1167,11 @@ jobs:
       # is compiled per build).
       - name: clippy (wasm-winit — default, unified winit/wgpu/egui)
         run: cargo clippy -p rustynes-frontend --target wasm32-unknown-unknown --lib --bins -- -D warnings
+      # The one 32-bit target with a standard library: a test whose numbers need 64 bits does
+      # not compile here. Built, not checked: the compiler finds such a constant only when it
+      # generates code (v3.8.4).
+      - name: the core's tests build where usize has 32 bits
+        run: cargo build --tests -p rustynes-core --target wasm32-unknown-unknown
       # The core's own wasm benchmark lives outside the workspace, so nothing else
       # notices when the core's API moves away from it (v3.8.2,
       # `T-WASM-CORE-BENCH-FOLLOWUPS`). Built without wasm-opt and run once: the

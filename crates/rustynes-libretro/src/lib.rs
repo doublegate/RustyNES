@@ -974,7 +974,12 @@ fn apply_vs_database(nes: &mut Nes) {
 /// content RetroArch read from disk, not these bytes, and its NES hash leaves
 /// the header out anyway; the identity the core reports for its own saves
 /// (`Nes::rom_sha256`) excludes the header too, so no correction renames one.
+///
+/// An MMC5 with a battery saves all of its RAM here if the header that came with it does not
+/// say how much there is ([`save_all_ram`]).
 fn build_cartridge(rom: &mut [u8]) -> Result<Emu, rustynes_core::rustynes_mappers::RomError> {
+    // Asked before the correction, which may write the header as NES 2.0.
+    let ines1 = rom.starts_with(b"NES\x1A") && rom.get(7).is_some_and(|b| b & 0x0C != 0x08);
     let crc = rustynes_gamedb::correct_rom(rom);
     let mut emu = Emu::from_rom(rom)?;
     if let Some(crc) = crc {
@@ -988,7 +993,28 @@ fn build_cartridge(rom: &mut [u8]) -> Result<Emu, rustynes_core::rustynes_mapper
             }
         }
     }
+    if let Emu::Single(nes) = &mut emu
+        && ines1
+    {
+        save_all_ram(nes);
+    }
     Ok(emu)
+}
+
+/// Make `nes` save all 64 KiB of an MMC5's RAM from the start, where its header is iNES 1.0 and
+/// so does not say how much there is (v3.8.4). Every other board is left as it is.
+///
+/// The other hosts read the save file, and its length tells them (`docs/mappers.md`). A frontend
+/// copies a `.srm` into the room it is shown, as much as fits, and never says how long the file
+/// was. With 8 KiB of room the 64 KiB of this project's `MiSTer` core lost seven banks. With 64
+/// every file arrives whole, a shorter one with zeros behind it, which is what the RAM holds when
+/// it is switched on; and the size is the same whenever it is asked for.
+fn save_all_ram(nes: &mut Nes) {
+    const ALL: usize = 0x1_0000;
+    if nes.has_battery() && nes.save_data().len() < ALL && nes.accepts_save_len(ALL) {
+        let taken = nes.load_save_data(&vec![0; ALL]);
+        debug_assert!(taken, "a length it accepts");
+    }
 }
 
 /// The database step of [`apply_vs_database`], split out so a test can hand
