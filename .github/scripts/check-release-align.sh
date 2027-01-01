@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # v3.7.5: guard the x86-64 release code alignment (docs/performance.md,
-# "v3.7.5 release code alignment"). The flags live only in release.yml,
-# pgo.yml and ci.yml's `bench` job, and a common pull request starts none of them, so without this check
+# "v3.7.5 release code alignment"). The flags live only in release.yml and
+# pgo.yml, and neither workflow runs on a pull request, so without this check
 # a toolchain bump that drops or renames either LLVM-internal option would
 # pass CI and fail only when a release is cut, and the copies of the flag
 # string could drift apart unnoticed. Checks:

@@ -53,7 +53,7 @@ install() {
   tar -xzf "$archive" -C "$to" --strip-components=1 "${@/#/$top/}"
 }
 
-[[ ! -e "$cache" && ! -L "$cache" ]] || { echo "::error::$cache is there already"; exit 1; }
+[[ ! -e "$cache" ]] || { echo "::error::$cache is there already"; exit 1; }
 v="$(pinned wasm_bindgen)"
 name="wasm-bindgen-$v-x86_64-unknown-linux-musl"
 install "$name" "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/$v/$name.tar.gz" \

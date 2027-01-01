@@ -249,7 +249,7 @@ class NotAllowed(ValueError):
 
 
 def check_allowed(url: str) -> None:
-    """Raise ``NotAllowed`` for an address `robots.txt` does not allow.
+    """Raise ``ValueError`` for an address `robots.txt` does not allow.
 
     Only page addresses are ever needed, so this is an allowlist: https,
     one of the known wikis, and a path under ``/wiki/``.
