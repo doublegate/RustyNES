@@ -344,6 +344,14 @@ impl VsDualSystem {
         }
     }
 
+    /// [`Nes::settle_light_guns`] for both consoles: ports 0 and 1 are the main console's,
+    /// 2 and 3 the sub console's, as in [`Self::set_buttons`]. v3.8.4.
+    pub fn settle_light_guns(&mut self, held: [bool; 4]) {
+        let [main_1, main_2, sub_1, sub_2] = held;
+        self.main_mut().settle_light_guns([main_1, main_2]);
+        self.sub_mut().settle_light_guns([sub_1, sub_2]);
+    }
+
     /// Coin routing (Mesen2 `VsControlManager`): acceptors 0/1 latch on the
     /// MAIN console, 2/3 on the SUB console.
     pub const fn insert_coin(&mut self, acceptor: u8) {

@@ -376,6 +376,11 @@ impl MovieUi {
             // machine, so this cannot fail.
             let restored = pb.player_options.restore_after_playback(nes);
             debug_assert!(restored.is_ok(), "player options re-apply");
+            // v3.8.4: the movie's devices go with it; the player's are connected as the
+            // next frame is latched.
+            for port in 0..2 {
+                nes.set_expansion_device(port, None);
+            }
         }
     }
 

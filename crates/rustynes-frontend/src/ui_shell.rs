@@ -514,7 +514,10 @@ impl UiShell {
         let Some(text) = text else {
             return;
         };
-        let old = self.status_message.take().filter(|m| !m.is_expired());
+        let old = self
+            .status_message
+            .take()
+            .filter(|m| !m.is_expired() && !m.text.is_empty());
         self.status_message = Some(match old {
             Some(old) => {
                 let stop = if old.text.ends_with(['.', '!', '?']) {

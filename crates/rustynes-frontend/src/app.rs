@@ -593,7 +593,7 @@ fn configure_console_with_palette(
     nes.set_console_model(console_model_for(config));
     nes.set_custom_palette(palette);
     #[cfg(not(target_arch = "wasm32"))]
-    attach_expansion_device(config.input.expansion_device, nes, false);
+    attach_expansion_device(config.input.expansion_device, nes);
 }
 
 /// v2.1.7 P5 — the opt-in PPU hardware-revision and power-on knobs from
@@ -722,20 +722,18 @@ fn palette_for_config(config: &crate::config::Config) -> Option<[[u8; 3]; 64]> {
 /// v2.1.0 — attach `device` on the player-2 port of `nes`, or detach it
 /// (`None` returns the port to the standard controller). The body of
 /// `App::sync_expansion_device`, split out (v2.9.8) so [`configure_console`]
-/// can attach the device to a console before it is installed. While a movie is `playing`,
-/// port 1 of a Vs. System is the movie's (v3.8.4).
+/// can attach the device to a console before it is installed.
 #[cfg(not(target_arch = "wasm32"))]
-fn attach_expansion_device(device: crate::config::ExpansionDevice, nes: &mut Nes, playing: bool) {
+fn attach_expansion_device(device: crate::config::ExpansionDevice, nes: &mut Nes) {
     use crate::config::ExpansionDevice;
     let device = crate::emu::device_for(device, nes);
-    let movies = playing && nes.is_vs_system();
     // Two devices are on port 1 ($4016): the Network Controller (v3.7.4) and the
     // Vs. System's gun (v3.8.4). Every other choice leaves that port to the standard
     // pad, and these two leave port 2 to it. Clearing an empty port is a no-op, so
     // the earlier devices attach exactly as before.
     if device == ExpansionDevice::NetworkController {
         nes.set_expansion_device(1, None);
-    } else if !movies {
+    } else {
         nes.set_expansion_device(0, None);
     }
     match device {
@@ -743,9 +741,7 @@ fn attach_expansion_device(device: crate::config::ExpansionDevice, nes: &mut Nes
         ExpansionDevice::Zapper => {
             // v3.8.4: a Vs. System's gun is on port 1, and port 2 keeps its stick.
             nes.set_expansion_device(1, None);
-            if !movies {
-                nes.set_light_gun(u16::MAX, u16::MAX, false);
-            }
+            nes.set_light_gun(u16::MAX, u16::MAX, false);
         }
         ExpansionDevice::Vaus => {
             nes.set_paddle(1, 0x80, false);
@@ -811,22 +807,28 @@ fn on_ports(ports: [Option<InputDevice>; 2]) -> [crate::config::ExpansionDevice;
 
 /// v3.8.4 — what the player of a Vs. System game is told as it opens: that its protection
 /// is missing, and that it is played with the light gun, which this program connects by
-/// itself where it has one ([`crate::emu::device_for`]).
-pub(crate) fn vs_notice(nes: &Nes, chosen: crate::config::ExpansionDevice) -> Option<String> {
+/// itself where it has one ([`crate::emu::device_for`]). A cabinet of two consoles has none.
+pub(crate) fn vs_notice(
+    nes: &Nes,
+    chosen: crate::config::ExpansionDevice,
+    two_consoles: bool,
+) -> Option<String> {
     let protection = nes
         .vs_protection_notice()
         .map(|_| crate::t!(StatusVsProtectionMissing).to_owned());
     let gun = nes.wants_vs_zapper().then(|| {
         #[cfg(not(target_arch = "wasm32"))]
-        if crate::emu::device_for(chosen, nes) == crate::config::ExpansionDevice::Zapper {
+        if !two_consoles
+            && crate::emu::device_for(chosen, nes) == crate::config::ExpansionDevice::Zapper
+        {
             return crate::t!(StatusVsGunConnected).to_owned();
         }
         #[cfg(target_arch = "wasm32")]
-        let _ = chosen;
+        let _ = (chosen, two_consoles);
         crate::t!(StatusVsGunMissing).to_owned()
     });
     match (protection, gun) {
-        (Some(a), Some(b)) => Some(format!("{a}. {b}")),
+        (Some(a), Some(b)) => Some(format!("{a} {b}")),
         (a, b) => a.or(b),
     }
 }
@@ -2733,7 +2735,7 @@ impl App {
         // reach both too (`EmuCore::for_each_console`).
         configure_console(&self.config, &mut nes);
         let rhythm_notice = self.install_rhythm_rom(&mut nes);
-        let vs_notice = vs_notice(&nes, self.config.input.expansion_device);
+        let vs_notice = self.vs_notice(&nes, dual_cabinet.is_some());
         #[cfg(not(target_arch = "wasm32"))]
         let raw_cheats = if dual_cabinet.is_none() {
             Some(self.load_rom_cheats(&mut nes, fds_key))
@@ -2946,10 +2948,10 @@ impl App {
             }
             (None, None) => crate::ui_shell::StatusMessage::success(loaded),
         });
-        self.ui.also_say(vs_notice);
         // After the "Loaded" status, so a failed save's error replaces it
-        // (#719 review).
+        // (#719 review), and before the Vs. notice, which is added to either.
         self.save_config_or_warn();
+        self.ui.also_say(vs_notice);
         eprintln!("rustynes: loaded {}", path.display());
     }
 
@@ -5940,9 +5942,11 @@ impl App {
         }
         let device = self.config.input.expansion_device;
         let mut guard = self.emu.lock();
-        let playing = guard.movie.is_playing();
+        if guard.movie.is_playing() {
+            return; // its devices are its own; the player's come with the next live frame
+        }
         if let Some(nes) = guard.nes.as_mut() {
-            attach_expansion_device(device, nes, playing);
+            attach_expansion_device(device, nes);
         }
     }
 
@@ -8969,6 +8973,11 @@ impl App {
             Ok(None) => Some(crate::t!(StatusEpsmNoRhythmWeb).to_owned()),
             Err(why) => Some(crate::tf!(StatusEpsmRhythmUnusable, why)),
         }
+    }
+
+    /// [`vs_notice`] for the device the player chose.
+    fn vs_notice(&self, nes: &Nes, two_consoles: bool) -> Option<String> {
+        vs_notice(nes, self.config.input.expansion_device, two_consoles)
     }
 
     /// v3.7.5 — give `nes` the user's rhythm ROM if it has an EPSM. Returns the
@@ -12456,8 +12465,10 @@ impl App {
         // its cabinet in `install_nes_wasm`, from the same decision.
         #[cfg(not(target_arch = "wasm32"))]
         let dual_cabinet = self.cabinet_for_image(&nes, &self.rom_bytes, sample_rate);
+        // The browser has no light gun for one console either, so what is said of it below is
+        // the same for two.
         #[cfg(target_arch = "wasm32")]
-        let _ = sample_rate;
+        let (dual_cabinet, _) = (None::<()>, sample_rate);
         if let Some((max_bytes, keyframe_period)) = rewind_budget(&self.config) {
             nes.enable_rewind_with(max_bytes, keyframe_period);
         }
@@ -12494,7 +12505,7 @@ impl App {
             self.ui.add_status(StatusMessage::info(notice));
         }
         // Said at the end: what comes until then may set the line anew.
-        let vs_notice = vs_notice(&nes, self.config.input.expansion_device);
+        let vs_notice = self.vs_notice(&nes, dual_cabinet.is_some());
         // A cabinet's consoles carry no cheats, as on the menu load path.
         #[cfg(not(target_arch = "wasm32"))]
         let raw_cheats = if dual_cabinet.is_none() {

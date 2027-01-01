@@ -309,8 +309,11 @@ fn load_rom_bytes(bytes: Vec<u8>) {
                 None => None,
             };
             // v3.8.4: this embed has no mouse input, so a gun game cannot be played.
-            if let Some(notice) = crate::app::vs_notice(&nes, crate::config::ExpansionDevice::None)
-            {
+            if let Some(notice) = crate::app::vs_notice(
+                &nes,
+                crate::config::ExpansionDevice::None,
+                cabinet.is_some(),
+            ) {
                 log(&notice);
             }
             let dual_mode = cabinet.is_some();
@@ -532,12 +535,16 @@ fn start_raf_loop(canvas: &HtmlCanvasElement) -> Result<(), JsValue> {
                     // embed maps the keyboard solely to player 1).
                     nes.set_buttons(touch_port, touch_buttons);
                 }
-                if power_pad_active {
-                    nes.set_power_pad(1, power_pad);
-                }
-                // v3.8.4: there is no light gun here, but a state may bring one.
+                // The devices of live play. There is no light gun here, but a state or a
+                // movie may bring one (v3.8.4). A movie that plays has its own.
+                let live = |nes: &mut Nes| {
+                    nes.settle_light_guns([false; 2]);
+                    if power_pad_active {
+                        nes.set_power_pad(1, power_pad);
+                    }
+                };
                 if !emu.movie.is_playing() {
-                    nes.unplug_vs_zapper();
+                    live(nes);
                 }
                 // v1.4.0 E1 — fold in the TAS movie hook at the SAME
                 // single-latch site (after `set_buttons`, before `run_frame`),
@@ -549,6 +556,7 @@ fn start_raf_loop(canvas: &HtmlCanvasElement) -> Result<(), JsValue> {
                 if !emu.movie.before_frame(nes) {
                     emu.movie.stop_playback(Some(nes));
                     log("movie playback finished");
+                    live(nes); // the frame that runs now is the player's
                 }
                 nes.run_frame();
                 // The framebuffer is RGBA8 256x240 — byte-identical

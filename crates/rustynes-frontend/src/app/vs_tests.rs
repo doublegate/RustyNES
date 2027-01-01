@@ -132,6 +132,98 @@ fn the_mouse_is_the_gun() {
     }
 }
 
+/// A game opened from the menu has its settings saved, for the list of recent games. That
+/// this failed stands first and in red, and the notice is added to it.
+#[test]
+fn the_notice_stands_beside_settings_that_could_not_be_saved() {
+    let (mut app, dir) = opened(0, ExpansionDevice::None);
+    let blocker = dir.path().join("not-a-dir");
+    std::fs::write(&blocker, b"x").unwrap();
+    app.config_path = Some(blocker.join("config.toml"));
+    app.load_rom_at(&dir.path().join("game.nes"), 0);
+    let line = app.ui.status_message.as_ref().unwrap();
+    assert!(line.is_error(), "{}", line.text);
+    assert!(
+        line.text.ends_with(crate::t!(StatusVsGunConnected)),
+        "{}",
+        line.text
+    );
+}
+
+/// The first frame after a movie's last is the player's, in a turn of several frames too,
+/// between which nothing is latched: the pads and the gun are theirs, not the movie's last.
+#[test]
+fn the_first_frame_after_a_movie_is_the_players() {
+    use rustynes_core::{Buttons, FrameInput};
+    for (chosen, gun_stays) in [
+        (ExpansionDevice::None, true),
+        (ExpansionDevice::Vaus, false),
+    ] {
+        let (app, _dir) = opened(0, chosen);
+        let inputs = app.frame_inputs();
+        let mut emu = app.emu.lock();
+        let crate::emu::EmuCore { movie, nes, .. } = &mut *emu;
+        let nes = nes.as_mut().unwrap();
+        movie.start_recording_power_on(nes, false);
+        let mut recorded = movie.finish_recording().unwrap();
+        nes.set_expansion_device(1, None);
+        nes.set_light_gun(128, 112, true);
+        let mut input = FrameInput::new(Buttons::A, Buttons::B);
+        input.extra = Some(rustynes_core::ExtraInput::capture(nes));
+        recorded.frames = vec![input; 2];
+        movie.start_playback(nes, recorded).unwrap();
+        emu.latch(&inputs);
+        let mut sinks = crate::emu::FrameSinks {
+            audio: None,
+            #[cfg(feature = "retroachievements")]
+            ra: None,
+        };
+        for _ in 0..3 {
+            emu.produce_one_frame(&inputs, &mut sinks);
+        }
+        assert!(!emu.movie.is_playing());
+        let nes = emu.nes.as_ref().unwrap();
+        let held = rustynes_core::FrameInput::held_on(nes);
+        assert_eq!((held.p1, held.p2), (Buttons::empty(), Buttons::empty()));
+        let gun = format!("{:?}", nes.expansion_device(0));
+        assert!(!gun.contains("trigger: true"), "{chosen:?}: {gun}");
+        drop(emu);
+        assert_eq!(ports(&app), (gun_stays, !gun_stays), "{chosen:?}");
+    }
+}
+
+/// Two consoles have no gun here: neither gets one, from the settings, the header or a
+/// state, so that the pads of players 1 and 3 work, and the player is told.
+#[test]
+fn a_cabinet_of_two_consoles_has_no_gun() {
+    for chosen in [ExpansionDevice::None, ExpansionDevice::Zapper] {
+        let (app, _dir) = opened(5, chosen);
+        assert!(
+            said(&app).contains(crate::t!(StatusVsGunMissing)),
+            "{}",
+            said(&app)
+        );
+        let guns = |app: &App| {
+            let emu = app.emu.lock();
+            let dual = emu.dual.as_ref().expect("a cabinet");
+            [dual.main(), dual.sub()].map(|nes| nes.expansion_device(0).is_some())
+        };
+        app.latch_input();
+        assert_eq!(guns(&app), [false; 2], "{chosen:?}");
+        {
+            let mut emu = app.emu.lock();
+            let dual = emu.dual.as_mut().unwrap();
+            dual.main_mut().set_light_gun(1, 2, true);
+            dual.sub_mut().set_light_gun(1, 2, true);
+            let state = dual.snapshot();
+            dual.restore(&state).unwrap();
+        }
+        assert_eq!(guns(&app), [true; 2]);
+        app.latch_input();
+        assert_eq!(guns(&app), [false; 2], "{chosen:?}, from a state");
+    }
+}
+
 /// The replay window and the input display name what is plugged in: a movie takes the
 /// chosen device off and brings its own.
 #[test]
@@ -210,7 +302,11 @@ fn a_states_gun_does_not_stay_where_none_is_chosen() {
 #[test]
 fn a_movie_plays_with_its_own_devices() {
     use rustynes_core::{Buttons, FrameInput};
-    for chosen in [ExpansionDevice::None, ExpansionDevice::Zapper] {
+    for chosen in [
+        ExpansionDevice::None,
+        ExpansionDevice::Zapper,
+        ExpansionDevice::NetworkController,
+    ] {
         for with_gun in [false, true] {
             let (app, _dir) = opened(0, chosen);
             app.latch_input();
@@ -255,7 +351,8 @@ fn a_movie_plays_with_its_own_devices() {
             movie.stop_playback(nes.as_mut());
             drop(emu);
             app.latch_input();
-            assert!(ports(&app).0, "the player's own again");
+            let own = chosen != ExpansionDevice::NetworkController;
+            assert_eq!(ports(&app).0, own, "the player's own again");
         }
     }
 }

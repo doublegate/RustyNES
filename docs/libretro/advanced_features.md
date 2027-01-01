@@ -161,6 +161,8 @@ Per `docs/guides/cheat-codes.md` in `libretro/docs`, RetroArch has two independe
 * **Messages for Vs. System games** (v3.8.4, `vs_notice`). With the first frame
   the core shows, by `SET_MESSAGE`, that a game's copy protection is missing, and
   that a game is played with the light gun when no port is one.
-  A message that waits already is shown before it, not replaced by it.
+  A message already waiting is shown first. The ports are judged at that frame,
+  since the frontend sets their saved devices after the game is loaded. A cabinet
+  with two consoles has no light gun here, and the message says so.
 * **One read per pad.** Input is polled once per frame (by `rust-libretro`,
   before `on_run`) and each pad is read as one bitmask.

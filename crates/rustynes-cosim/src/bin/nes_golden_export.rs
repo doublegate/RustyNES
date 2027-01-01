@@ -2335,6 +2335,18 @@ mod device_tests {
             cabinet.nes().expansion_device(0),
             Some(rustynes_core::InputDevice::Zapper(z)) if z.is_vs()
         ));
+        // With the cabinet's switches and coins, as a game with the gun is exported.
+        let with_panel = DeviceArgs {
+            vs: parse_vs_spec("a5:2:1:a"),
+            ..gun.clone()
+        };
+        assert_eq!(device_error(&args(with_panel.clone())), None);
+        let mut cabinet = rustynes_cosim::Oracle::new(rom, 0).expect("the ROM loads");
+        apply_devices(&mut cabinet, &with_panel).expect("both");
+        let nes = cabinet.nes();
+        assert_eq!((nes.vs_dip(), nes.vs_coin(), nes.vs_service()), (0xA5, 2, true));
+        assert!(nes.expansion_device(0).is_some());
+
         let home = include_bytes!("../../../../tests/roms/nestest/nestest.nes");
         let mut home = rustynes_cosim::Oracle::new(home, 0).expect("the ROM loads");
         let refused = apply_devices(&mut home, &gun).expect_err("no cabinet");

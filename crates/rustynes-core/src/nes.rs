@@ -2063,7 +2063,7 @@ impl Nes {
                 | Type::DualSystemRaidOnBungelingBay,
             ) => Some(
                 "This Vs. System game checks for a copy protection that RustyNES does not have. \
-                 It may not start, or may stop later",
+                 It may not start, or may stop later.",
             ),
             _ => None,
         }
@@ -2518,14 +2518,35 @@ impl Nes {
         }
     }
 
-    /// Take the Vs. System's gun off `$4016`, if it is there, which gives the port back to
-    /// the pad. No other device is touched. v3.8.4.
+    /// Leave only the light guns that somebody holds. `held` says which of the console's two
+    /// ports the host has a gun for. v3.8.4.
     ///
-    /// A save state brings the gun it was made with, and a movie its own. A host calls this
-    /// before a frame of live play in which no player holds one.
-    pub fn unplug_vs_zapper(&mut self) {
-        if matches!(self.expansion_device(0), Some(InputDevice::Zapper(gun)) if gun.is_vs()) {
-            self.set_expansion_device(0, None);
+    /// A gun stands where a pad is read, so one that nobody holds costs a player the pad, and
+    /// a save state or a movie brings the guns it was made with. The rule is here so that all
+    /// hosts have the same one:
+    ///
+    /// - in a Vs. System only the cabinet's own gun stays, on `$4016`, if the host has one on
+    ///   either port. An NES Zapper, which states of v3.8.3 and older may have there, goes;
+    /// - elsewhere an NES Zapper stays on a port that is held, and the cabinet's gun goes.
+    ///
+    /// No other device is touched, and a gun that stays keeps its state; the host then aims
+    /// it ([`Self::set_light_gun`], [`Self::set_zapper`]), which also connects one that is
+    /// not there. To be called before a frame of live play, so after a state, a movie's end,
+    /// a reset and a change of device alike. **Not while a movie plays**: its devices are its
+    /// own. Two consoles: [`crate::VsDualSystem::settle_light_guns`].
+    pub fn settle_light_guns(&mut self, held: [bool; 2]) {
+        let cabinet = self.is_vs_system();
+        for (port, held_here) in held.into_iter().enumerate() {
+            let stays = match self.expansion_device(port) {
+                Some(InputDevice::Zapper(gun)) if cabinet => {
+                    port == 0 && gun.is_vs() && (held[0] || held[1])
+                }
+                Some(InputDevice::Zapper(gun)) => !gun.is_vs() && held_here,
+                _ => true,
+            };
+            if !stays {
+                self.set_expansion_device(port, None);
+            }
         }
     }
 
@@ -5114,6 +5135,34 @@ mod tests {
         assert_eq!(nes.bus_mut().raw_cpu_read(0x4016) & 0x04, 0x04);
         nes.set_vs_service(false);
         assert_eq!(nes.bus_mut().raw_cpu_read(0x4016) & 0x04, 0x00);
+    }
+
+    /// v3.8.4: the gun is bit 0 of `$4016`. The cabinet's own lines beside it, service, two
+    /// DIP switches and two coins, read as without it.
+    #[test]
+    fn the_vs_gun_leaves_the_cabinets_other_lines() {
+        let rom = synth_vs_nrom(0x0);
+        for dip in 0..4 {
+            for service in [false, true] {
+                for coins in 0..4 {
+                    let read = |gun: bool| {
+                        let mut nes = Nes::from_rom(&rom).unwrap();
+                        nes.set_vs_dip(dip);
+                        nes.set_vs_service(service);
+                        for acceptor in (0..2).filter(|a| coins >> a & 1 != 0) {
+                            nes.insert_coin(acceptor);
+                        }
+                        if gun {
+                            nes.set_light_gun(0, 0, true);
+                        }
+                        nes.bus_mut().raw_cpu_read(0x4016)
+                    };
+                    let lines = u8::from(service) << 2 | dip << 3 | coins << 5;
+                    assert_eq!(read(true) & 0x7C, lines, "{dip} {service} {coins}");
+                    assert_eq!(read(true) >> 1, read(false) >> 1);
+                }
+            }
+        }
     }
 
     #[test]

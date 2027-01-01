@@ -3429,7 +3429,14 @@ fn a_vs_gun_game_is_played_through_the_frontends_light_gun() {
     let said = &shown()[before..];
     assert!(said.len() == 1 && said[0].contains("light gun"), "{said:?}");
 
+    // The frontend gives the ports their saved devices after the game is loaded.
+    unload();
+    let before = shown().len();
+    assert!(load(GUN, true));
     set_port(1, RETRO_DEVICE_LIGHTGUN);
+    run_frame();
+    assert_eq!(shown().len(), before, "a port is one by the first frame");
+
     KEEP_FRAME.store(true, SeqCst);
     // The ROM shows what it read as squares; the eighth is at row 3, column 15.
     let eighth = |pulled: bool| {

@@ -651,7 +651,7 @@ pub struct FrameInputs {
 }
 
 /// v3.7.4 (review on #739) — the Network Controller is on port 1, as only the Vs.
-/// System's gun is besides ([`Nes::unplug_vs_zapper`]). Leaving it, a stale one is unplugged from port 1; choosing it,
+/// System's gun is besides. Leaving it, a stale one is unplugged from port 1; choosing it,
 /// whatever is on port 2 is unplugged. Every other device is set on port 2
 /// by the caller, so with no Network Controller anywhere this is a no-op.
 #[cfg(not(target_arch = "wasm32"))]
@@ -717,6 +717,97 @@ fn drive_hori_track(nes: &mut Nes, inputs: &FrameInputs) {
         pad |= Buttons::B.bits();
     }
     nes.set_hori_track(1, pad, axis(dx.saturating_neg()), axis(dy), false, false);
+}
+
+/// The buttons and the microphone that are held now, for a frame of live play.
+///
+/// v1.1.0 beta.1 (T-110-B2) — turbo/autofire is gated here, keyed on the emulated frame, so
+/// the strobe is reproducible under rollback / TAS and the latched bits are exactly what a
+/// real turbo pad would emit.
+fn latch_pads(nes: &mut Nes, inputs: &FrameInputs) {
+    let frame = nes.frame();
+    let turbo = |b| apply_turbo(b, frame, inputs.turbo_mask, inputs.turbo_period);
+    nes.set_buttons(0, turbo(inputs.buttons[0]));
+    nes.set_buttons(1, turbo(inputs.buttons[1]));
+    if inputs.four_score {
+        nes.set_buttons(2, turbo(inputs.buttons[2]));
+        nes.set_buttons(3, turbo(inputs.buttons[3]));
+    }
+    // v2.2.0 "Capstone" — Famicom microphone ($4016 bit 2). Latched at the SAME point as
+    // the buttons; byte-identical when released.
+    nes.set_microphone(inputs.microphone);
+}
+
+/// The devices the player holds, for a frame of live play, split out of
+/// [`EmuCore::latch`] in v3.8.4: a light gun that nobody holds goes
+/// ([`Nes::settle_light_guns`]), and the chosen device is connected and moved.
+fn drive_devices(nes: &mut Nes, inputs: &FrameInputs) {
+    // v2.1.0 — feed the mouse into any attached non-standard device
+    // on the player-2 port ($4017). Native-only (mouse input source).
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let (nx, ny) = inputs.mouse_nes;
+        let device = device_for(inputs.expansion, nes);
+        nes.settle_light_guns([false, device == ExpansionDevice::Zapper]);
+        settle_network_controller_port(nes, inputs.expansion);
+        match device {
+            ExpansionDevice::None => {}
+            ExpansionDevice::Zapper => {
+                nes.set_light_gun(nx, ny, inputs.mouse_pressed);
+            }
+            ExpansionDevice::Vaus => {
+                #[allow(clippy::cast_possible_truncation)]
+                let pos = if nx == u16::MAX {
+                    0x80
+                } else {
+                    nx.min(255) as u8
+                };
+                nes.set_paddle(1, pos, inputs.mouse_pressed);
+            }
+            ExpansionDevice::PowerPad => {
+                nes.set_power_pad(1, inputs.power_pad);
+            }
+            ExpansionDevice::SnesMouse => drive_snes_mouse(nes, inputs),
+            ExpansionDevice::FamilyKeyboard => {
+                nes.set_family_keyboard(1, inputs.family_keyboard);
+            }
+            ExpansionDevice::FamilyTrainer => {
+                nes.set_family_trainer(1, inputs.power_pad);
+            }
+            ExpansionDevice::SuborKeyboard => {
+                nes.set_subor_keyboard(1, inputs.family_keyboard);
+            }
+            ExpansionDevice::KonamiHyperShot => {
+                nes.set_konami_hyper_shot(1, inputs.konami_hyper_shot);
+            }
+            ExpansionDevice::BandaiHyperShot => {
+                nes.set_bandai_hyper_shot(1, inputs.bandai_hyper_shot);
+            }
+            ExpansionDevice::HoriTrack => drive_hori_track(nes, inputs),
+            // v3.7.4 (IN-4): port 1 ($4016), beside the P1 pad.
+            ExpansionDevice::NetworkController => {
+                let report =
+                    u32::from(inputs.buttons[0].bits()) | (u32::from(inputs.network_keys) << 8);
+                nes.set_network_controller(0, report);
+            }
+        }
+    }
+    // v1.2.0 Workstream F2 — Power Pad on wasm. The native expansion
+    // block above is gated out on wasm (it needs the cursor / mouse
+    // fields, which don't exist there); the Power Pad only needs the
+    // non-gated `power_pad` u16 mask, so feed it here at the SAME
+    // late-latch point. `set_power_pad` self-attaches the mat on port
+    // 1; the `power_pad_active` gate keeps the no-Power-Pad path
+    // byte-identical (the arm is a no-op when the touch UI has not
+    // selected the device).
+    //
+    // v3.8.4: the browser has no light gun.
+    #[cfg(target_arch = "wasm32")]
+    nes.settle_light_guns([false; 2]);
+    #[cfg(target_arch = "wasm32")]
+    if inputs.power_pad_active {
+        nes.set_power_pad(1, inputs.power_pad);
+    }
 }
 
 /// v1.1.0 beta.1 (T-110-B2) — apply turbo/autofire to one port's buttons.
@@ -1997,23 +2088,13 @@ impl EmuCore {
             for (port, &b) in inputs.buttons.iter().enumerate() {
                 dual.set_buttons(port, turbo(b));
             }
+            // v3.8.4: no gun is driven here, so neither console keeps one that the settings,
+            // the header or a state connected.
+            dual.settle_light_guns([false; 4]);
             return;
         }
         if let Some(nes) = self.nes.as_mut() {
-            // v1.1.0 beta.1 (T-110-B2) — gate turbo/autofire here, keyed on the
-            // emulated frame, so the strobe is reproducible under rollback / TAS
-            // and the latched bits are exactly what a real turbo pad would emit.
-            let frame = nes.frame();
-            let turbo = |b| apply_turbo(b, frame, inputs.turbo_mask, inputs.turbo_period);
-            nes.set_buttons(0, turbo(inputs.buttons[0]));
-            nes.set_buttons(1, turbo(inputs.buttons[1]));
-            if inputs.four_score {
-                nes.set_buttons(2, turbo(inputs.buttons[2]));
-                nes.set_buttons(3, turbo(inputs.buttons[3]));
-            }
-            // v2.2.0 "Capstone" — Famicom microphone ($4016 bit 2). Latched at
-            // the SAME point as the buttons; byte-identical when released.
-            nes.set_microphone(inputs.microphone);
+            latch_pads(nes, inputs);
             // v1.2.0 (T-110-E2) — Lua setInput override: replace ports 0/1 AFTER
             // the keyboard/turbo latch, so the script's recorded bitmask wins for
             // this frame. Applied at the late-latch point, so a session that
@@ -2025,78 +2106,9 @@ impl EmuCore {
                     nes.set_buttons(port, Buttons::from_bits_truncate(*bits));
                 }
             }
-            // v3.8.4: a movie plays with the devices it has, and otherwise the Vs. System's
-            // gun is there only while the player has it. A state or a movie brings one.
-            let playing = self.movie.is_playing();
-            #[cfg(not(target_arch = "wasm32"))]
-            let device = device_for(inputs.expansion, nes);
-            #[cfg(not(target_arch = "wasm32"))]
-            let has_gun = device == ExpansionDevice::Zapper;
-            #[cfg(target_arch = "wasm32")]
-            let has_gun = false; // the browser has none
-            if !playing && !has_gun {
-                nes.unplug_vs_zapper();
-            }
-            // v2.1.0 — feed the mouse into any attached non-standard device
-            // on the player-2 port ($4017). Native-only (mouse input source).
-            #[cfg(not(target_arch = "wasm32"))]
-            {
-                let (nx, ny) = inputs.mouse_nes;
-                settle_network_controller_port(nes, inputs.expansion);
-                match device {
-                    ExpansionDevice::None => {}
-                    ExpansionDevice::Zapper if playing && nes.is_vs_system() => {}
-                    ExpansionDevice::Zapper => {
-                        nes.set_light_gun(nx, ny, inputs.mouse_pressed);
-                    }
-                    ExpansionDevice::Vaus => {
-                        #[allow(clippy::cast_possible_truncation)]
-                        let pos = if nx == u16::MAX {
-                            0x80
-                        } else {
-                            nx.min(255) as u8
-                        };
-                        nes.set_paddle(1, pos, inputs.mouse_pressed);
-                    }
-                    ExpansionDevice::PowerPad => {
-                        nes.set_power_pad(1, inputs.power_pad);
-                    }
-                    ExpansionDevice::SnesMouse => drive_snes_mouse(nes, inputs),
-                    ExpansionDevice::FamilyKeyboard => {
-                        nes.set_family_keyboard(1, inputs.family_keyboard);
-                    }
-                    ExpansionDevice::FamilyTrainer => {
-                        nes.set_family_trainer(1, inputs.power_pad);
-                    }
-                    ExpansionDevice::SuborKeyboard => {
-                        nes.set_subor_keyboard(1, inputs.family_keyboard);
-                    }
-                    ExpansionDevice::KonamiHyperShot => {
-                        nes.set_konami_hyper_shot(1, inputs.konami_hyper_shot);
-                    }
-                    ExpansionDevice::BandaiHyperShot => {
-                        nes.set_bandai_hyper_shot(1, inputs.bandai_hyper_shot);
-                    }
-                    ExpansionDevice::HoriTrack => drive_hori_track(nes, inputs),
-                    // v3.7.4 (IN-4): port 1 ($4016), beside the P1 pad.
-                    ExpansionDevice::NetworkController => {
-                        let report = u32::from(inputs.buttons[0].bits())
-                            | (u32::from(inputs.network_keys) << 8);
-                        nes.set_network_controller(0, report);
-                    }
-                }
-            }
-            // v1.2.0 Workstream F2 — Power Pad on wasm. The native expansion
-            // block above is gated out on wasm (it needs the cursor / mouse
-            // fields, which don't exist there); the Power Pad only needs the
-            // non-gated `power_pad` u16 mask, so feed it here at the SAME
-            // late-latch point. `set_power_pad` self-attaches the mat on port
-            // 1; the `power_pad_active` gate keeps the no-Power-Pad path
-            // byte-identical (the arm is a no-op when the touch UI has not
-            // selected the device).
-            #[cfg(target_arch = "wasm32")]
-            if inputs.power_pad_active {
-                nes.set_power_pad(1, inputs.power_pad);
+            // v3.8.4: while a movie plays, what is plugged in is the movie's.
+            if !self.movie.is_playing() {
+                drive_devices(nes, inputs);
             }
         }
     }
@@ -2105,7 +2117,7 @@ impl EmuCore {
     /// catches up: for the others the mouse lies still. It used to move as far in each.
     #[cfg(not(target_arch = "wasm32"))]
     fn still_pointer(&mut self, inputs: &FrameInputs) {
-        if inputs.mouse_delta == (0, 0) {
+        if inputs.mouse_delta == (0, 0) || self.movie.is_playing() {
             return;
         }
         let still = FrameInputs {
@@ -2899,6 +2911,10 @@ impl EmuCore {
                 self.movie.hold_options(nes);
             } else if !self.movie.before_frame(nes) {
                 self.movie.stop_playback(Some(nes));
+                // The frame that runs now is the player's. What was latched for this turn
+                // may be several frames old, and the movie's over it.
+                latch_pads(nes, inputs);
+                drive_devices(nes, inputs);
                 eprintln!("rustynes: movie playback finished");
             }
             // v3.4.0 (`T-RA-HARDCORE`) — hardcore runs the frame without Game

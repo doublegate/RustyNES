@@ -69,7 +69,12 @@ final class AppModel: ObservableObject {
         set {
             guard let message = newValue else {
                 shownError = nil
-                showWaitingError()
+                // A warning that this one covered is shown anew, after it.
+                if let covered = shownWarning {
+                    shownWarning = nil
+                    waitingWarnings.insert(covered, at: 0)
+                }
+                showWaitingAlert()
                 return
             }
             if shownError == nil, !alertIsGoing {
@@ -93,7 +98,7 @@ final class AppModel: ObservableObject {
                 MainActor.assumeIsolated {
                     guard let self else { return }
                     // "It is saved now" would be shown after the next failure, when it is not.
-                    if self.warningMessage == self.savedAgain { self.warningMessage = nil }
+                    self.takeBack(self.savedAgain)
                     self.savedAgain = failed ? nil : text
                     if failed { self.errorMessage = text } else { self.warningMessage = text }
                 }
@@ -103,14 +108,18 @@ final class AppModel: ObservableObject {
 
     /// The next one, when the alert of the last is gone: SwiftUI shows no alert anew whose
     /// condition was never false. What comes in between waits behind the others.
-    private func showWaitingError() {
+    private func showWaitingAlert() {
         guard !alertIsGoing else { return }
         alertIsGoing = true
         Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: 500_000_000)
             guard let self else { return }
             self.alertIsGoing = false
-            if !self.waitingErrors.isEmpty { self.shownError = self.waitingErrors.removeFirst() }
+            if !self.waitingErrors.isEmpty {
+                self.shownError = self.waitingErrors.removeFirst()
+            } else if self.shownError == nil, self.shownWarning == nil, !self.waitingWarnings.isEmpty {
+                self.shownWarning = self.waitingWarnings.removeFirst()
+            }
         }
     }
 
@@ -123,7 +132,33 @@ final class AppModel: ObservableObject {
     /// `errorMessage` (an operation succeeded, but the host wants to caveat it).
     /// v2.0.5 "Landfall": carries the drained `HostWarning` text (e.g. a pre-Timebase
     /// `.rnm` load), the iOS analogue of the Android warning toast.
-    @Published var warningMessage: String?
+    /// v3.8.4: one that comes while an alert is shown waits for it, as an error does; until
+    /// then it took the place of another that nobody had read.
+    var warningMessage: String? {
+        get { shownWarning }
+        set {
+            guard let message = newValue else {
+                shownWarning = nil
+                showWaitingAlert()
+                return
+            }
+            if shownError == nil, shownWarning == nil, !alertIsGoing {
+                shownWarning = message
+            } else if shownWarning != message, !waitingWarnings.contains(message), waitingWarnings.count < 8 {
+                waitingWarnings.append(message)
+            }
+        }
+    }
+    @Published private var shownWarning: String?
+    private var waitingWarnings: [String] = []
+
+    /// Take `warning` away, shown or waiting: what it told of is over. No other is touched.
+    private func takeBack(_ warning: String?) {
+        guard let warning else { return }
+        waitingWarnings.removeAll { $0 == warning }
+        if shownWarning == warning { warningMessage = nil }
+    }
+
     /// What the running game was opened with ([`EmulatorCore/openingNotice`]), so that the
     /// next game does not show it.
     private var openingNotice: String?
@@ -467,7 +502,7 @@ final class AppModel: ObservableObject {
             startWarningPoll()
             for notice in [batteryNotice, diskNotice].compactMap({ $0 }) { errorMessage = notice }
             // The last game's goes with it, read or not.
-            if warningMessage == openingNotice { warningMessage = nil }
+            takeBack(openingNotice)
             openingNotice = core.openingNotice
             if let openingNotice { warningMessage = openingNotice }
             currentEntry = entry

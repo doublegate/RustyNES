@@ -55,7 +55,7 @@ Built by `python3 tests/roms/vs/build.py`; what each byte means is in that file.
 
 ## Evidence
 
-- `crates/rustynes-core/tests/vs_light_gun.rs`, 12 tests, and one in `input_device.rs`; 9
+- `crates/rustynes-core/tests/vs_light_gun.rs`, 12 tests at first, and one in `input_device.rs`; 9
   mutants, each caught: light inverted, no cable bit, trigger inverted, the end of the strobe
   not sampled, the light of the whole frame, the gun on `$4017`, an owed shift lost in a save
   state, a movie that plays the NES Zapper, and a home console that asks for the gun.
@@ -67,7 +67,12 @@ Built by `python3 tests/roms/vs/build.py`; what each byte means is in that file.
   and a movie of pads alone was played with the live gun. Both red first. 10 mutants of
   the hosts and 4 of the gun's report and state, each caught; a fifth, the signals not taken as
   the strobe rises, changes nothing a game can read, since they are taken again as it falls.
-- `crates/rustynes-frontend/src/app/vs_tests.rs` (5), two tests in the libretro core, one in the
-  phones' bridge, one in the exporter.
+- From the third: each host took a leftover gun away by itself and each missed a way: the first
+  frame after a movie, both consoles of a cabinet on the phones and in RetroArch, an NES Zapper
+  of an old state. The rule is in the core now, `settle_light_guns`, with a table test over where
+  the gun came from, what the host holds, and one console or two. 22 mutants, each caught.
+- The tests are `crates/rustynes-core/tests/vs_light_gun.rs`, `app/vs_tests.rs` of the desktop,
+  and those of the libretro core, the phones' bridge and the exporter whose names have `gun`,
+  `vs_notice` or `vs_games`.
 - **Not tried:** a commercial game with this gun. None was at hand but one converted for the
   home console, which reads the NES Zapper.

@@ -6,7 +6,8 @@
 //! sees some) and Nocash's Everynes ("VS System Lightguns"), which say the same.
 
 use rustynes_core::{
-    Buttons, InputDevice, Movie, MoviePlayer, MovieRecorder, Nes, ZapperState, power_on_for_movie,
+    Buttons, ExtraInput, FrameInput, InputDevice, Movie, MoviePlayer, MovieRecorder, Nes,
+    VsDualSystem, ZapperState, power_on_for_movie,
 };
 
 const ROM: &[u8] = include_bytes!("../../../tests/roms/vs/gun.nes");
@@ -242,4 +243,125 @@ fn a_missing_protection_has_a_notice() {
     };
     let missing: Vec<u8> = (0..=15).filter(|&t| of(t).is_some()).collect();
     assert_eq!(missing, [1, 2, 3, 4, 6]);
+}
+
+/// A console that is left with `gun` on `port`, in each way one can be.
+fn left_with(rom: &[u8], way: &str, gun: InputDevice, port: usize) -> Nes {
+    let mut nes = Nes::from_rom(rom).expect("it loads");
+    let mut with_gun = Nes::from_rom(rom).unwrap();
+    with_gun.set_expansion_device(port, Some(gun));
+    match way {
+        "a state" => nes.restore(&with_gun.snapshot()).unwrap(),
+        "a movie's end" => {
+            let mut movie = MovieRecorder::power_on(&nes).finish();
+            let mut input = FrameInput::default();
+            input.extra = Some(ExtraInput::capture(&with_gun));
+            movie.frames = vec![input];
+            movie.seek_to_start(&mut nes).unwrap();
+            let mut player = MoviePlayer::new(&movie);
+            while player.apply_next(&mut nes) {
+                nes.run_frame();
+            }
+        }
+        "a reset" => {
+            nes = with_gun;
+            nes.reset();
+        }
+        "a change of device" => nes = with_gun,
+        _ => unreachable!(),
+    }
+    nes
+}
+
+const WAYS: [&str; 4] = ["a state", "a movie's end", "a reset", "a change of device"];
+const HELD: [[bool; 2]; 4] = [[false, false], [true, false], [false, true], [true, true]];
+
+/// The one rule for a gun that is left over: where it came from, what the host holds, and
+/// which console it is on. Each row has whether it stays for [`HELD`] in turn.
+#[test]
+fn only_a_gun_that_is_held_stays() {
+    let home = include_bytes!("../../../tests/roms/nestest/nestest.nes");
+    let cabinets = InputDevice::Zapper(ZapperState::new_vs());
+    let zapper = InputDevice::Zapper(ZapperState::new());
+    let (no, yes) = (false, true);
+    for (rom, what, gun, port, stays) in [
+        (ROM, "the cabinet's gun", cabinets, 0, [no, yes, yes, yes]),
+        (ROM, "the cabinet's gun", cabinets, 1, [no; 4]),
+        (ROM, "an NES Zapper in a cabinet", zapper, 0, [no; 4]),
+        (ROM, "an NES Zapper in a cabinet", zapper, 1, [no; 4]),
+        (home, "the cabinet's gun at home", cabinets, 0, [no; 4]),
+        (home, "the cabinet's gun at home", cabinets, 1, [no; 4]),
+        (home, "the Zapper", zapper, 0, [no, yes, no, yes]),
+        (home, "the Zapper", zapper, 1, [no, no, yes, yes]),
+    ] {
+        for way in WAYS {
+            for (held, stays) in HELD.into_iter().zip(stays) {
+                let mut nes = left_with(rom, way, gun, port);
+                let said = format!("{what} on port {port} from {way}, held {held:?}");
+                let whole = |nes: &Nes| format!("{:?}", nes.expansion_device(port));
+                let before = whole(&nes);
+                assert!(nes.expansion_device(port).is_some(), "{said}: left over");
+                nes.settle_light_guns(held);
+                assert_eq!(nes.expansion_device(port).is_some(), stays, "{said}");
+                if stays {
+                    assert_eq!(whole(&nes), before, "{said}: as it was");
+                }
+            }
+        }
+    }
+}
+
+/// The same for two consoles, each with its own two ports.
+#[test]
+fn each_console_of_a_cabinet_is_settled() {
+    let mut rom = ROM.to_vec();
+    rom[13] |= 5 << 4;
+    let gun = Some(InputDevice::Zapper(ZapperState::new_vs()));
+    for way in ["a state", "a reset", "a change of device"] {
+        for held in 0..16_u8 {
+            let held = [0, 1, 2, 3].map(|port| held >> port & 1 != 0);
+            let mut dual = VsDualSystem::from_rom(&rom).expect("a cabinet");
+            dual.main_mut().set_expansion_device(0, gun);
+            dual.sub_mut().set_expansion_device(0, gun);
+            match way {
+                "a state" => {
+                    let state = dual.snapshot();
+                    dual = VsDualSystem::from_rom(&rom).unwrap();
+                    dual.restore(&state).unwrap();
+                }
+                "a reset" => {
+                    dual.main_mut().reset();
+                    dual.sub_mut().reset();
+                }
+                _ => {}
+            }
+            let guns = |dual: &VsDualSystem| {
+                [dual.main(), dual.sub()].map(|nes| nes.expansion_device(0).is_some())
+            };
+            assert_eq!(guns(&dual), [true; 2], "{way}: left over");
+            dual.settle_light_guns(held);
+            let stays = [held[0] || held[1], held[2] || held[3]];
+            assert_eq!(guns(&dual), stays, "{way}, held {held:?}");
+        }
+    }
+}
+
+/// Nothing but a gun is taken off.
+#[test]
+fn other_devices_are_not_the_rules_business() {
+    let home = include_bytes!("../../../tests/roms/nestest/nestest.nes");
+    for rom in [ROM, &home[..]] {
+        let mut nes = Nes::from_rom(rom).unwrap();
+        nes.set_network_controller(0, 0);
+        nes.set_paddle(1, 7, true);
+        nes.settle_light_guns([false; 2]);
+        assert!(matches!(
+            nes.expansion_device(0),
+            Some(InputDevice::NetworkController(_))
+        ));
+        assert!(matches!(
+            nes.expansion_device(1),
+            Some(InputDevice::Vaus(_))
+        ));
+    }
 }

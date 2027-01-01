@@ -1078,6 +1078,7 @@ fn run_cabinet_frame(masks: &[AtomicU8; 4], g: &mut Inner) {
         for (p, m) in masks.iter().enumerate() {
             cab.set_buttons(p, Buttons::from_bits_truncate(m.load(Ordering::Acquire)));
         }
+        cab.settle_light_guns([false; 4]); // as in `NesController::latch_input`
         if clear_coin {
             cab.clear_coin();
         }
@@ -1440,7 +1441,7 @@ impl NesController {
         // v3.8.4: the apps have no light gun, but a state or a movie may bring one, and
         // it takes player 1's pad away.
         if g.playback.is_none() {
-            g.nes.unplug_vs_zapper();
+            g.nes.settle_light_guns([false; 2]);
         }
     }
 
@@ -2321,9 +2322,9 @@ impl NesController {
         let gun = g
             .nes
             .wants_vs_zapper()
-            .then_some("This game is played with a light gun, which this app does not have");
+            .then_some("This game is played with a light gun, which this app does not have.");
         match (g.nes.vs_protection_notice(), gun) {
-            (Some(a), Some(b)) => Some(format!("{a}. {b}")),
+            (Some(a), Some(b)) => Some(format!("{a} {b}")),
             (a, b) => a.or(b).map(str::to_owned),
         }
     }
@@ -5546,6 +5547,29 @@ mod tests {
         }
     }
 
+    /// v3.8.4 (third review on #871): the same for both consoles of a cabinet, whose frames
+    /// do not come past the single console's input.
+    #[test]
+    fn a_light_gun_from_elsewhere_does_not_stay_in_a_cabinet() {
+        let mut rom = include_bytes!("../../../tests/roms/vs/gun.nes").to_vec();
+        rom[13] |= 5 << 4;
+        let ctrl = NesController::new(rom, 48_000).unwrap();
+        assert!(ctrl.is_dual_system());
+        let guns = || {
+            with_cabinet(&mut ctrl.lock(), |cab| {
+                [cab.main(), cab.sub()].map(|nes| nes.expansion_device(0).is_some())
+            })
+            .unwrap()
+        };
+        with_cabinet(&mut ctrl.lock(), |cab| {
+            cab.main_mut().set_light_gun(1, 2, true);
+            cab.sub_mut().set_light_gun(1, 2, true);
+        });
+        assert_eq!(guns(), [true; 2]);
+        ctrl.run_frame();
+        assert_eq!(guns(), [false; 2]);
+    }
+
     /// v3.8.4 (second review on #871): a state or a movie from another host may bring the
     /// Vs. System's gun, which stands where player 1's pad is read. The apps have none: it
     /// goes with the next frame that is the player's; a movie begins without it.
@@ -5601,7 +5625,13 @@ mod tests {
             ctrl.opening_notice().expect("said")
         };
         assert!(said(0).contains("light gun") && !said(0).contains("protection"));
-        assert!(said(4).contains("light gun") && said(4).contains("protection"));
+        for hardware in [4, 6] {
+            let said = said(hardware);
+            assert!(
+                said.contains("light gun") && said.contains("protection"),
+                "{said}"
+            );
+        }
         let ctrl = NesController::new(
             include_bytes!("../../../tests/roms/nestest/nestest.nes").to_vec(),
             48_000,
