@@ -82,6 +82,13 @@ pub const fn expected(
     if peer >= players || peer == slot {
         return false;
     }
+    if let SignalMessage::Offer { to, .. }
+    | SignalMessage::Answer { to, .. }
+    | SignalMessage::Candidate { to, .. } = msg
+        && *to != slot
+    {
+        return false; // for somebody else
+    }
     match msg {
         SignalMessage::PeerJoined { .. } => connecting && peer > slot && with.is_none(),
         SignalMessage::Offer { .. } => connecting && peer < slot && with.is_none(),
@@ -105,23 +112,27 @@ mod tests {
 
     /// Every message that is about `peer`.
     fn about(peer: u8) -> [SignalMessage; 5] {
+        about_to(peer, ME)
+    }
+
+    fn about_to(peer: u8, to: u8) -> [SignalMessage; 5] {
         let sdp = String::new;
         [
             SignalMessage::PeerJoined { slot: peer },
             SignalMessage::PeerLeft { slot: peer },
             SignalMessage::Offer {
                 from: peer,
-                to: ME,
+                to,
                 sdp: sdp(),
             },
             SignalMessage::Answer {
                 from: peer,
-                to: ME,
+                to,
                 sdp: sdp(),
             },
             SignalMessage::Candidate {
                 from: peer,
-                to: ME,
+                to,
                 candidate: sdp(),
                 sdp_mid: sdp(),
                 sdp_m_line_index: 0,
@@ -151,6 +162,22 @@ mod tests {
                         other && stage != Stage::Over,
                     ];
                     assert_eq!(taken, want, "{peer} {stage:?} {with:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn what_is_for_somebody_else_is_not_taken() {
+        let seat = Some(Seat {
+            slot: ME,
+            players: 3,
+        });
+        for (peer, to) in [(0, 0), (0, 2), (2, 0), (2, 2), (0, 255)] {
+            for with in WITH {
+                let [.., offer, answer, candidate] = about_to(peer, to);
+                for msg in [offer, answer, candidate] {
+                    assert!(!expected(&msg, Stage::Connecting, seat, with), "{msg:?}");
                 }
             }
         }

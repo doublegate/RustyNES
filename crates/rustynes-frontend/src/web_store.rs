@@ -20,10 +20,14 @@
 //!    read ([`Local::newer`]). A copy that does not say so never takes the place of
 //!    an `IndexedDB` record.
 //! 3. **A session that never read `IndexedDB` never writes to it** ([`Session`]).
-//! 4. **What a session was not shown is kept before anything takes its place**
-//!    (v3.8.4): a save that an earlier session of the page could not store, beside a
-//!    record that session had not read ([`Session::is_apart_from`]); and a copy in
-//!    `localStorage` that this session could not read, or did not take ([`Beside`]).
+//! 4. **What does not follow is kept before anything takes its place** (v3.8.4). A session
+//!    knows what it goes on from in each store ([`Session::known`], [`Session::local`]), and
+//!    a copy in `localStorage` says which record it follows from ([`Mark::over`]). Whether one
+//!    save follows from another is asked of these and not inferred from which store failed
+//!    when: that took five reviews, and each found another sequence.
+//!
+//! `web_keep` does what these rules say, step by step, and `web_keep_model` goes through every
+//! sequence of steps and failures up to a depth.
 //!
 //! The mark of rule 2 stands in the value itself ([`encode_local`]) and not under
 //! a key of its own: one `setItem` either happens or does not, so a full store
@@ -115,13 +119,15 @@ pub struct Local {
 }
 
 /// What a copy in `localStorage` that follows from `IndexedDB`'s record says of itself.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Mark {
     /// The number of the last [`Note`] that its session had seen. 0 for none, and in a value
     /// of v3.8.3, which did not say.
     pub seen: u64,
     /// Tells it from every other copy: a random number, or 0 in a value of v3.8.3.
     pub own: u64,
+    /// The record of `IndexedDB` that it follows from ([`print_of`]), if its session knew.
+    pub over: Option<u64>,
 }
 
 impl Mark {
@@ -178,6 +184,21 @@ impl Note {
 }
 
 impl Local {
+    /// Whether `note` names this copy: what is stored in `IndexedDB` followed from it.
+    #[must_use]
+    pub fn is_named_by(&self, note: Note) -> bool {
+        self.newer.is_some_and(|mark| note.of == Some(mark.own))
+    }
+
+    /// Whether this copy comes before `record`, which `IndexedDB` has now: it says that it is
+    /// newer, and the record is still the one that it follows from. One of v3.8.3 does not
+    /// say from which.
+    fn comes_before(&self, record: Option<&[u8]>) -> bool {
+        self.newer.is_some_and(|mark| {
+            record.is_none() || mark.over.is_none_or(|over| over == print_of(record))
+        })
+    }
+
     /// This copy, where `IndexedDB` has `note` beside its record. One that is over does not
     /// count as newer any more.
     #[must_use]
@@ -189,6 +210,15 @@ impl Local {
     }
 }
 
+/// Tells one record of `IndexedDB` from another, and from none (FNV-1a).
+#[must_use]
+pub fn print_of(record: Option<&[u8]>) -> u64 {
+    let Some(bytes) = record else { return 0 };
+    bytes.iter().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
+        (hash ^ u64::from(*byte)).wrapping_mul(0x0100_0000_01b3)
+    })
+}
+
 /// The mark of [`Local::newer`]. `:` is in no base64 text, so neither an older
 /// build's value nor this one's can be taken for the other.
 const NEWER: &str = "newer:";
@@ -198,7 +228,10 @@ const NEWER: &str = "newer:";
 pub fn encode_local(encoded: &str, newer: Option<Mark>) -> String {
     newer.map_or_else(
         || encoded.into(),
-        |Mark { seen, own }| format!("{NEWER}{seen}.{own}:{encoded}"),
+        |Mark { seen, own, over }| {
+            let over = over.map_or_else(String::new, |over| format!(".{over}"));
+            format!("{NEWER}{seen}.{own}{over}:{encoded}")
+        },
     )
 }
 
@@ -209,19 +242,20 @@ pub fn decode_local(value: &str) -> (&str, Option<Mark>) {
         return (value, None);
     };
     let Some((mark, encoded)) = rest.split_once(':') else {
-        return (rest, Some(Mark { seen: 0, own: 0 }));
+        return (rest, Some(Mark::default()));
     };
-    let numbers = mark
-        .split_once('.')
-        .and_then(|(seen, own)| Some((seen.parse().ok()?, own.parse().ok()?)));
-    // A mark that is none leaves text that is no base64: the value is damaged.
-    numbers.map_or((value, None), |(seen, own)| {
-        (encoded, Some(Mark { seen, own }))
-    })
+    let numbers: Option<Vec<u64>> = mark.split('.').map(|n| n.parse().ok()).collect();
+    let (seen, own, over) = match numbers.as_deref() {
+        Some([seen, own]) => (*seen, *own, None),
+        Some([seen, own, over]) => (*seen, *own, Some(*over)),
+        // A mark that is none leaves text that is no base64: the value is damaged.
+        _ => return (value, None),
+    };
+    (encoded, Some(Mark { seen, own, over }))
 }
 
 /// Whether a session knows what `IndexedDB` holds.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash)]
 enum Answer {
     /// It answered, so what the game holds follows from its record.
     Read,
@@ -233,7 +267,7 @@ enum Answer {
 }
 
 /// What `localStorage` holds that a session does not go on from (v3.8.4).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash)]
 pub enum Beside {
     /// Nothing.
     #[default]
@@ -245,7 +279,7 @@ pub enum Beside {
 }
 
 /// What one game's session knows about the two stores, from its read on.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash)]
 pub struct Session {
     /// How `IndexedDB` answered.
     indexed: Answer,
@@ -259,6 +293,10 @@ pub struct Session {
     /// The last [`Note`] that this session knows of, or the one that the copy knew which it
     /// began from. A copy it makes says so.
     seen: u64,
+    /// The record of `IndexedDB` that what it has follows from ([`print_of`]), if it knows.
+    known: Option<u64>,
+    /// The same of the copy in `localStorage`.
+    local: Option<u64>,
 }
 
 /// What a write to `IndexedDB` does about `localStorage`.
@@ -327,21 +365,18 @@ impl Session {
     }
 
     /// Whether the save that an `earlier` session of the page could not store has nothing to
-    /// do with the record that this read found (v3.8.4).
+    /// do with `loaded`, what this read gives the game (v3.8.4).
     ///
-    /// That session began while `IndexedDB` did not open, so it was not shown the record,
-    /// and what was played in it does not follow from it. Both are the player's: the record
-    /// is the one the game goes on from, as at a next visit, and the other is kept beside
-    /// it. Until v3.8.4 the game went on from the other one, and its next write took the
-    /// record's place.
-    ///
-    /// `found` is whether `IndexedDB` had a record.
+    /// It follows from what that session knew to be in the two stores. If something else
+    /// comes first now, neither follows from the other. Both are the player's: the game goes
+    /// on from what is stored, as at a next visit, and the other is kept beside it. Until
+    /// v3.8.4 the game went on from the other one, and its next write took the place of a
+    /// save that the player had never been shown.
     #[must_use]
-    pub const fn is_apart_from(&self, earlier: Self, found: bool) -> bool {
-        found
-            && matches!(self.indexed, Answer::Read)
-            && !matches!(earlier.indexed, Answer::Read)
-            && !earlier.local_was_newer
+    pub fn is_apart_from(earlier: Self, loaded: Option<&[u8]>) -> bool {
+        let Some(loaded) = loaded else { return false };
+        let print = Some(print_of(Some(loaded)));
+        earlier.known != print && earlier.local != print
     }
 
     /// Where to write, when `IndexedDB` can be opened now or not.
@@ -362,6 +397,42 @@ impl Session {
             newer: read || self.local_was_newer,
             keep_first: !matches!(self.beside, Beside::Nothing),
         }
+    }
+
+    /// `bytes` are in `place` now.
+    #[must_use]
+    pub fn with_stored(mut self, place: Place, bytes: &[u8]) -> Self {
+        let print = Some(print_of(Some(bytes)));
+        match place {
+            Place::Indexed { .. } => self.known = print,
+            Place::Local { .. } => self.local = print,
+        }
+        self
+    }
+
+    /// The record that what this session has follows from, if it knows.
+    #[must_use]
+    pub const fn known(&self) -> Option<u64> {
+        self.known
+    }
+
+    /// The copy in `localStorage` that what this session has follows from ([`print_of`]).
+    #[must_use]
+    pub const fn local(&self) -> Option<u64> {
+        self.local
+    }
+
+    /// What `localStorage` had beside the record is kept and gone.
+    #[must_use]
+    pub const fn with_nothing_beside(mut self) -> Self {
+        self.beside = Beside::Nothing;
+        self
+    }
+
+    /// Whether `localStorage` has something that this session does not go on from.
+    #[must_use]
+    pub const fn beside(&self) -> Beside {
+        self.beside
     }
 
     /// `place` has been written. `settled`: no copy in `localStorage` can come before this
@@ -408,15 +479,19 @@ pub fn pick(
         Indexed::NotOpened => (Answer::Missed, None),
         Indexed::Absent => (Answer::Absent, None),
     };
+    // What the game goes on from, if that is the copy, says itself what it follows from.
+    let known = (answer == Answer::Read).then(|| print_of(indexed.as_deref()));
     let session = |local: Option<&Local>, beside| Session {
         indexed: answer,
         local_is_older: local.is_some(),
         local_was_newer: local.is_some_and(|l| l.newer.is_some()),
         beside,
         seen: local.and_then(|l| l.newer).map_or(0, |mark| mark.seen),
+        known: known.or_else(|| local.and_then(|l| l.newer)?.over),
+        local: local.map(|l| print_of(Some(&l.bytes))),
     };
     match (indexed, local) {
-        (Some(_) | None, Ok(Some(local))) if local.newer.is_some() => {
+        (record, Ok(Some(local))) if local.comes_before(record.as_deref()) => {
             let s = session(Some(&local), Beside::Nothing);
             Ok((Some(local.bytes), s))
         }
@@ -470,10 +545,18 @@ impl SlotScan {
 }
 
 #[cfg(test)]
+#[path = "web_keep_model.rs"]
+mod model;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
-    const COPY: Mark = Mark { seen: 3, own: 77 };
+    const COPY: Mark = Mark {
+        seen: 3,
+        own: 77,
+        over: None,
+    };
 
     #[allow(clippy::unnecessary_wraps)] // as `pick` takes it
     fn local(byte: u8, newer: bool) -> Result<Option<Local>, StoreError> {
@@ -635,7 +718,11 @@ mod tests {
         for seen in [session.seen(), Mark::CHOSEN] {
             let copy = Local {
                 bytes: vec![3],
-                newer: Some(Mark { seen, own: 78 }),
+                newer: Some(Mark {
+                    seen,
+                    own: 78,
+                    over: None,
+                }),
             };
             assert!(copy.unless_over(note).newer.is_some());
         }
@@ -646,6 +733,7 @@ mod tests {
             newer: Some(Mark {
                 seen: blind.seen(),
                 own: 79,
+                over: None,
             }),
         };
         let later = Note {
@@ -656,68 +744,27 @@ mod tests {
         assert_eq!(copy.unless_over(later).newer, None);
     }
 
-    /// v3.8.4: what was played while `IndexedDB` did not open, and could not be stored
-    /// either, does not take the place of the record that is found when it opens again.
+    /// v3.8.4: a save that could not be stored does not take the place of one that its
+    /// session had not known, in whichever of the two stores that is.
     #[test]
-    fn what_does_not_follow_from_the_record_is_kept_beside_it() {
+    fn what_does_not_follow_from_what_is_loaded_is_kept_beside_it() {
         let picked = |i, l| pick(i, l).unwrap().1;
-        let read = picked(Indexed::Read(Some(vec![1])), Ok(None));
+        let apart = Session::is_apart_from;
         for blind in [Indexed::NotOpened, Indexed::Absent] {
             let blind = |l| picked(blind.clone(), l);
-            assert!(read.is_apart_from(blind(Ok(None)), true));
-            assert!(read.is_apart_from(blind(local(2, false)), true));
-            assert!(!read.is_apart_from(blind(Ok(None)), false), "no record");
-            // It began from a copy that itself followed from the record.
-            assert!(!read.is_apart_from(blind(local(2, true)), true));
-            assert!(!blind(Ok(None)).is_apart_from(blind(Ok(None)), true));
-        }
-        assert!(!read.is_apart_from(read, true));
-    }
-
-    /// What is kept beside the record leaves nothing behind in the session that goes on from
-    /// the record: of every session that a read can give and of every two of them, none is
-    /// both apart from the other and taken on in its place.
-    #[test]
-    fn a_session_is_never_both_apart_and_gone_on_from() {
-        let mut all = Vec::new();
-        for indexed in [
-            Indexed::Absent,
-            Indexed::NotOpened,
-            Indexed::Read(None),
-            Indexed::Read(Some(vec![1])),
-        ] {
-            for l in [
-                Ok(None),
-                local(2, false),
-                local(2, true),
-                Err(StoreError::Shut),
-                Err(StoreError::Unread("no".into())),
-                Err(StoreError::Unusable("no".into())),
-            ] {
-                let Ok((_, s)) = pick(indexed.clone(), l) else {
-                    continue;
-                };
-                // And after a write, wherever it can go.
-                for can_open in [false, true] {
-                    for settled in [false, true] {
-                        let mut later = s;
-                        later.stored(s.place(can_open), settled);
-                        all.push(later);
-                    }
-                }
-                all.push(s);
+            for l in [Ok(None), local(2, false), local(2, true)] {
+                assert!(apart(blind(l.clone()), Some(&[1])), "{l:?}");
+                assert!(!apart(blind(l), None), "nothing is there");
             }
+            assert!(!apart(blind(local(2, false)), Some(&[2])), "its own");
         }
-        let mut apart = 0;
-        for now in &all {
-            for earlier in &all {
-                if now.is_apart_from(*earlier, true) {
-                    apart += 1;
-                    assert_eq!(now.going_on_from(Some(*earlier)), *now, "{earlier:?}");
-                }
-            }
-        }
-        assert!(apart > 100, "{apart}");
+        let mut read = picked(Indexed::Read(Some(vec![1])), Ok(None));
+        assert!(!apart(read, Some(&[1])));
+        assert!(apart(read, Some(&[3])), "another page's");
+        read = read.with_stored(read.place(false), &[4]);
+        assert!(!apart(read, Some(&[4])) && !apart(read, Some(&[1])));
+        read = read.with_stored(read.place(true), &[5]);
+        assert!(!apart(read, Some(&[5])) && apart(read, Some(&[1])));
     }
 
     /// `IndexedDB` went away after it had been read, and came back.
@@ -774,10 +821,11 @@ mod tests {
 
     #[test]
     fn the_mark_is_part_of_the_value() {
-        let none = Mark { seen: 0, own: 0 };
+        let none = Mark::default();
         let chosen = Mark {
             seen: Mark::CHOSEN,
             own: 5,
+            over: Some(7),
         };
         for newer in [None, Some(none), Some(COPY), Some(chosen)] {
             let value = encode_local("QUJD", newer);
@@ -789,7 +837,12 @@ mod tests {
             "as every build wrote it"
         );
         assert_eq!(decode_local("newer:QUJD"), ("QUJD", Some(none)), "v3.8.3");
-        for damaged in ["newer:x:QUJD", "newer:5:QUJD", "newer:5.x:QUJD"] {
+        for damaged in [
+            "newer:x:QUJD",
+            "newer:5:QUJD",
+            "newer:5.x:QUJD",
+            "newer:5.1.2.3:QUJD",
+        ] {
             assert_eq!(decode_local(damaged), (damaged, None));
         }
     }

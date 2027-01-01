@@ -276,7 +276,7 @@ class Player:
         self.test, self.name, self.log = test, name, []
         self.context = test.browser.new_context(viewport={"width": 1280, "height": 1000})
         self.page = self.context.new_page()
-        self.page.set_default_navigation_timeout(180000)
+        self.page.set_default_timeout(180000)  # of each single step, on a busy machine
         self.page.add_init_script(WEBGL2_ONLY)
         self.page.add_init_script(REFUSABLE)
         self.page.add_init_script(LOCAL_FAULTS)
@@ -751,7 +751,9 @@ class Saves(unittest.TestCase):
         p.open()
         p.load(self.rom)
         p.starts_with(now)
-        self.assertEqual(p.local()[1], kept, "and it stays")
+        # It does not follow from that record, nor the record from it.
+        self.assertIn(kept, self.beside(p))
+        self.assertIsNone(p.local())
 
     @photographed
     def test_a_save_of_another_page_is_not_removed_unseen(self) -> None:

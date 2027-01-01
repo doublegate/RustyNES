@@ -464,7 +464,7 @@ impl BrowserNetplay {
         if let Some(ws) = self.parting.take() {
             let _ = ws.close(); // the same room may be asked for again
         }
-        let stun: Vec<IceServer> = ice_servers.iter().map(|u| IceServer::from_url(u)).collect();
+        let stun = configured_servers(ice_servers);
         let generation = {
             let mut s = self.shared.borrow_mut();
             s.generation = s.generation.wrapping_add(1);
@@ -704,6 +704,19 @@ impl BrowserNetplay {
     }
 }
 
+/// The servers of the settings, without those that no browser takes.
+fn configured_servers(entries: &[String]) -> Vec<IceServer> {
+    let server = |url: &String| {
+        let server = IceServer::from_url(url);
+        if server.is_none() {
+            // Not the entry itself, which may have a credential in it.
+            log("browser netplay: a relay of the list has no user, credential or host");
+        }
+        server
+    };
+    entries.iter().filter_map(server).collect()
+}
+
 /// This player has refused another one, and is gone. The other one hears for a moment longer
 /// what this one runs, so that it can say the same, and not only that somebody left.
 #[allow(clippy::future_not_send)] // one thread, as `fetch_hosted_ice`
@@ -768,7 +781,7 @@ fn new_peer_connection(servers: &[IceServer]) -> Result<RtcPeerConnection, JsVal
     let ice_servers = js_sys::Array::new();
     let default_servers: Vec<IceServer> = rustynes_netplay::DEFAULT_STUN_SERVERS
         .iter()
-        .map(|s| IceServer::from_url(s))
+        .filter_map(|s| IceServer::from_url(s))
         .collect();
     let list: &[IceServer] = if servers.is_empty() {
         &default_servers

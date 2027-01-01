@@ -150,7 +150,7 @@ pub fn apart_key(key: &str, n: usize) -> String {
 
 /// A battery write taken by [`WebBattery::due`]: the record it is for and a
 /// copy of the save RAM, so it can be stored without holding the emulator.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct WebBatteryWrite {
     home: Home,
     bytes: Vec<u8>,
@@ -213,7 +213,7 @@ pub enum Restored {
 }
 
 /// Where one cartridge's browser battery save is in its life.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Hash)]
 enum State {
     /// Nothing is persisted: no ROM, a cartridge without a battery, a refused
     /// record, or a session (movie, netplay) that owns the save RAM.
@@ -255,8 +255,8 @@ pub struct WebBattery {
 }
 
 /// One save and the record it goes to.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-struct Slot {
+#[derive(Debug, Clone, PartialEq, Eq, Default, Hash)]
+pub(crate) struct Slot {
     state: State,
     /// The browser has a record: this session read it or stored it (v3.8.4). Asked for the
     /// Datach's memory only.
@@ -278,7 +278,7 @@ struct Slot {
 }
 
 /// A save of a game that is not there any more.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct Unstored {
     write: WebBatteryWrite,
     /// The browser is at it.
@@ -342,7 +342,7 @@ impl SaveWait {
 
 impl Slot {
     /// `home` is to be read: the save that was never stored goes on, if there is one.
-    fn begin(&mut self, home: Home) {
+    pub(crate) fn begin(&mut self, home: Home) {
         self.let_go();
         let mine = self.unstored.iter().position(|u| u.write.home == home);
         let newest = mine.map(|i| self.unstored.remove(i).write.bytes);
@@ -351,7 +351,7 @@ impl Slot {
 
     /// The record was read and `stored` is what the session has from it. Saving begins, and
     /// the save that is newer than the record is given back, if there is one.
-    fn arm(&mut self, stored: Vec<u8>) -> Option<Vec<u8>> {
+    pub(crate) fn arm(&mut self, stored: Vec<u8>) -> Option<Vec<u8>> {
         let State::Pending { home, newest } = core::mem::take(&mut self.state) else {
             return None;
         };
@@ -371,14 +371,14 @@ impl Slot {
     }
 
     /// The save that was held is kept in the browser beside the record, and is over here.
-    fn drop_held(&mut self) {
+    pub(crate) fn drop_held(&mut self) {
         if let State::Pending { newest, .. } = &mut self.state {
             *newest = None;
         }
     }
 
     /// The record could not be used, and the session goes on without it.
-    fn refuse(&mut self, home: Home, why: &RestoreError) {
+    pub(crate) fn refuse(&mut self, home: Home, why: &RestoreError) {
         // A store that did not answer may take the held save later. A
         // record that is there and cannot be used is not overwritten.
         if matches!(
@@ -413,7 +413,7 @@ impl Slot {
     }
 
     /// The write that is due for `live`, if `ask` says so when none is under way.
-    fn due(
+    pub(crate) fn due(
         &mut self,
         live: &[u8],
         force: bool,
@@ -444,7 +444,7 @@ impl Slot {
     }
 
     /// See [`WebBattery::written`].
-    fn written(&mut self, write: WebBatteryWrite, ok: bool) -> bool {
+    pub(crate) fn written(&mut self, write: WebBatteryWrite, ok: bool) -> bool {
         self.recorded |= ok;
         if let Some(i) = self.unstored.iter().position(|u| u.write == write) {
             if ok {
@@ -488,7 +488,7 @@ impl Slot {
     }
 
     /// Unbind, and hold on to a save that is not known to be stored.
-    fn let_go(&mut self) {
+    pub(crate) fn let_go(&mut self) {
         let (write, in_flight) = match core::mem::take(&mut self.state) {
             State::Armed {
                 home,
@@ -516,7 +516,7 @@ impl Slot {
     }
 
     /// See [`WebBattery::retry`].
-    fn retry(&mut self, force: bool) -> Option<WebBatteryWrite> {
+    pub(crate) fn retry(&mut self, force: bool) -> Option<WebBatteryWrite> {
         self.retry_calls += 1;
         if !force && self.retry_calls < crate::battery_policy::CHECK_PERIOD_FRAMES {
             return None;
@@ -535,6 +535,56 @@ impl Slot {
                 u.in_flight = true;
                 u.write.clone()
             })
+    }
+}
+
+/// What the model of the browser (`web_keep_model`) asks, whose saves are numbers.
+#[cfg(test)]
+impl Slot {
+    /// Every save in it.
+    fn all(&mut self) -> Vec<&mut Vec<u8>> {
+        let bound: Vec<&mut Vec<u8>> = match &mut self.state {
+            State::Off => Vec::new(),
+            State::Pending { newest, .. } => newest.iter_mut().collect(),
+            State::Armed {
+                policy, in_flight, ..
+            } => in_flight
+                .iter_mut()
+                .chain([policy.baseline_mut()])
+                .collect(),
+        };
+        let unstored = self.unstored.iter_mut().map(|u| &mut u.write.bytes);
+        bound.into_iter().chain(unstored).collect()
+    }
+
+    /// Their numbers.
+    pub(crate) fn names(&self) -> Vec<u8> {
+        self.clone().all().iter().map(|save| save[0]).collect()
+    }
+
+    /// Give each the number that `name` has for it.
+    pub(crate) fn rename(&mut self, name: impl Fn(u8) -> u8) {
+        for save in self.all() {
+            save[0] = name(save[0]);
+        }
+    }
+
+    /// The saves that wait to be stored.
+    pub(crate) fn saves(&self) -> Vec<u8> {
+        self.unstored.iter().map(|u| u.write.bytes[0]).collect()
+    }
+
+    /// The save that waits for the read that is under way.
+    pub(crate) fn held(&self) -> Option<&[u8]> {
+        match &self.state {
+            State::Pending { newest, .. } => newest.as_deref(),
+            _ => None,
+        }
+    }
+
+    /// Whether the last write failed.
+    pub(crate) fn is_owed(&self) -> bool {
+        matches!(&self.state, State::Armed { policy, .. } if policy.is_owed())
     }
 }
 

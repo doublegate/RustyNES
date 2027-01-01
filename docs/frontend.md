@@ -3696,21 +3696,21 @@ bar says **Saving is off: load the game again**.
   mark and never to `IndexedDB`, and at the next visit a record in `IndexedDB` comes
   first. A read that failed, and a page that may use neither store, is not "no save": the
   session then plays without saving and says so.
-  **What a session was not shown is kept before anything takes its place** (v3.8.4), under
-  the record's name and `:apart` (`:apart.2` to `:apart.9` after it). That is a save which
-  neither store would take, played in a session that was not shown the record, once the
-  game is opened again on the same page and the record can be read: the game goes on from
-  the record, and a message says so. It is also a copy in `localStorage` that could not be
-  read when the game was loaded and can be later, and one that the session did not take
-  when its place is needed. If no copy can be made, nothing is replaced. Of the copy that
-  was kept in this way only that one is removed afterwards: if another page has saved there
-  in the meantime, its save is kept first too. If a copy
-  that is over cannot be removed, `IndexedDB` notes that (`:local-over`), so that the copy
-  does not come first at the next visit. The notes of a record are counted, the mark of a
-  copy says how many its session had seen, and a note names the copy it is about if it could
-  be read: no clock is asked. The page
-  has no command to go back to a save that was kept apart; the browser's own storage tools
-  show it.
+  **What does not follow is kept before anything takes its place** (v3.8.4), under the
+  record's name and `:apart` (`:apart.2` to `:apart.9` after it), and a message says so. A
+  session knows what it goes on from in each store, and a copy in `localStorage` says which
+  record it follows from. So a copy comes first only while that is still the record; a save
+  that no store would take, held in memory until the game is opened again on the same page,
+  goes on only if what is loaded then is what it was played from; and a write removes the
+  copy in `localStorage` only if it is the one that this session knew. Anything else there
+  is kept first. If no copy can be made, nothing is replaced. If a copy that is over cannot be
+  removed, `IndexedDB` notes that (`:local-over`). The notes of a record are counted, and a
+  note names its copy: no clock is asked. The page has no command to go back to a save that
+  was kept apart; the browser's own storage tools show it.
+  Three things this cannot do. Two pages that play the same game at once: the last save
+  counts. A save went to `localStorage`, and later the browser no longer lets the page use
+  that at all: the older record is loaded, and nothing can know of the newer one. And a browser
+  that forgets what it stored.
   Save states follow the same rule, and a slot that could not be read says that instead of
   "empty". A state is loaded when its read ends only if that would still be allowed then:
   a movie, a session or another game may have begun meanwhile.
@@ -3719,8 +3719,15 @@ bar says **Saving is off: load the game again**.
   the Datach's 256-byte v3.3.0 save beside its 384-byte image), or a store that
   could not be read, leaves the session unpersisted and the record untouched,
   with the reason in the status bar.
+- **Every sequence, natively** (v3.8.4). What a read or a write does step by step is in
+  `web_keep.rs`, against a trait for the two stores. `web_keep_model.rs` runs that code on
+  a model of a browser: one page for ten steps with up to five failures, two pages for six
+  steps with up to three, or five with four, the other page acting before any call, from every state
+  that can come about. After each step no stored save may be lost, nothing older may be
+  loaded and nothing may be kept apart or left unstored without a word. It names the
+  shortest sequence that ends badly.
 - **Checked in two browsers.** The rules are pure and tested natively
-  (`web_store.rs`, `web_battery.rs`); the glue around them (`wasm_idb.rs`, the page-hide
+  (`web_store.rs`, `web_battery.rs`); what moves the bytes (`wasm_idb.rs`, the page-hide
   listener) runs only in a browser, where `tests/web/test_saves.py` drives it in Chromium
   and Firefox, with an `IndexedDB` that is refused among other things.
 - **A game that does not start changes nothing** (v3.8.3). The file picked in the page
