@@ -98,9 +98,10 @@
 #   BENCH_COPIES_MAX          how many copies of each program to time at most, where more are
 #                             needed (default 24; below BENCH_COPIES it counts as that many).
 #                             0 switches the rules of v3.8.4 off: BENCH_COPIES copies, once,
-#                             and the three fastest are not asked
+#                             the three fastest are not asked, and `auto` below is 0
 #   BENCH_BY_COPIES           1: no A/B, copies decide on every row; 0: as the table says;
-#                             auto (default): 1 on an AMD Zen 5 (see "Why the copies")
+#                             auto (default): 1 on an AMD Zen 5 (see "Why the copies"),
+#                             unless BENCH_COPIES or BENCH_COPIES_MAX is 0
 #   BENCH_CPUINFO             selftest only: read this file instead of /proc/cpuinfo
 #   BENCH_SETS                which builds to compare (default "core shipped
 #                             frontend", see SETS below)
@@ -224,6 +225,9 @@
 # after two. That is a calculation from two sets of copies (20 of 32 slow, and 13 of 120),
 # not a count of runs, and what is left of the risk.
 #
+# At the most, 24 copies of each in all nine rows, this takes 24 to 40 minutes of the job's 90 and
+# 0.5 GB of disk (docs/performance.md).
+#
 # What this does not see: a change that makes such meetings MORE LIKELY and the program no
 # slower otherwise.
 #
@@ -286,7 +290,7 @@ case "${BY_COPIES}" in
         # AMD's family 26 is Zen 5. Zen 3 and 4 have such a table too, and there no copy of
         # these programs was seen to be slow.
         BY_COPIES=0
-        if (( COPIES )) && [[ -r "${CPUINFO}" ]] \
+        if (( COPIES && COPIES_MAX )) && [[ -r "${CPUINFO}" && ! -d "${CPUINFO}" ]] \
             && grep -qE '^vendor_id[[:space:]]*: AuthenticAMD$' -- "${CPUINFO}" \
             && grep -qE '^cpu family[[:space:]]*: 26$' -- "${CPUINFO}"; then
             BY_COPIES=1
@@ -477,7 +481,7 @@ echo "    no verdict above ${MAX_NOISE_CV_PCT}% robust CV (host too noisy to res
 # to know what the machine was doing. Nothing branches on this — load average is
 # a lagging 1-minute figure and the runner may not be Linux, so the actual
 # contention decision is made from criterion's own per-sample data below.
-if [[ -r "${CPUINFO}" ]]; then
+if [[ -r "${CPUINFO}" && ! -d "${CPUINFO}" ]]; then
     # Hosted runners differ, and where the code lies costs one processor what it
     # does not cost another: two runs are comparable on the same one only.
     echo "    cpu:  $(sed -n 's/^model name[[:space:]]*: *//p' -- "${CPUINFO}" | sort | uniq -c | tr -s ' ' | paste -sd ';' -)"
@@ -972,14 +976,16 @@ read_copies() {
     python3 - "${MAX_REGRESSION_PCT}" "${BY_COPIES}" "${COPIES_MAX}" "${COPIES}" "$1" "$2" <<'PY'
 import statistics
 import sys
+from fractions import Fraction
 
-limit, by_copies = float(sys.argv[1]), sys.argv[2] == "1"
+# Exact, as the A/B is: as floats, 4.4 to 4 is 10.000000000000009 %, and over a limit of 10.
+limit, by_copies = Fraction(sys.argv[1]), sys.argv[2] == "1"
 most, step = int(sys.argv[3]), int(sys.argv[4])
 escalate = most > 0
 most = max(most, step)
 if "MISSING" in sys.argv[5] + sys.argv[6]:
     sys.exit("bench_relative_check: a copy wrote no estimate")
-base, head = (sorted(float(x) for x in a.split()) for a in sys.argv[5:7])
+base, head = (sorted(Fraction(x) for x in a.split()) for a in sys.argv[5:7])
 timed = len(base)
 fastest = [side[:3] for side in (base, head)]
 if timed >= 4:
@@ -995,25 +1001,35 @@ def slower(a, b):
     return (statistics.median(b) / statistics.median(a) - 1) * 100
 
 
-pct, how = slower(base, head), "by the medians"
-beyond_every_copy = (min(head) / max(base) - 1) * 100 > limit
-agreed = max(apart(base), apart(head)) <= limit
-# Two batches before a pass, where one file of each says little (see the header).
-enough = min(2 * step, most) if escalate and (by_copies or not agreed) else step
+beyond = (min(head) / max(base) - 1) * 100
+pct, how = None, ""
+if max(apart(base), apart(head)) <= limit:
+    pct, how = slower(base, head), "by the medians"
 # A third of the limit, as the noise of one run may be; this is a spread, and no CV.
-if not agreed and escalate and timed >= 3 and max(apart(side) for side in fastest) <= limit / 3:
-    pct, how, agreed = slower(*fastest), "by the three fastest", True
-if agreed and abs(pct) <= limit and timed >= enough:
+elif escalate and max(apart(side) for side in fastest) <= limit / 3:
+    pct, how = slower(*fastest), "by the three fastest"
+# Two batches before a pass, where one file of each says little (see the header).
+enough = min(2 * step, most) if escalate and (by_copies or how != "by the medians") else step
+if pct is not None and abs(pct) <= limit and timed >= enough:
     verdict = "pass"
 elif timed < most:
     verdict = "more"
-elif agreed:
+elif pct is not None:
     verdict = "slow" if pct > limit else "pass"
 else:
-    verdict = "slow" if beyond_every_copy else "unclear"
+    verdict = "slow" if beyond > limit else "unclear"
+if pct is not None:
+    said = f": {float(pct):+.2f}% {how}"
+elif verdict == "slow":
+    said = (
+        f", which do not agree, but even the fastest of the head is {float(beyond):+.2f}% "
+        "slower than the slowest of the base"
+    )
+else:
+    said = ", which do not agree"
 print(
-    f"{verdict} {timed} fresh copies of each: {pct:+.2f}% {how}; copies of the base are up to "
-    f"{apart(base):.1f}% apart, of the head {apart(head):.1f}%"
+    f"{verdict} {timed} fresh copies of each{said}; copies of the base are up to "
+    f"{float(apart(base)):.1f}% apart, of the head {float(apart(head)):.1f}%"
 )
 PY
 }

@@ -546,6 +546,13 @@ release), not per-PR-push.
    adds about two; no reading of a slowed program in those runs was within the limit after
    any batch, so the change could not have let one pass.
 
+   **The longest it can take there.** All three sets with 24 copies of each program in every row
+   are 9 rows and 432 timings. One took 3.3 s on the 9V45, and 5.5 s is the most a row of the
+   longer A/B took on a Xeon 6973P-C, so 24 to 40 minutes. What comes before it, builds
+   included, took 12 minutes on that Xeon. Together 36 to 52 minutes, of the 90 the job
+   has. That is worked out and was not run. The copies of one row are on disk together and are
+   deleted after it: 48 files of at most 11 MB (`frame_turn`; `full_frame` has 6), 0.5 GB.
+
    **The risk that is left.** The older program's copies can all be slow ones, and then a
    slowed program looks the same. How often was calculated, not counted: 20,000 draws from
    the copies timed on EPYC 9V45 machines, 32 of one program (20 slow, mostly 4.1 to 5.1 ms
