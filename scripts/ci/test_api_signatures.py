@@ -41,6 +41,8 @@ def changed(old: str, new: str) -> list[str]:
 
 # The case this was written for, #868: `IceServer::from_url`.
 SERVER = "pub struct Server; impl Server { pub fn from_url(_: &str) -> %s { todo!() } }"
+# One method on two types of one generic type: (type, result) twice.
+W = "pub struct W<T>(T); impl W<%s> { pub fn f(&self) -> %s { todo!() } } impl W<%s> { pub fn f(&self) -> %s { todo!() } }"
 # Every form of a type, in one signature.
 FORMS = """
 pub mod m { pub struct S<'a, T, const N: usize>(&'a [T; N]); }
@@ -80,6 +82,18 @@ class Signatures(unittest.TestCase):
              "pub mod x { pub struct S; } pub mod y { pub struct S; } pub fn f(_: y::S) {}"),
             ("pub struct W<T>(T); impl W<u8> { pub fn f() -> u8 { 0 } } impl W<u16> { pub fn f() -> u16 { 0 } }",
              "pub struct W<T>(T); impl W<u8> { pub fn f() -> u8 { 0 } } impl W<u16> { pub fn f() -> u32 { 0 } }"),
+            # The same method on another type, and two that change places (review of #876).
+            (W % ("u8", "u8", "i8", "i8"), W % ("u16", "u8", "i8", "i8")),
+            (W % ("u8", "u8", "u16", "u8"), W % ("u8", "u8", "u16", "u16")),
+            # A new path beside the old one, for the function and for its type.
+            ("pub mod m { pub fn f(_: u8) {} }", "pub mod m { pub fn f(_: u16) {} } pub use m::f;"),
+            ("pub mod m { pub struct S; impl S { pub fn f(_: u8) {} } }",
+             "pub mod m { pub struct S; impl S { pub fn f(_: i8) {} } } pub use m::S;"),
+            # A lifetime for one call of the function, or for each call of what it is given.
+            ("pub fn f<'a>(_: impl FnOnce(&'a u8)) {}", "pub fn f(_: impl for<'a> FnOnce(&'a u8)) {}"),
+            ("pub fn f<'a>(_: fn(&'a u8)) {}", "pub fn f(_: for<'a> fn(&'a u8)) {}"),
+            ("pub fn f<'a>(_: &dyn Fn(&'a u8)) {}", "pub fn f(_: &dyn for<'a> Fn(&'a u8)) {}"),
+            ("pub fn f<'a, 'b>(_: impl for<'c> FnOnce(&'a u8, &'c u8)) {}", "pub fn f<'a, 'b>(_: impl for<'c> FnOnce(&'b u8, &'c u8)) {}"),
             # Reached by another name, and behind a glob.
             ("mod p { pub fn g(_: u8) {} } pub use p::g as f;", "mod p { pub fn g(_: i8) {} } pub use p::g as f;"),
             ("mod p { pub fn f(_: u8) {} } pub use p::*;", "mod p { pub fn f(_: i8) {} } pub use p::*;"),
@@ -93,6 +107,12 @@ class Signatures(unittest.TestCase):
             ("pub fn f() {}", "pub const fn f() {}"),
             ("pub unsafe fn f() {}", "pub fn f() {}"),
             ("pub fn f(a: impl Copy + Send) {}", "pub fn f(a: impl Send + Copy) {}"),
+            # A type with a new and shorter path beside its old one.
+            ("pub mod m { pub struct S; } pub fn f(_: m::S) {}", "pub mod m { pub struct S; } pub use m::S; pub fn f(_: S) {}"),
+            ("pub trait T { type A; type B; } pub fn f(_: &dyn T<A = u8, B = i8>) {}", "pub trait T { type A; type B; } pub fn f(_: &dyn T<B = i8, A = u8>) {}"),
+            ("pub trait T { const C: usize; } pub fn f<const N: usize>(_: [u8; N]) {}", "pub trait T { const C: usize; } pub fn f<const M: usize>(_: [u8; M]) {}"),
+            ("pub struct S; #[doc(hidden)] impl S { pub fn f(_: u8) {} }", "pub struct S; #[doc(hidden)] impl S { pub fn f(_: i8) {} }"),
+            ('#[doc(alias = "x", hidden)] pub fn f(_: u8) {}', '#[doc(alias = "x", hidden)] pub fn f(_: i8) {}'),
             # Kept in another private module.
             ("mod p { pub struct S; } pub use p::S; pub fn f(_: S) {}", "mod q { pub struct S; } pub use q::S; pub fn f(_: S) {}"),
             # Nobody outside can name these.
@@ -107,24 +127,41 @@ class Signatures(unittest.TestCase):
         ):  # fmt: skip
             self.assertEqual(changed(old, new), [], new)
 
+    def test_two_methods_that_change_places(self) -> None:
+        self.assertEqual(
+            changed(W % ("u8", "u8", "u16", "u16"), W % ("u8", "u16", "u16", "u8")),
+            ["a::W::f: was `fn(&Self) -> u16` for `a::W<u16>`, is `fn(&Self) -> u8` for `a::W<u16>`",
+             "a::W::f: was `fn(&Self) -> u8` for `a::W<u8>`, is `fn(&Self) -> u16` for `a::W<u8>`"],
+        )  # fmt: skip
+
+    def test_a_change_is_told_once(self) -> None:
+        item = "pub mod m { pub fn f(_: %s) {} } pub use m::f; pub use m::f as g;"
+        self.assertEqual(changed(item % "u8", item % "i8"), ["a::f: was `fn(u8) -> ()`, is `fn(i8) -> ()`"])
+
+    def test_an_abi_is_written_as_in_rust(self) -> None:
+        for abi in ("C", "C-unwind", "system"):
+            found = sig.Crate(documented(f'pub extern "{abi}" fn f() {{}}')).signatures()["a::f"]
+            self.assertEqual([entry.text for entry in found], [f'extern "{abi}" fn() -> ()'])
+
     def test_every_form_of_a_type_is_written(self) -> None:
         self.assertEqual(
-            sig.Crate(documented(FORMS)).signatures()["a::all"],
+            [entry.text for entry in sig.Crate(documented(FORMS)).signatures()["a::all"]],
             ["fn(&'1 mut [T2], (u8,), *const u8, core::option::Option<a::m::S<'1, T2, 3>>, "
              "impl '1 + core::iter::traits::iterator::Iterator<Item = u8> + core::marker::Send, "
              "&dyn core::ops::function::Fn(u8) -> bool, fn(&str) -> !, <T2 as a::Tr>::Out, [T2; T3], "
              "alloc::boxed::Box<dyn a::Tr<Out = u8> + core::marker::Send + '1>, "
-             "impl core::ops::function::FnOnce(&'4 u8), (), &impl ?core::marker::Sized + a::Tr<Out: core::clone::Clone>) "
+             "impl for<'4> core::ops::function::FnOnce(&'4 u8), (), &impl ?core::marker::Sized + a::Tr<Out: core::clone::Clone>) "
              "-> core::result::Result<(), core::io::error::Error>"],
         )  # fmt: skip
 
     def test_a_form_that_is_not_known_is_an_error(self) -> None:
         doc = documented("pub fn f(a: u8) {}")
-        for item in doc["index"].values():
-            if "function" in item["inner"]:
-                item["inner"]["function"]["sig"]["inputs"][0][1] = {"new_form": {}}
-        with self.assertRaises(sig.Unreadable):
-            sig.changed(doc, doc)
+        for form in ({"new_form": {}}, "new_form"):
+            for item in doc["index"].values():
+                if "function" in item["inner"]:
+                    item["inner"]["function"]["sig"]["inputs"][0][1] = form
+            with self.assertRaises(sig.Unreadable):
+                sig.changed(doc, doc)
         with self.assertRaises(sig.Unreadable):
             sig.changed(doc, {**doc, "format_version": 0})
 

@@ -29,6 +29,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -145,8 +146,9 @@ def compare(crate: str, base: str) -> tuple[int, str]:
     return run.returncode, run.stdout
 
 
-def documentation(crate: str, base: str | None) -> dict:
-    """rustdoc's JSON that the tool has just built: of the release, or of this tree."""
+def documentation(crate: str, base: str | None, since: float = 0) -> dict:
+    """rustdoc's JSON that the tool has just built: of the release, or of this tree. `since`:
+    when it was started, so that what an earlier run left is not taken for its work."""
     name = crate.replace("-", "_")
     place = ROOT / "target/semver-checks"
     if base:
@@ -155,6 +157,8 @@ def documentation(crate: str, base: str | None) -> dict:
     manifests = sorted(place.glob(f"local-{name}-*/Cargo.toml"), key=lambda p: p.stat().st_mtime_ns)
     if not manifests:
         raise NotCompared(f"no documentation of {crate} below {place}")
+    if manifests[-1].stat().st_mtime < since - 1:  # a file's time may lag by a tick
+        raise NotCompared(f"the documentation of {crate} below {place} is of an earlier run")
     try:
         text = (manifests[-1].parent / f"target/doc/{name}.json").read_text(encoding="utf-8")
         return json.loads(text)
@@ -162,11 +166,11 @@ def documentation(crate: str, base: str | None) -> dict:
         raise NotCompared(f"no documentation of {crate}: {e}") from e
 
 
-def signatures(crate: str, base: str) -> tuple[int, list[str]]:
+def signatures(crate: str, base: str, since: float) -> tuple[int, list[str]]:
     """How many public functions both have, and those with another signature."""
     try:
-        both, other = api_signatures.changed(documentation(crate, base), documentation(crate, None))
-    except (api_signatures.Unreadable, KeyError, TypeError, ValueError) as e:
+        both, other = api_signatures.changed(documentation(crate, base, since), documentation(crate, None, since))
+    except (api_signatures.Unreadable, AttributeError, KeyError, TypeError, ValueError) as e:
         raise NotCompared(f"rustdoc's JSON is not read: {e!r}") from e
     if not both:
         raise NotCompared("no public function was compared")
@@ -209,11 +213,11 @@ def main(argv: list[str], run=compare, had=libraries_at, signed=signatures) -> i
         print(f"new since {base}, nothing to compare: {', '.join(new)}")
         crates = [crate for crate in crates if crate in before]
     for crate in crates:
-        report = ""
+        report, since = "", time.time()
         try:
             status, report = run(crate, base)
             checks, gone = read_report(status, report)
-            functions, other = signed(crate, base)
+            functions, other = signed(crate, base, since)
         except NotCompared as e:
             missed += 1
             print(f"{crate}: NOT COMPARED: {e}")

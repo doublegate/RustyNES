@@ -59,7 +59,7 @@ class ApiCompat(unittest.TestCase):
         """`main` for the crates of `answers`, and what it printed. `other`: the signatures of
         each crate that changed, or the error in reading them."""
 
-        def signed(crate: str, base: str) -> tuple[int, list[str]]:
+        def signed(crate: str, base: str, since: float) -> tuple[int, list[str]]:
             if isinstance(other, Exception):
                 raise other
             return 9, list(other)
@@ -144,7 +144,10 @@ class ApiCompat(unittest.TestCase):
                 with self.assertRaises(api.NotCompared):
                     api.documentation(crate, base)
             with self.assertRaises(api.NotCompared):
-                api.signatures("a-b", "v1.0.0")
+                api.signatures("a-b", "v1.0.0", 0)
+            # The tool writes the manifest at each run: this one is of an earlier run.
+            with self.assertRaises(api.NotCompared):
+                api.documentation("a-b", "v1.0.0", since=10)
 
     def test_a_library_that_is_gone_is_a_break(self) -> None:
         status, said = self.main({"a": (0, FINE)}, had=["a", "b"])
