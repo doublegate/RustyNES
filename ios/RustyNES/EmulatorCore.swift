@@ -535,6 +535,10 @@ final class EmulatorCore {
     /// `path`. Why that file cannot be used, if it cannot.
     func openMainUnit(_ path: String) -> String? { controller.openMainUnit(path: path) }
 
+    /// v3.8.4: what the player of a Vs. System game is told as it opens: a missing copy
+    /// protection, a light gun this app does not have.
+    var openingNotice: String? { controller.openingNotice() }
+
     /// v3.8.3 — copy the `.sav` at `path` if an earlier version made it longer than this
     /// one does. If that fails, `loadBatteryRam` refuses it.
     func keepLongerSave(_ path: String) { controller.keepLongerSave(path: path) }

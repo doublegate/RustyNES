@@ -118,7 +118,7 @@ use wasm_bindgen::JsCast;
 // wasm32, so using this consistently fixes the type mismatch.
 use web_time::Instant;
 
-use rustynes_core::{Buttons, Nes};
+use rustynes_core::{Buttons, InputDevice, Nes};
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
 use winit::event::WindowEvent;
@@ -593,7 +593,10 @@ fn configure_console_with_palette(
     nes.set_console_model(console_model_for(config));
     nes.set_custom_palette(palette);
     #[cfg(not(target_arch = "wasm32"))]
-    attach_expansion_device(config.input.expansion_device, nes);
+    nes.hold_devices(crate::emu::held_devices(
+        nes,
+        &crate::emu::FrameInputs::at_rest(config.input.expansion_device),
+    ));
 }
 
 /// v2.1.7 P5 — the opt-in PPU hardware-revision and power-on knobs from
@@ -719,57 +722,81 @@ fn palette_for_config(config: &crate::config::Config) -> Option<[[u8; 3]; 64]> {
     }
 }
 
-/// v2.1.0 — attach `device` on the player-2 port of `nes`, or detach it
-/// (`None` returns the port to the standard controller). The body of
-/// `App::sync_expansion_device`, split out (v2.9.8) so [`configure_console`]
-/// can attach the device to a console before it is installed.
+/// The region of the game that runs and what is plugged into its two ports, for the replay
+/// window and the input display (v3.8.4): a movie, a state or the game's header may have
+/// connected something else than the settings say. No device where no single console runs.
+fn region_and_ports(nes: Option<&Nes>) -> (rustynes_core::Region, [Option<InputDevice>; 2]) {
+    nes.map_or((rustynes_core::Region::Ntsc, [None, None]), |nes| {
+        let ports = [0, 1].map(|port| *nes.expansion_device(port));
+        (nes.region(), ports)
+    })
+}
+
+/// Whether the trigger of the light gun in `ports` is pulled, and whether it is aimed at the
+/// picture; the gun of port 1, if both have one.
 #[cfg(not(target_arch = "wasm32"))]
-fn attach_expansion_device(device: crate::config::ExpansionDevice, nes: &mut Nes) {
-    use crate::config::ExpansionDevice;
-    // v3.7.4: the Network Controller is the one device on port 1 ($4016);
-    // every other choice leaves that port to the standard pad, and the
-    // Network Controller leaves port 2 to it. Clearing an empty port is a
-    // no-op, so the earlier devices attach exactly as before.
-    if device == ExpansionDevice::NetworkController {
-        nes.set_expansion_device(1, None);
-    } else {
-        nes.set_expansion_device(0, None);
-    }
-    match device {
-        ExpansionDevice::None => nes.set_expansion_device(1, None),
-        ExpansionDevice::Zapper => {
-            nes.set_zapper(1, u16::MAX, u16::MAX, false);
+fn gun_on(ports: [Option<InputDevice>; 2]) -> (bool, bool) {
+    use rustynes_core::DeviceInput;
+    let gun = ports
+        .iter()
+        .find_map(|port| match DeviceInput::capture(port) {
+            DeviceInput::Zapper { x, y, trigger } | DeviceInput::VsZapper { x, y, trigger } => {
+                Some((trigger, x < 256 && y < 240))
+            }
+            _ => None,
+        });
+    gun.unwrap_or_default()
+}
+
+/// What the settings call the devices in `ports`; both light guns are "Zapper".
+fn on_ports(ports: [Option<InputDevice>; 2]) -> [crate::config::ExpansionDevice; 2] {
+    use crate::config::ExpansionDevice as Device;
+    ports.map(|port| match port {
+        None => Device::None,
+        Some(InputDevice::Zapper(_)) => Device::Zapper,
+        Some(InputDevice::Vaus(_)) => Device::Vaus,
+        Some(InputDevice::PowerPad(_)) => Device::PowerPad,
+        Some(InputDevice::SnesMouse(_)) => Device::SnesMouse,
+        Some(InputDevice::FamilyKeyboard(_)) => Device::FamilyKeyboard,
+        Some(InputDevice::FamilyTrainer(_)) => Device::FamilyTrainer,
+        Some(InputDevice::SuborKeyboard(_)) => Device::SuborKeyboard,
+        Some(InputDevice::KonamiHyperShot(_)) => Device::KonamiHyperShot,
+        Some(InputDevice::BandaiHyperShot(_)) => Device::BandaiHyperShot,
+        Some(InputDevice::HoriTrack(_)) => Device::HoriTrack,
+        Some(InputDevice::NetworkController(_)) => Device::NetworkController,
+    })
+}
+
+/// v3.8.4 — what the player of a Vs. System game is told as it opens: that its protection
+/// is missing, and that it is played with the light gun, which this program connects by
+/// itself where it has one ([`crate::emu::device_for`]). A cabinet of two consoles has none.
+pub(crate) fn vs_notice(
+    nes: &Nes,
+    chosen: crate::config::ExpansionDevice,
+    two_consoles: bool,
+) -> Option<String> {
+    let protection = nes
+        .vs_protection_notice()
+        .map(|_| crate::t!(StatusVsProtectionMissing).to_owned());
+    let gun = nes.wants_vs_zapper().then(|| {
+        if two_consoles {
+            return crate::t!(StatusVsGunTwoConsoles).to_owned();
         }
-        ExpansionDevice::Vaus => {
-            nes.set_paddle(1, 0x80, false);
+        #[cfg(not(target_arch = "wasm32"))]
+        if crate::emu::device_for(chosen, nes) == crate::config::ExpansionDevice::Zapper {
+            return crate::t!(StatusVsGunConnected).to_owned();
         }
-        ExpansionDevice::PowerPad => {
-            nes.set_power_pad(1, 0);
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = chosen;
+            crate::t!(StatusVsGunNone).to_owned()
         }
-        ExpansionDevice::SnesMouse => {
-            nes.set_snes_mouse(1, 0, 0, false, false, 0);
-        }
-        ExpansionDevice::FamilyKeyboard => {
-            nes.set_family_keyboard(1, [0; 9]);
-        }
-        ExpansionDevice::FamilyTrainer => {
-            nes.set_family_trainer(1, 0);
-        }
-        ExpansionDevice::SuborKeyboard => {
-            nes.set_subor_keyboard(1, [0; 9]);
-        }
-        ExpansionDevice::KonamiHyperShot => {
-            nes.set_konami_hyper_shot(1, 0);
-        }
-        ExpansionDevice::BandaiHyperShot => {
-            nes.set_bandai_hyper_shot(1, 0);
-        }
-        ExpansionDevice::HoriTrack => {
-            nes.set_hori_track(1, 0, 0, 0, false, false);
-        }
-        ExpansionDevice::NetworkController => {
-            nes.set_network_controller(0, 0);
-        }
+        #[cfg(not(target_arch = "wasm32"))]
+        crate::t!(StatusVsGunMissing).to_owned()
+    });
+    match (protection, gun) {
+        (Some(a), Some(b)) => Some(format!("{a} {b}")),
+        (a, b) => a.or(b),
     }
 }
 
@@ -2675,6 +2702,7 @@ impl App {
         // reach both too (`EmuCore::for_each_console`).
         configure_console(&self.config, &mut nes);
         let rhythm_notice = self.install_rhythm_rom(&mut nes);
+        let vs_notice = self.vs_notice(&nes, dual_cabinet.is_some());
         #[cfg(not(target_arch = "wasm32"))]
         let raw_cheats = if dual_cabinet.is_none() {
             Some(self.load_rom_cheats(&mut nes, fds_key))
@@ -2888,8 +2916,9 @@ impl App {
             (None, None) => crate::ui_shell::StatusMessage::success(loaded),
         });
         // After the "Loaded" status, so a failed save's error replaces it
-        // (#719 review).
+        // (#719 review), and before the Vs. notice, which is added to either.
         self.save_config_or_warn();
+        self.ui.also_say(vs_notice);
         eprintln!("rustynes: loaded {}", path.display());
     }
 
@@ -5833,9 +5862,9 @@ impl App {
     /// v1.5.0 "Lens" Workstream C2 — build the read-only port-topology +
     /// timebase snapshot for the Replay / TAS window from the host config +
     /// the cartridge `region`. Frontend-only; never touches the replay path.
-    const fn build_replay_info(
+    fn build_replay_info(
         &self,
-        region: rustynes_core::Region,
+        (region, ports): (rustynes_core::Region, [Option<InputDevice>; 2]),
     ) -> crate::movie_ui::ReplayInfo {
         use crate::config::ExpansionDevice;
         let (region_label, region_hz) = match region {
@@ -5843,27 +5872,22 @@ impl App {
             rustynes_core::Region::Dendy => ("Dendy", 50),
             rustynes_core::Region::Ntsc => ("NTSC", 60),
         };
-        let port1 = if matches!(
-            self.config.input.expansion_device,
-            ExpansionDevice::NetworkController
-        ) {
-            "Network Controller"
-        } else {
-            "Standard pad"
+        let label = |port: Option<InputDevice>| match (port, on_ports([port, None])[0]) {
+            (Some(InputDevice::Zapper(gun)), _) if gun.is_vs() => "Vs. light gun",
+            (_, ExpansionDevice::None) => "Standard pad",
+            (_, ExpansionDevice::NetworkController) => "Network Controller",
+            (_, ExpansionDevice::Zapper) => "Zapper",
+            (_, ExpansionDevice::Vaus) => "Arkanoid Vaus",
+            (_, ExpansionDevice::PowerPad) => "Power Pad",
+            (_, ExpansionDevice::SnesMouse) => "SNES mouse",
+            (_, ExpansionDevice::FamilyKeyboard) => "Family BASIC keyboard",
+            (_, ExpansionDevice::FamilyTrainer) => "Family Trainer mat",
+            (_, ExpansionDevice::SuborKeyboard) => "Subor keyboard",
+            (_, ExpansionDevice::KonamiHyperShot) => "Konami Hyper Shot",
+            (_, ExpansionDevice::BandaiHyperShot) => "Bandai Hyper Shot",
+            (_, ExpansionDevice::HoriTrack) => "Hori Track",
         };
-        let port2 = match self.config.input.expansion_device {
-            ExpansionDevice::None | ExpansionDevice::NetworkController => "Standard pad",
-            ExpansionDevice::Zapper => "Zapper",
-            ExpansionDevice::Vaus => "Arkanoid Vaus",
-            ExpansionDevice::PowerPad => "Power Pad",
-            ExpansionDevice::SnesMouse => "SNES mouse",
-            ExpansionDevice::FamilyKeyboard => "Family BASIC keyboard",
-            ExpansionDevice::FamilyTrainer => "Family Trainer mat",
-            ExpansionDevice::SuborKeyboard => "Subor keyboard",
-            ExpansionDevice::KonamiHyperShot => "Konami Hyper Shot",
-            ExpansionDevice::BandaiHyperShot => "Bandai Hyper Shot",
-            ExpansionDevice::HoriTrack => "Hori Track",
-        };
+        let [port1, port2] = ports.map(label);
         crate::movie_ui::ReplayInfo {
             region: region_label,
             region_hz,
@@ -5873,20 +5897,98 @@ impl App {
         }
     }
 
-    /// v2.1.0 — (re)attach the configured non-standard device on the player-2
-    /// port, or detach it (returning to the standard controller). Called
-    /// whenever the device selection changes; a ROM load and a power cycle
-    /// attach it through [`configure_console`] instead (v2.9.8), before the
-    /// console runs.
+    /// v2.1.0 — connect the device that was chosen anew, and nothing else
+    /// ([`rustynes_core::Nes::hold_devices`]). The next live frame does the same; this is for
+    /// what is shown until then. A ROM load and a power cycle go through
+    /// [`configure_console`] (v2.9.8), before the console runs.
     #[cfg(not(target_arch = "wasm32"))]
     fn sync_expansion_device(&self) {
         if self.netplay_is_active() {
             return; // `apply_what_netplay_held_back`
         }
-        let device = self.config.input.expansion_device;
+        // The mouse's motion is the next frame's.
+        let inputs = crate::emu::FrameInputs {
+            mouse_delta: (0, 0),
+            ..self.frame_inputs()
+        };
         let mut guard = self.emu.lock();
+        if guard.movie.is_playing() {
+            return; // its devices are its own; the player's come with the next live frame
+        }
         if let Some(nes) = guard.nes.as_mut() {
-            attach_expansion_device(device, nes);
+            nes.hold_devices(crate::emu::held_devices(nes, &inputs));
+        }
+    }
+
+    /// The pointer over the game: where it is, and its buttons, for whatever device takes
+    /// them. Which device that is, is not asked here: a gun that the game's header had
+    /// connected by itself is aimed as one the player chose (v3.8.4).
+    #[cfg(not(target_arch = "wasm32"))]
+    fn pointer_event(&mut self, event: &winit::event::WindowEvent) {
+        use winit::event::WindowEvent;
+        match *event {
+            WindowEvent::CursorMoved { position, .. } => {
+                // v1.2.0 Workstream D — accumulate the SNES-mouse relative motion
+                // from the cursor delta, scaled to NES pixels (the window maps to
+                // the 256x240 screen). Drained per produced/published frame.
+                if let Some((px, py)) = self.cursor_pos {
+                    let (ww, wh) = self.window_size;
+                    let dx = (position.x - px) * 256.0 / f64::from(ww.max(1));
+                    let dy = (position.y - py) * 240.0 / f64::from(wh.max(1));
+                    self.mouse_motion_accum.0 += dx;
+                    self.mouse_motion_accum.1 += dy;
+                }
+                // Track the cursor for the Zapper aim / Vaus paddle position.
+                self.cursor_pos = Some((position.x, position.y));
+            }
+            WindowEvent::MouseInput { state, button, .. } => {
+                // v1.0.0 — a click on the always-on shell (a menu / window /
+                // status bar) must not also fire the Zapper / Vaus. Skip the NES
+                // mouse-press when egui claimed the pointer.
+                let egui_pointer = self
+                    .debugger
+                    .as_ref()
+                    .is_some_and(DebuggerOverlay::wants_egui_input);
+                // v3.8.3 — a release counts wherever the pointer is by then.
+                let egui_pointer = egui_pointer && state == winit::event::ElementState::Pressed;
+                if button == winit::event::MouseButton::Left && !egui_pointer {
+                    self.mouse_pressed = state == winit::event::ElementState::Pressed;
+                    // v2.3.6 workstream 0, defect 2 — clicking the game view pins
+                    // that pixel in the Pixel Provenance inspector. The NES image
+                    // is a raw wgpu blit rather than an egui widget, so there is
+                    // no `Response` to hit-test; the conversion inverts the blit's
+                    // own letterbox/crop transform (`gfx::window_to_nes_pixel`) so
+                    // it is correct at any window size, aspect setting and
+                    // overscan crop. A click on a letterbox bar maps to `None` and
+                    // pins nothing, rather than silently pinning an edge pixel.
+                    if state == winit::event::ElementState::Pressed
+                        && let Some((cx, cy)) = self.cursor_pos
+                        && self
+                            .debugger
+                            .as_ref()
+                            .is_some_and(DebuggerOverlay::provenance_open)
+                        && let Some((nx, ny)) = crate::gfx::window_to_nes_pixel(
+                            self.window_size.0,
+                            self.window_size.1,
+                            self.config.ui.pixel_aspect_correction,
+                            crate::gfx::effective_overscan(
+                                self.config.graphics.hide_overscan,
+                                self.config.graphics.overscan,
+                            ),
+                            cx,
+                            cy,
+                        )
+                        && let Some(dbg) = self.debugger.as_mut()
+                    {
+                        dbg.set_provenance_pick(nx, ny);
+                    }
+                }
+                // v1.2.0 Workstream D — the SNES mouse's right button.
+                if button == winit::event::MouseButton::Right && !egui_pointer {
+                    self.mouse_right_pressed = state == winit::event::ElementState::Pressed;
+                }
+            }
+            _ => {}
         }
     }
 
@@ -6073,36 +6175,19 @@ impl App {
         &self,
         pads: [Buttons; 4],
         players: usize,
+        plugged: [Option<InputDevice>; 2],
     ) -> crate::debugger::MiniaturesSnapshot {
         use crate::debugger::{ExpansionMini, MiniaturesSnapshot};
-        let expansion = {
+        let (port, expansion) = {
             use crate::config::ExpansionDevice;
-            // Map the cursor X into 0..=255 for the Vaus paddle / aim, and decide
-            // whether the cursor is on the NES screen (Zapper light sensor).
-            // `on_screen` is the Zapper's light indicator, so it must agree with
-            // the aim the core actually receives — same converter, same answer
-            // (v2.3.6). It used to be a third independent full-window stretch,
-            // which reported "on screen" for a cursor sitting on a black bar.
-            // The knob keeps the full-window sweep, matching the Vaus branch of
-            // `mouse_nes` for the same reason given there.
-            let (knob, on_screen) = self.cursor_pos.map_or((0x80u8, false), |(cx, cy)| {
-                let (ww, wh) = self.window_size;
-                let nx = (cx / f64::from(ww.max(1))) * 256.0;
-                let on = crate::gfx::window_to_nes_pixel(
-                    ww,
-                    wh,
-                    self.config.ui.pixel_aspect_correction,
-                    crate::gfx::effective_overscan(
-                        self.config.graphics.hide_overscan,
-                        self.config.graphics.overscan,
-                    ),
-                    cx,
-                    cy,
-                )
-                .is_some();
+            // Map the cursor X into 0..=255 for the Vaus paddle. The knob keeps the
+            // full-window sweep, matching the Vaus branch of `mouse_nes` for the reason
+            // given there.
+            let knob = self.cursor_pos.map_or(0x80u8, |(cx, _)| {
+                let nx = (cx / f64::from(self.window_size.0.max(1))) * 256.0;
                 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
                 let knob = nx.clamp(0.0, 255.0) as u8;
-                (knob, on)
+                knob
             });
             #[allow(clippy::cast_possible_truncation)]
             let (mdx, mdy) = {
@@ -6120,12 +6205,19 @@ impl App {
             )
             .unwrap_or(u8::MAX);
             let khs = self.input.konami_hyper_shot();
-            match self.config.input.expansion_device {
+            // What is plugged in, which a movie or the game's header may have chosen, and
+            // not what the settings say (v3.8.4). There is room for one: port 1's first.
+            let (port, shown) = match on_ports(plugged) {
+                [ExpansionDevice::None, second] => (1, second),
+                [first, _] => (0, first),
+            };
+            let drawn = match shown {
                 ExpansionDevice::None => ExpansionMini::None,
-                ExpansionDevice::Zapper => ExpansionMini::Zapper {
-                    trigger: self.mouse_pressed,
-                    on_screen,
-                },
+                // As the game has it, which during a movie is not the mouse.
+                ExpansionDevice::Zapper => {
+                    let (trigger, on_screen) = gun_on(plugged);
+                    ExpansionMini::Zapper { trigger, on_screen }
+                }
                 ExpansionDevice::Vaus => ExpansionMini::Vaus {
                     knob,
                     button: self.mouse_pressed,
@@ -6165,12 +6257,14 @@ impl App {
                 ExpansionDevice::NetworkController => ExpansionMini::NetworkController {
                     keys: self.input.network_keys(),
                 },
-            }
+            };
+            (port, drawn)
         };
         MiniaturesSnapshot {
             pads,
             players,
             expansion,
+            port,
         }
     }
 
@@ -6288,6 +6382,7 @@ impl App {
             mouse_pressed: self.mouse_pressed,
             turbo_mask: self.turbo_mask(),
             turbo_period: self.config.input.turbo_period,
+            opposing_directions: self.config.input.allow_opposing_directions,
             // v1.2.0 Workstream F1 — OR the touch Power Pad mat mask into the
             // keyboard-driven one (native keymap on wasm-winit + touch overlay).
             #[cfg(target_arch = "wasm32")]
@@ -8836,6 +8931,11 @@ impl App {
         }
     }
 
+    /// [`vs_notice`] for the device the player chose.
+    fn vs_notice(&self, nes: &Nes, two_consoles: bool) -> Option<String> {
+        vs_notice(nes, self.config.input.expansion_device, two_consoles)
+    }
+
     /// v3.7.5 — give `nes` the user's rhythm ROM if it has an EPSM. Returns the
     /// notice for a game whose drums cannot play as they should, which the
     /// caller shows with its "Loaded" status: set here, that status would
@@ -10731,10 +10831,7 @@ impl App {
             view.race = race_perf;
             view.rewind_enabled = self.config.rewind.enabled;
             view.rewind_frames = emu.nes.as_ref().map_or(0, rustynes_core::Nes::rewind_len);
-            let region = emu
-                .nes
-                .as_ref()
-                .map_or(rustynes_core::Region::Ntsc, rustynes_core::Nes::region);
+            let region = region_and_ports(emu.nes.as_ref());
             (
                 emu.current_fps(),
                 emu.movie.status(),
@@ -10784,12 +10881,13 @@ impl App {
         // expansion device; wasm pushes a pads-only snapshot (the expansion live
         // state is native-only).
         #[cfg(not(target_arch = "wasm32"))]
-        let miniatures = self.input_miniatures_snapshot(input_pads, input_players);
+        let miniatures = self.input_miniatures_snapshot(input_pads, input_players, region.1);
         #[cfg(target_arch = "wasm32")]
         let miniatures = crate::debugger::MiniaturesSnapshot {
             pads: input_pads,
             players: input_players,
             expansion: crate::debugger::ExpansionMini::None,
+            port: 1,
         };
         if let Some(debugger) = self.debugger.as_mut() {
             debugger.set_fps(fps);
@@ -11737,10 +11835,7 @@ impl App {
                         crate::perf::PerfView::default()
                     };
                     view.target_ms = emu.frame_duration.as_secs_f32() * 1000.0;
-                    let region = emu
-                        .nes
-                        .as_ref()
-                        .map_or(rustynes_core::Region::Ntsc, rustynes_core::Nes::region);
+                    let region = region_and_ports(emu.nes.as_ref());
                     (emu.current_fps(), emu.movie.status(), region, view)
                 };
                 let replay_info = self.build_replay_info(region);
@@ -12326,8 +12421,10 @@ impl App {
         // its cabinet in `install_nes_wasm`, from the same decision.
         #[cfg(not(target_arch = "wasm32"))]
         let dual_cabinet = self.cabinet_for_image(&nes, &self.rom_bytes, sample_rate);
+        // The browser has no light gun for one console either, so what is said of it below is
+        // the same for two.
         #[cfg(target_arch = "wasm32")]
-        let _ = sample_rate;
+        let (dual_cabinet, _) = (None::<()>, sample_rate);
         if let Some((max_bytes, keyframe_period)) = rewind_budget(&self.config) {
             nes.enable_rewind_with(max_bytes, keyframe_period);
         }
@@ -12361,9 +12458,10 @@ impl App {
         // These were pushed after that point, one lock at a time, until v2.9.8.
         configure_console(&self.config, &mut nes);
         if let Some(notice) = self.install_rhythm_rom(&mut nes) {
-            self.ui
-                .add_status(crate::ui_shell::StatusMessage::info(notice));
+            self.ui.add_status(StatusMessage::info(notice));
         }
+        // Said at the end: what comes until then may set the line anew.
+        let vs_notice = self.vs_notice(&nes, dual_cabinet.is_some());
         // A cabinet's consoles carry no cheats, as on the menu load path.
         #[cfg(not(target_arch = "wasm32"))]
         let raw_cheats = if dual_cabinet.is_none() {
@@ -12463,6 +12561,7 @@ impl App {
         #[cfg(feature = "retroachievements")]
         self.load_ra_game();
         self.show_music_player();
+        self.ui.also_say(vs_notice);
         // First frame kick. On native this redraw just presents; the
         // wall-clock pacer in `about_to_wait` drives production. On wasm32
         // this is the FIRST `requestAnimationFrame` of the rAF-driven
@@ -13068,67 +13167,8 @@ impl ApplicationHandler<AppEvent> for App {
                 }
             }
             #[cfg(not(target_arch = "wasm32"))]
-            WindowEvent::CursorMoved { position, .. } => {
-                // v1.2.0 Workstream D — accumulate the SNES-mouse relative motion
-                // from the cursor delta, scaled to NES pixels (the window maps to
-                // the 256x240 screen). Drained per produced/published frame.
-                if let Some((px, py)) = self.cursor_pos {
-                    let (ww, wh) = self.window_size;
-                    let dx = (position.x - px) * 256.0 / f64::from(ww.max(1));
-                    let dy = (position.y - py) * 240.0 / f64::from(wh.max(1));
-                    self.mouse_motion_accum.0 += dx;
-                    self.mouse_motion_accum.1 += dy;
-                }
-                // Track the cursor for the Zapper aim / Vaus paddle position.
-                self.cursor_pos = Some((position.x, position.y));
-            }
-            #[cfg(not(target_arch = "wasm32"))]
-            WindowEvent::MouseInput { state, button, .. } => {
-                // v1.0.0 — a click on the always-on shell (a menu / window /
-                // status bar) must not also fire the Zapper / Vaus. Skip the NES
-                // mouse-press when egui claimed the pointer.
-                let egui_pointer = self
-                    .debugger
-                    .as_ref()
-                    .is_some_and(DebuggerOverlay::wants_egui_input);
-                // v3.8.3 — a release counts wherever the pointer is by then.
-                let egui_pointer = egui_pointer && state == winit::event::ElementState::Pressed;
-                if button == winit::event::MouseButton::Left && !egui_pointer {
-                    self.mouse_pressed = state == winit::event::ElementState::Pressed;
-                    // v2.3.6 workstream 0, defect 2 — clicking the game view pins
-                    // that pixel in the Pixel Provenance inspector. The NES image
-                    // is a raw wgpu blit rather than an egui widget, so there is
-                    // no `Response` to hit-test; the conversion inverts the blit's
-                    // own letterbox/crop transform (`gfx::window_to_nes_pixel`) so
-                    // it is correct at any window size, aspect setting and
-                    // overscan crop. A click on a letterbox bar maps to `None` and
-                    // pins nothing, rather than silently pinning an edge pixel.
-                    if state == winit::event::ElementState::Pressed
-                        && let Some((cx, cy)) = self.cursor_pos
-                        && self
-                            .debugger
-                            .as_ref()
-                            .is_some_and(DebuggerOverlay::provenance_open)
-                        && let Some((nx, ny)) = crate::gfx::window_to_nes_pixel(
-                            self.window_size.0,
-                            self.window_size.1,
-                            self.config.ui.pixel_aspect_correction,
-                            crate::gfx::effective_overscan(
-                                self.config.graphics.hide_overscan,
-                                self.config.graphics.overscan,
-                            ),
-                            cx,
-                            cy,
-                        )
-                        && let Some(dbg) = self.debugger.as_mut()
-                    {
-                        dbg.set_provenance_pick(nx, ny);
-                    }
-                }
-                // v1.2.0 Workstream D — the SNES mouse's right button.
-                if button == winit::event::MouseButton::Right && !egui_pointer {
-                    self.mouse_right_pressed = state == winit::event::ElementState::Pressed;
-                }
+            WindowEvent::CursorMoved { .. } | WindowEvent::MouseInput { .. } => {
+                self.pointer_event(&event);
             }
             WindowEvent::DroppedFile(path) => {
                 // Native filesystem drag-and-drop. winit's web backend never
@@ -15155,6 +15195,8 @@ mod leave_tests;
 mod netplay_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod shell_tests;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod vs_tests;
 
 #[cfg(test)]
 mod tests {
@@ -15805,6 +15847,15 @@ mod tests {
             .expect("there");
         for call in ["apply_per_game_shader(", "maybe_load_hd_pack_for_rom("] {
             assert_eq!(start.matches(call).count(), 1, "{call}");
+        }
+        // v3.8.4: the Vs. notice comes after everything that sets the status line anew.
+        let notice = start.find("also_say(vs_notice)").expect("said");
+        for call in [
+            "add_status(",
+            "maybe_load_hd_pack_for_rom(",
+            "load_ra_game(",
+        ] {
+            assert!(start.rfind(call).expect(call) < notice, "{call}");
         }
     }
 

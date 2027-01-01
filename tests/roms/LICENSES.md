@@ -344,14 +344,15 @@ commercial software.
 - `AccuracyCoin/sub-tests/` (34 `.nes`): the boot-into-one-test derivatives of
   `AccuracyCoin.asm` described above, all MIT (inheriting upstream).
 
-The authoritative running total is 361 committed `.nes` files under
+The authoritative running total is 362 committed `.nes` files under
 `tests/roms/` (per `git ls-files`; excluding the gitignored `tests/roms/external/`
 and any untracked clone contents); no commercial
 ROM is among them. (This line said 338 while `git ls-files` counted 339; the
 v3.6.0 recount is 339 plus the two `dap/` fixtures below. It then said 341
 while `git ls-files` counted 347: v3.7.4's six `rambo1/` ROMs were never
 added to it. v3.7.5 adds the six `epsm/` ROMs, the last of which the total had
-missed, and v3.8.0 the seven `hazards/` ROMs and the one `ghost/` ROM.)
+missed, v3.8.0 the seven `hazards/` ROMs and the one `ghost/` ROM, and v3.8.4 the
+one `vs/` ROM.)
 
 ## `dap/`: the source-level debugger fixtures (RustyNES, v3.6.0)
 
@@ -387,6 +388,17 @@ linked. `python3 tests/roms/hazards/build.py --check` rebuilds them and compares
 | `hazards/alignment.nes` | reads `$2002` on the dot the vblank flag is set |
 | `hazards/dma_phase.nes` | the same after an OAM DMA of 513 or 514 cycles |
 | `hazards/expected.txt` | the read at fault in each, from the linker's labels |
+
+## `vs/`: the Vs. System ROMs (RustyNES, v3.8.4)
+
+`vs/build.py` was written for RustyNES from the nesdev wiki and is dedicated to the
+public domain under **CC0-1.0**, like what it builds with `ca65`/`ld65` (cc65
+034f73a9e); no library or runtime is linked. `python3 tests/roms/vs/build.py --check`
+rebuilds and compares.
+
+| File | What it does |
+| --- | --- |
+| `vs/gun.nes` | reads the Vs. System's light gun in blanking and down the picture |
 
 ## `epsm/`: the EPSM register-path ROMs (RustyNES, v3.7.5)
 

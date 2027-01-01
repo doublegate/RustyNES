@@ -1673,6 +1673,10 @@ jobs:
       - name: The EPSM test ROMs match their generator
         if: ${{ !cancelled() && env.CC65_HOME != '' }}
         run: python3 tests/roms/epsm/build.py --check
+      # v3.8.4: the same for the Vs. System's ROMs (tests/roms/vs/).
+      - name: The Vs. System test ROMs match their generator
+        if: ${{ !cancelled() && env.CC65_HOME != '' }}
+        run: python3 tests/roms/vs/build.py --check
 
   # v3.8.1 (`T-DOCS-MERMAID-IMAGES`): every Mermaid diagram is a `.mmd`
   # source under docs/images/ with a committed light and dark SVG, embedded with

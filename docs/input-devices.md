@@ -1,7 +1,8 @@
-# Input devices added in v3.7.4
+# Input devices added since v3.7.4
 
 This is the spec for the input devices v3.7.4 added and for the Family BASIC
-keyboard scan it corrected. It complements the device overview in
+keyboard scan it corrected, and for the Vs. System's light gun of v3.8.4
+([below](#the-vs-systems-light-gun-v384)). It complements the device overview in
 [`compatibility.md`](compatibility.md) and the frontend wiring in
 [`frontend.md`](frontend.md). Every behaviour below comes from the `NESdev`
 wiki mirror in `nesdev_wiki/`; no emulator source was read
@@ -176,3 +177,77 @@ The ROM drew sensors 6 and 7 pressed, with the centroid disk between them. Its
 history ticker listed the six events in that order, matching the README's
 screenshot. The 12-sensor numbering (bit *i* = sensor *i + 1*) and the
 press/release order are confirmed.
+
+## The Vs. System's light gun (v3.8.4)
+
+NES 2.0 expansion device `$07`. The sources are the wiki's "Zapper" page, section
+"Vs. System", and Nocash's hardware notes "Everynes", section "VS System Lightguns"
+(`https://problemkaputt.de/everynes.htm`); they agree. No emulator source was read.
+
+The gun is the NES Zapper wired otherwise. The two lines the Zapper answers on carry DIP
+switches in the cabinet, so the gun's signals go into the right stick's shift register, on
+`$4016`. A strobe and eight reads of bit 0 give:
+
+| Read | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Stick | A | B | 1 | 3 | Up | Down | Left | Right |
+| Gun | 0 | 0 | 0 | 0 | 1 (cable whole) | 0 | light | trigger |
+
+- **Light is 1** when the gun sees some, the opposite of the NES Zapper. The trigger is 1
+  when pulled.
+- **The strobe takes the light, the read does not.** The register takes its inputs while
+  `$4016` bit 0 is high, so read 7 tells what the gun saw at the end of the strobe. A game
+  that waits for the light strobes again and again. A read that the DMC's DMA stretches
+  clocks the register once, as it does a pad's.
+- **What it sees** is the NES Zapper's model unchanged (`docs/frontend.md`, "Zapper
+  light-timing"): nine pixels around the aim, in the colours of the cabinet's own PPU, from
+  the line the beam draws them until 22 lines later. That a 2C04 has its white elsewhere than
+  a 2C02 is therefore taken care of.
+- **After the eighth read** the reads give 1, as with a pad. Neither page says so
+  (`BestEffort`).
+- **The buttons 1 and 3** of the right stick cannot be read with the gun there; both pages
+  give 0. The left stick, with buttons 2 and 4, stays on `$4017`.
+
+In the core: `Nes::set_vs_zapper(port, x, y, trigger)` for port 0, or
+`Nes::set_light_gun(x, y, trigger)`, which takes the Vs. System's gun in a cabinet and the
+NES Zapper on port 2 elsewhere. `Nes::wants_vs_zapper()` is true where the header names
+`$07`; the core attaches nothing by itself. The device is an
+`InputDevice::Zapper` for which `ZapperState::is_vs()` is true.
+
+- **Save states** hold it under tag 12 of the BUS section: the Zapper's fields and the shift
+  register's (buttons, shift, strobe, owed shift). Older states load; a v3.8.3 build refuses
+  a state with this gun, as an unknown device.
+- **Movies** record it as `DeviceInput::VsZapper` (tag 12). A v3.8.3 build refuses such a
+  movie.
+- **Netplay** carries pads only, as with every device: neither side has the gun.
+- **When it is there.** What is on a port covers the pad there, and a state or a movie brings the
+  devices it was made with. One rule, in the core, settles that for every device and every host:
+  `Nes::hold_devices([DeviceInput; 2])`, and `VsDualSystem::hold_devices([DeviceInput; 4])`. Before
+  a frame of live play the host says all that it holds on both ports, and they then have exactly
+  what the same call gives a console that was just opened; a device of the same kind keeps its
+  inner state. A light gun is the one the console takes: in a Vs. System its own on `$4016`, and
+  only one, elsewhere the NES Zapper on the port that holds it. While a movie plays, the devices
+  are its own: one without any, as an imported one, plays with pads though the header asks for
+  the gun. The player's come back with the first frame after it.
+- **The buttons** are on `$4017` while the gun is connected, so the pads of players 1 and 2 both
+  press them, on the desktop and in RetroArch. One stick cannot be held both ways of an axis, so
+  opposite directions of the two are let go, unless the desktop's `allow_opposing_directions` is
+  on or a script set the buttons. A movie records what the console read.
+- **Two consoles** (`DualSystem`) have pads alone on every host yet. Of a game whose header asks
+  for the gun the player is told so.
+
+Who connects it:
+
+| Host | |
+| --- | --- |
+| Desktop | By itself, if the header asks for it and no other device is chosen under **Input**; and for "Zapper" with any Vs. System game. The mouse aims, its left button shoots, and the status line says so |
+| RetroArch | "NES Zapper" on port 1 or 2 means this gun in a Vs. System game. The pads of both ports press the buttons. A core cannot choose a port's device, so it shows a message when the header asks for the gun and no port has it |
+| Browser, Android, iOS | They have no light gun; a message says that the game is played with one and that this version has none |
+| The small canvas build for other pages (`wasm-canvas`) | No light gun either. It has no status line: the message goes to the browser's console only |
+
+Test: `crates/rustynes-core/tests/vs_light_gun.rs` with our own ROM
+`tests/roms/vs/gun.nes`, which reads the report in blanking, counts the lines on which it
+sees light, and tells the light of the strobe from the light of the read. No commercial game
+that uses the gun has been tried.
+
+No golden or snapshot moved: nothing changes until the gun is attached.

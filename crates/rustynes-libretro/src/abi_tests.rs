@@ -44,6 +44,8 @@ static LAST_MAP_LEN: AtomicI64 = AtomicI64::new(-1);
 static MAP_SETS: AtomicU32 = AtomicU32::new(0);
 /// Whether the fake light gun on every port reports its trigger held.
 static TRIGGER: AtomicBool = AtomicBool::new(false);
+/// The port whose light gun has it; `u32::MAX` for every one.
+static TRIGGER_PORT: AtomicU32 = AtomicU32::new(u32::MAX);
 /// Every line the core wrote through the fake frontend's log interface.
 static LOGGED: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
@@ -635,7 +637,8 @@ unsafe extern "C" fn input_state(port: c_uint, device: c_uint, _: c_uint, id: c_
     i16::from(
         device == RETRO_DEVICE_LIGHTGUN
             && id == RETRO_DEVICE_ID_LIGHTGUN_TRIGGER
-            && TRIGGER.load(SeqCst),
+            && TRIGGER.load(SeqCst)
+            && [port, u32::MAX].contains(&TRIGGER_PORT.load(SeqCst)),
     )
 }
 
@@ -3410,6 +3413,166 @@ fn a_state_carries_the_four_screens() {
         "the state's own run, not the option's"
     );
     unload();
+}
+
+/// v3.8.4: a Vs. System game played with the light gun. With no port set to one the player is
+/// told where to choose it; set on port 2, it is the cabinet's gun, and its trigger is the
+/// eighth bit the game reads on `$4016`.
+#[test]
+fn a_vs_gun_game_is_played_through_the_frontends_light_gun() {
+    static GUN: &[u8] = include_bytes!("../../../tests/roms/vs/gun.nes");
+    let _frontend = frontend();
+    let shown = || held(&MESSAGES).clone();
+    for port in 0..2 {
+        set_port(port, RETRO_DEVICE_JOYPAD);
+    }
+    let before = shown().len();
+    assert!(load(GUN, true));
+    run_frame();
+    let said = &shown()[before..];
+    assert!(said.len() == 1 && said[0].contains("light gun"), "{said:?}");
+
+    // The frontend gives the ports their saved devices after the game is loaded.
+    unload();
+    let before = shown().len();
+    assert!(load(GUN, true));
+    set_port(1, RETRO_DEVICE_LIGHTGUN);
+    run_frame();
+    assert_eq!(shown().len(), before, "a port is one by the first frame");
+
+    KEEP_FRAME.store(true, SeqCst);
+    // The ROM shows what it read as squares; the eighth is at row 3, column 15.
+    let eighth = |pulled: bool| {
+        TRIGGER.store(pulled, SeqCst);
+        for _ in 0..12 {
+            run_frame();
+        }
+        held(&LAST_FRAME)[(3 * 8 + 4) * 256 * 4 + (15 * 8 + 4) * 4]
+    };
+    for gun in 0..2 {
+        set_port(gun, RETRO_DEVICE_LIGHTGUN);
+        set_port(1 - gun, RETRO_DEVICE_JOYPAD);
+        TRIGGER_PORT.store(gun, SeqCst);
+        assert_eq!((eighth(false), eighth(true)), (0, 0xFF), "on port {gun}");
+    }
+    TRIGGER_PORT.store(u32::MAX, SeqCst);
+    TRIGGER.store(false, SeqCst);
+    KEEP_FRAME.store(false, SeqCst);
+
+    // The cabinet's buttons are on $4017, whichever port has the gun and whichever a pad: a
+    // player with one pad has it on port 1. `$600F` is the button A the ROM read there.
+    let console = || {
+        for _ in 0..12 {
+            run_frame();
+        }
+        let mut state = vec![0_u8; serialize_size()];
+        assert!(serialize(&mut state));
+        let mut nes = Nes::from_rom(GUN).unwrap();
+        let (state, _) = crate::options::split_state(&state).expect("a valid record");
+        nes.restore(state).expect("the state");
+        nes
+    };
+    let button = || console().cpu_bus_peek(0x600F);
+    for gun in 0..2 {
+        set_port(gun, RETRO_DEVICE_LIGHTGUN);
+        set_port(1 - gun, RETRO_DEVICE_JOYPAD);
+        assert_eq!(button(), 0, "gun on {gun}, nothing pressed");
+        for (pad, held) in PADS.iter().enumerate().take(2) {
+            held.store(1 << RETRO_DEVICE_ID_JOYPAD_A, SeqCst);
+            assert_eq!(button(), 1, "gun on {gun}, pad on {pad}");
+            held.store(0, SeqCst);
+        }
+    }
+    // One stick cannot be held both ways, as two pads can be together.
+    let p2 = || rustynes_core::FrameInput::held_on(&console()).p2;
+    for (one, other) in [
+        (RETRO_DEVICE_ID_JOYPAD_UP, RETRO_DEVICE_ID_JOYPAD_DOWN),
+        (RETRO_DEVICE_ID_JOYPAD_RIGHT, RETRO_DEVICE_ID_JOYPAD_LEFT),
+    ] {
+        PADS[0].store(1 << one | 1 << RETRO_DEVICE_ID_JOYPAD_A, SeqCst);
+        assert_eq!(p2().bits().count_ones(), 2, "{one} alone");
+        PADS[1].store(1 << other, SeqCst);
+        assert_eq!(p2(), rustynes_core::Buttons::A, "{one} against {other}");
+        PADS[0].store(0, SeqCst);
+        PADS[1].store(0, SeqCst);
+    }
+    // Without a gun each stick is its own again.
+    set_port(0, RETRO_DEVICE_JOYPAD);
+    set_port(1, RETRO_DEVICE_JOYPAD);
+    PADS[0].store(1 << RETRO_DEVICE_ID_JOYPAD_A, SeqCst);
+    assert_eq!(button(), 0, "the right stick is not the left one");
+    PADS[0].store(0, SeqCst);
+    unload();
+}
+
+/// v3.8.4 (sixth review on #871): a state that is loaded and taken again at once is the same
+/// bytes, with the gun aimed and its trigger pulled: run-ahead and netplay compare them. In a
+/// Vs. System and on a home console, with the gun on either port.
+#[test]
+fn a_state_taken_while_shooting_comes_back_as_it_was() {
+    static GUN: &[u8] = include_bytes!("../../../tests/roms/vs/gun.nes");
+    static HOME: &[u8] = include_bytes!("../../../tests/roms/nestest/nestest.nes");
+    let _frontend = frontend();
+    for rom in [GUN, HOME] {
+        for gun in 0..2 {
+            set_port(gun, RETRO_DEVICE_LIGHTGUN);
+            set_port(1 - gun, RETRO_DEVICE_JOYPAD);
+            assert!(load(rom, true));
+            TRIGGER.store(true, SeqCst);
+            for _ in 0..3 {
+                run_frame();
+            }
+            let mut taken = vec![0_u8; serialize_size()];
+            assert!(serialize(&mut taken));
+            TRIGGER.store(false, SeqCst);
+            run_frame();
+            let mut other = vec![0_u8; serialize_size()];
+            assert!(serialize(&mut other));
+            assert!(other != taken);
+            assert!(unserialize(&taken));
+            let mut again = vec![0_u8; serialize_size()];
+            assert!(serialize(&mut again));
+            assert!(again == taken, "gun on port {gun}");
+            // A port that has nothing to do with it does not touch it either.
+            set_port(3, RETRO_DEVICE_JOYPAD);
+            assert!(serialize(&mut again));
+            assert!(again == taken, "gun on port {gun}, port 4 set");
+            unload();
+        }
+        set_port(0, RETRO_DEVICE_JOYPAD);
+        set_port(1, RETRO_DEVICE_JOYPAD);
+    }
+}
+
+/// v3.8.4: a cabinet of two consoles says with its first frame that the game is played with a
+/// gun it does not have, whatever the ports are, and a game unloaded before it ran leaves
+/// nothing for the next one to say.
+#[test]
+fn a_cabinet_of_two_consoles_shows_its_message() {
+    static TWO: [u8; include_bytes!("../../../tests/roms/vs/gun.nes").len()] = {
+        let mut rom = *include_bytes!("../../../tests/roms/vs/gun.nes");
+        rom[13] |= 5 << 4;
+        rom
+    };
+    let _frontend = frontend();
+    let shown = || held(&MESSAGES).clone();
+    for device in [RETRO_DEVICE_JOYPAD, RETRO_DEVICE_LIGHTGUN] {
+        set_port(0, device);
+        let before = shown().len();
+        assert!(load(&TWO, true));
+        unload(); // and every port is a pad again
+        assert!(load(&TWO, true));
+        set_port(0, device);
+        run_frame();
+        run_frame();
+        let said = &shown()[before..];
+        assert!(
+            said.len() == 1 && said[0].contains("two consoles"),
+            "{said:?}"
+        );
+        unload();
+    }
+    set_port(0, RETRO_DEVICE_JOYPAD);
 }
 
 /// v3.8.3 (review on #859): a frontend that takes a state before the first frame, and gives

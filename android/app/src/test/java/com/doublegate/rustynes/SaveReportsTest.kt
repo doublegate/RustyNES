@@ -235,6 +235,20 @@ class SaveReportsTest {
         assertTrue(check in 0..<app.indexOf("if (producedFrame) {", check))
     }
 
+    /** The arguments of the first call of [function] in [source], whatever they hold in brackets. */
+    private fun arguments(source: String, function: String): List<String> {
+        val call = source.substringAfter("$function(", missingDelimiterValue = "")
+        val found = mutableListOf(StringBuilder())
+        var depth = 0
+        for (c in call) {
+            if (c in ")]}" && depth == 0) break
+            if (c in "([{") depth++
+            if (c in ")]}") depth--
+            if (c == ',' && depth == 0) found += StringBuilder() else found.last().append(c)
+        }
+        return found.map { it.toString().trim() }
+    }
+
     /** Each of the four, and each way a game ends, goes through the reports. */
     @Test
     fun no_save_fails_in_silence() {
@@ -255,7 +269,10 @@ class SaveReportsTest {
         assertTrue("in the language of the app", "createConfigurationContext(context.resources.configuration)" in reports)
         assertTrue("the Datach's memory", "saves.sharedWrote(ctrl.storeMainUnit())" in app)
         assertTrue("one for each opening", "val saves = SaveSession(" in app.substringAfter("private fun prepareRom("))
-        assertTrue("none in the place of another", "listOfNotNull(attached.notice, sharedNotice, diskNotice)" in app)
+        val notices = arguments(app.substringAfter("return PreparedRom("), "listOfNotNull")
+        for (one in listOf("attached.notice", "sharedNotice", "diskNotice", "ctrl.openingNotice()")) {
+            assertTrue("$one has a place of its own", one in notices)
+        }
         assertTrue("for (text in prepared.notices + " in publish)
     }
 }
