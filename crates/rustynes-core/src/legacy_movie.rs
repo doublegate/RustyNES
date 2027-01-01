@@ -228,8 +228,10 @@ const fn within_length(format: &'static str, frames: usize) -> Result<(), Legacy
 
 /// How long an `.fcm` may be without any input to speak of: over an hour in any region.
 const FCM_IDLE_FRAMES: u32 = 1 << 18;
-/// And how many more frames each byte of its stream may stand for: over a minute's.
-const FCM_FRAMES_PER_BYTE: u32 = 1 << 12;
+/// And how many more frames each byte of its stream may stand for: over four seconds'. A press
+/// takes four bytes, so after that hour there has to be one in every 17 seconds on average, and
+/// the longest movie that is taken, 224 MiB in memory, needs 15 KB of input.
+const FCM_FRAMES_PER_BYTE: u32 = 1 << 8;
 /// How many frames a stream of `bytes` may stand for. In 32 bits on every machine, so that it
 /// is the same on each, and at most all of them: a product that wraps would refuse a long movie.
 fn fcm_frames_for(bytes: usize) -> u32 {
@@ -293,7 +295,7 @@ fn decode_fcm_stream(
     // A frame takes 56 bytes in memory, and three bytes of a delta can stand for four million.
     // A movie that long has input in it, or it is made to cost memory. Bytes behind its end are
     // none.
-    if cap > fcm_frames_for(bytes) as usize {
+    if usize::try_from(fcm_frames_for(bytes)).is_ok_and(|most| cap > most) {
         return Err(LegacyMovieError::Unsupported {
             format: FMT,
             reason: TOO_IDLE,
@@ -901,7 +903,7 @@ mod tests {
         let (movie, _) = import_fcm(&b, TEST_SHA).expect("fcm import");
         assert_eq!(movie.frames.len(), 1000);
         // The longest one taken: records of an advance and their own frame.
-        let longest = [0xC0, 0xFF, 0x0F].repeat(MAX_IMPORTED_FRAMES / 0x1000);
+        let longest = [0xA0, 0xFF].repeat(MAX_IMPORTED_FRAMES / 0x100);
         let b = synth_fcm(0x02, 0, &longest);
         let (movie, _) = import_fcm(&b, TEST_SHA).expect("fcm import");
         assert_eq!(movie.frames.len(), MAX_IMPORTED_FRAMES);
@@ -956,6 +958,7 @@ mod tests {
             (1 << 20) - 1,
             1 << 20,
             3 << 20,
+            1 << 24,
             usize::try_from(1u64 << 32).unwrap_or(usize::MAX),
             usize::MAX,
         ] {
@@ -963,7 +966,9 @@ mod tests {
             assert!(most >= last, "{bytes}");
             last = most;
         }
-        assert_eq!(fcm_frames_for(5), 282_624);
+        assert_eq!(fcm_frames_for(5), 263_424);
+        // A button pressed and let go, two records of two bytes, every 17 seconds.
+        assert!(fcm_frames_for(4 * 1000) >= FCM_IDLE_FRAMES + 1000 * 17 * 60);
         assert!(fcm_frames_for(1 << 20) as usize > MAX_IMPORTED_FRAMES);
         // A button in every other byte, for 1 MiB.
         let busy = [0x20, 0x01].repeat(1 << 19);

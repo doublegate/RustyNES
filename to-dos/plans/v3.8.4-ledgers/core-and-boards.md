@@ -112,7 +112,7 @@ epoch branch, which lands with emulation epoch 17; the others are on the main br
 | A power cycle built such a board again for 8 KiB | It keeps the save and its length |
 | A region or submapper correction makes the header NES 2.0, and the file was refused | The header says that its RAM sizes are nominal |
 | RetroArch hands over as much of a `.srm` as it is given room for | There is room for 64 KiB until the game runs |
-| Four bytes of an `.fcm` could claim the longest movie, 235 MB of it | A little over an hour, and a minute more for each byte, is as far as input goes without buttons. Bytes behind the movie do not count, and the sum does not wrap where a `usize` has 32 bits |
+| Four bytes of an `.fcm` could claim the longest movie, 235 MB of it | A little over an hour, and four seconds more for each byte, is as far as input goes without buttons. Bytes behind the movie do not count, and the sum does not wrap where a `usize` has 32 bits |
 
 ## What was found on the way
 

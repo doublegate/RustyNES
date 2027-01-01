@@ -189,12 +189,11 @@ pub fn decode_ogg_to_mono(bytes: &[u8], out_rate: u32) -> Option<Vec<f32>> {
     decode_ogg_capped(bytes, out_rate, u64::MAX, MAX_SOURCE_SAMPLES)
 }
 
-/// Whether the Ogg pages from the start of `bytes` on are whole and end with one marked as its
-/// stream's last. A file cut short, or damaged in a page's head, does not have it.
+/// Whether the Ogg pages from the start of `bytes` on are whole, and each stream in them has a
+/// page marked as its last. A file cut short, or damaged in a page's head, does not have it.
 ///
-/// Files may be chained, one stream behind the other: a page that begins a stream opens it, and
-/// the end has to be that stream's (v3.8.4). Of several that run side by side, the first is
-/// followed, as the decoder does. A page of a stream that has not begun, or has ended, is no
+/// Files may be chained, one stream behind the other, or have several side by side: a page that
+/// begins a stream opens it, and every one has to end (v3.8.4). A page of a stream that has not begun, or has ended, is no
 /// whole file, and neither is a stream that begins twice.
 fn has_its_last_page(bytes: &[u8]) -> bool {
     const HEAD: usize = 27;
@@ -203,9 +202,7 @@ fn has_its_last_page(bytes: &[u8]) -> bool {
     let mut rest = bytes;
     // The serial numbers of the streams that have begun and not ended.
     let mut begun = std::collections::BTreeSet::new();
-    // The one of these that is followed.
-    let mut current = None;
-    let mut ended = false;
+    let mut any = false;
     while let Some(head) = rest.get(..HEAD).filter(|head| head.starts_with(b"OggS")) {
         let Some(lacing) = rest.get(HEAD..HEAD + usize::from(head[26])) else {
             return false;
@@ -219,24 +216,19 @@ fn has_its_last_page(bytes: &[u8]) -> bool {
             if !begun.insert(serial) {
                 return false;
             }
-            if current.is_none() {
-                (current, ended) = (Some(serial), false);
-            }
+            any = true;
         } else if !begun.contains(&serial) {
             return false;
         }
         if head[5] & ENDS_STREAM != 0 {
             begun.remove(&serial);
-            if current == Some(serial) {
-                (current, ended) = (None, true);
-            }
         }
         rest = next;
     }
     // Behind the end something may stand, but not the head of another page, cut off, were it
     // after its first letter.
     let cut_off = rest.starts_with(b"OggS") || (!rest.is_empty() && b"OggS".starts_with(rest));
-    ended && !cut_off
+    any && begun.is_empty() && !cut_off
 }
 
 /// [`decode_ogg_to_mono`] with a ceiling of `max_out_samples` OUTPUT samples
@@ -832,6 +824,21 @@ mod tests {
         let twice = [&SILENCE_1S_8K[..last], SILENCE_1S_8K, &[b'T'; 128]].concat();
         assert!(!has_its_last_page(&twice));
         assert!(decode_ogg_to_mono(&twice, 8_000).is_none());
+        // Two streams side by side, the one that began first ending first: the other has to end
+        // as well.
+        let other = with_serial(SILENCE_1S_8K, 7);
+        let side = |sound: &[u8]| {
+            [
+                &other[..begun],
+                &SILENCE_1S_8K[..begun],
+                &other[begun..],
+                sound,
+                &[b'T'; 9],
+            ]
+            .concat()
+        };
+        assert!(has_its_last_page(&side(&SILENCE_1S_8K[begun..])));
+        assert!(!has_its_last_page(&side(&SILENCE_1S_8K[begun..last])));
         let mut headless = SILENCE_1S_8K.to_vec();
         headless[last] = b'x';
         assert!(decode_ogg_to_mono(&headless, 8_000).is_none());

@@ -1232,10 +1232,10 @@ Any other length is refused, and so is a 64 KiB file where an NES 2.0 header sta
 - **libretro** does not learn how long a `.srm` is, and a frontend copies no more of it than there is
   room for. So the room is 64 KiB until the game first runs or a state is made or loaded, in a buffer
   of the core's that holds a pattern. What the file did not reach still has the pattern then, and the
-  size becomes that of the save, 8 or 64 KiB (`unstated_ram.rs`). Of a file that ends in between, the
-  rest is zeros. The pattern is a hash of each byte's place, and fewer than 16 bytes of it at the end
-  are taken for the file's own. A frontend that
-  does not ask for the size again writes 64 KiB, with the pattern behind bank 0. The core reads that
+  size becomes that of the save, 8 or 64 KiB (`unstated_ram.rs`). The
+  pattern is a hash of each byte's place, and fewer than 16 bytes of it before the end of an 8 KiB bank
+  are taken for the file's own, so a file of whole banks arrives to the byte. Of one that ends inside a
+  bank, which no battery RAM does, the rest is zeros. A frontend that does not ask for the size again writes 64 KiB, with the pattern behind bank 0. The core reads that
   as the 8 KiB save it is, and so keeps it one.
 
 ### Mapper 157 — Bandai Datach Joint ROM System (v3.2.0)
