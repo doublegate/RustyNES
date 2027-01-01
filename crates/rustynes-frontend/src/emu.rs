@@ -605,7 +605,7 @@ pub struct FrameInputs {
     /// Frames the turbo buttons hold each on/off state (clamped to >= 1).
     pub turbo_period: u32,
     /// v3.8.4 — `[input] allow_opposing_directions`. Each pad above is clean already; this is
-    /// for the one place that joins two of them ([`hold_live_input`]).
+    /// for the one place that joins two of them (`hold_live_input`).
     pub opposing_directions: bool,
     /// v1.1.0 beta.1 (T-110-B1) — Power Pad mat button mask (bit `i` = mat
     /// button `i+1`). Consumed only when the player-2 expansion device is a
