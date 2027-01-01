@@ -237,11 +237,15 @@ fn what_is_plugged_in_is_named_and_not_the_setting() {
         let info = app.build_replay_info((region, ports));
         let pads = [rustynes_core::Buttons::empty(); 4];
         let mini = app.input_miniatures_snapshot(pads, 2, ports);
-        ((info.port1, info.port2), mini.expansion)
+        ((info.port1, info.port2), mini)
     };
     let (ports, mini) = named(&app);
     assert_eq!(ports, ("Standard pad", "Arkanoid Vaus"));
-    assert!(matches!(mini, ExpansionMini::Vaus { .. }), "{mini:?}");
+    assert!(
+        matches!(mini.expansion, ExpansionMini::Vaus { .. }),
+        "{mini:?}"
+    );
+    assert_eq!(mini.port, 1, "drawn in the place of its own port's pad");
     {
         // As a movie with the gun and a pad leaves it.
         let mut emu = app.emu.lock();
@@ -251,7 +255,11 @@ fn what_is_plugged_in_is_named_and_not_the_setting() {
     }
     let (ports, mini) = named(&app);
     assert_eq!(ports, ("Vs. light gun", "Standard pad"));
-    assert!(matches!(mini, ExpansionMini::Zapper { .. }), "{mini:?}");
+    assert!(
+        matches!(mini.expansion, ExpansionMini::Zapper { .. }),
+        "{mini:?}"
+    );
+    assert_eq!(mini.port, 0);
     // Its trigger and aim are the plugged gun's, a movie's here, and not the mouse's.
     for (x, trigger) in [(1, true), (1, false), (u16::MAX, true)] {
         app.emu
@@ -261,13 +269,31 @@ fn what_is_plugged_in_is_named_and_not_the_setting() {
             .unwrap()
             .set_light_gun(x, 2, trigger);
         let on_screen = x == 1;
-        assert_eq!(named(&app).1, ExpansionMini::Zapper { trigger, on_screen });
+        assert_eq!(
+            named(&app).1.expansion,
+            ExpansionMini::Zapper { trigger, on_screen }
+        );
     }
     // With both ports taken the display has room for port 1's.
     app.emu.lock().nes.as_mut().unwrap().set_paddle(1, 0, false);
     let (ports, mini) = named(&app);
     assert_eq!(ports, ("Vs. light gun", "Arkanoid Vaus"));
-    assert!(matches!(mini, ExpansionMini::Zapper { .. }), "{mini:?}");
+    assert!(
+        matches!(mini.expansion, ExpansionMini::Zapper { .. }),
+        "{mini:?}"
+    );
+    assert_eq!(mini.port, 0);
+}
+
+/// The option that allows opposite directions reaches the frame, where the two pads beside
+/// the gun are joined.
+#[test]
+fn the_option_for_opposite_directions_reaches_the_frame() {
+    let (mut app, _dir) = opened(0, ExpansionDevice::None);
+    for allowed in [true, false] {
+        app.config.input.allow_opposing_directions = allowed;
+        assert_eq!(app.frame_inputs().opposing_directions, allowed);
+    }
 }
 
 /// The editor's movie is exported without devices, and played without the gun.

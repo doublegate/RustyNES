@@ -230,7 +230,9 @@ NES Zapper on port 2 elsewhere. `Nes::wants_vs_zapper()` is true where the heade
   are its own: one without any, as an imported one, plays with pads though the header asks for
   the gun. The player's come back with the first frame after it.
 - **The buttons** are on `$4017` while the gun is connected, so the pads of players 1 and 2 both
-  press them, on the desktop and in RetroArch. A movie records what the console read.
+  press them, on the desktop and in RetroArch. One stick cannot be held both ways of an axis, so
+  opposite directions of the two are let go, unless the desktop's `allow_opposing_directions` is
+  on or a script set the buttons. A movie records what the console read.
 - **Two consoles** (`DualSystem`) have pads alone on every host yet. Of a game whose header asks
   for the gun the player is told so.
 
@@ -240,7 +242,7 @@ Who connects it:
 | --- | --- |
 | Desktop | By itself, if the header asks for it and no other device is chosen under **Input**; and for "Zapper" with any Vs. System game. The mouse aims, its left button shoots, and the status line says so |
 | RetroArch | "NES Zapper" on port 1 or 2 means this gun in a Vs. System game. The pads of both ports press the buttons. A core cannot choose a port's device, so it shows a message when the header asks for the gun and no port has it |
-| Browser, Android, iOS | They have no light gun; a message says that the game is played with one |
+| Browser, Android, iOS | They have no light gun; a message says that the game is played with one and that this version has none |
 | The small canvas build for other pages (`wasm-canvas`) | No light gun either. It has no status line: the message goes to the browser's console only |
 
 Test: `crates/rustynes-core/tests/vs_light_gun.rs` with our own ROM

@@ -2087,7 +2087,8 @@ with no opposition is bit-identical to before. The union of all live sources is
 cleaned, not each source alone: `InputState::player` cleans keyboard + gamepad +
 stick together, and `App::frame_inputs` cleans again after folding in the
 on-screen virtual pad (native) or the browser touch overlay and Gamepad API
-(`wasm-winit`); the pure rule is `input::socd_neutral`. Setting the option to
+(`wasm-winit`); the pure rule is `input::socd_neutral`. So are the two pads that press the
+cabinet's buttons beside the Vs. System's light gun (v3.8.4). Setting the option to
 `true` passes both bits through. **Only live physical input is cleaned.** Movie
 playback, TAStudio, Lua `setInput` overrides and the inputs netplay peers send
 are applied after (or instead of) the live latch and never pass through the
@@ -2238,7 +2239,7 @@ build reaches native QoL parity for two persistence features:
 (`debugger/input_miniatures_panel.rs`) that draws a live diagram of every
 connected input device — a stylized NES controller per active player (D-pad,
 Select/Start, B/A; P1+P2, and P3/P4 with Four Score) **plus** whatever expansion
-peripheral occupies port 2 (Zapper, Arkanoid Vaus, SNES mouse, Power Pad /
+peripheral is on a port, in the place of that port's pad, port 1's first (Zapper, Arkanoid Vaus, SNES mouse, Power Pad /
 Family Trainer mat, Family BASIC / Subor keyboard, Konami / Bandai Hyper Shot,
 and since v3.7.4 the Hori Track and the Network Controller keypad) —
 with each held button / axis lit. Open from **Tools → Input Display**. v1.7.0

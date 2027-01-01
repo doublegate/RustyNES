@@ -787,7 +787,11 @@ pub(crate) fn vs_notice(
             return crate::t!(StatusVsGunConnected).to_owned();
         }
         #[cfg(target_arch = "wasm32")]
-        let _ = chosen;
+        {
+            let _ = chosen;
+            crate::t!(StatusVsGunNone).to_owned()
+        }
+        #[cfg(not(target_arch = "wasm32"))]
         crate::t!(StatusVsGunMissing).to_owned()
     });
     match (protection, gun) {
@@ -6174,7 +6178,7 @@ impl App {
         plugged: [Option<InputDevice>; 2],
     ) -> crate::debugger::MiniaturesSnapshot {
         use crate::debugger::{ExpansionMini, MiniaturesSnapshot};
-        let expansion = {
+        let (port, expansion) = {
             use crate::config::ExpansionDevice;
             // Map the cursor X into 0..=255 for the Vaus paddle. The knob keeps the
             // full-window sweep, matching the Vaus branch of `mouse_nes` for the reason
@@ -6203,11 +6207,11 @@ impl App {
             let khs = self.input.konami_hyper_shot();
             // What is plugged in, which a movie or the game's header may have chosen, and
             // not what the settings say (v3.8.4). There is room for one: port 1's first.
-            let shown = match on_ports(plugged) {
-                [ExpansionDevice::None, second] => second,
-                [first, _] => first,
+            let (port, shown) = match on_ports(plugged) {
+                [ExpansionDevice::None, second] => (1, second),
+                [first, _] => (0, first),
             };
-            match shown {
+            let drawn = match shown {
                 ExpansionDevice::None => ExpansionMini::None,
                 // As the game has it, which during a movie is not the mouse.
                 ExpansionDevice::Zapper => {
@@ -6253,12 +6257,14 @@ impl App {
                 ExpansionDevice::NetworkController => ExpansionMini::NetworkController {
                     keys: self.input.network_keys(),
                 },
-            }
+            };
+            (port, drawn)
         };
         MiniaturesSnapshot {
             pads,
             players,
             expansion,
+            port,
         }
     }
 
@@ -6376,6 +6382,7 @@ impl App {
             mouse_pressed: self.mouse_pressed,
             turbo_mask: self.turbo_mask(),
             turbo_period: self.config.input.turbo_period,
+            opposing_directions: self.config.input.allow_opposing_directions,
             // v1.2.0 Workstream F1 — OR the touch Power Pad mat mask into the
             // keyboard-driven one (native keymap on wasm-winit + touch overlay).
             #[cfg(target_arch = "wasm32")]
@@ -10880,6 +10887,7 @@ impl App {
             pads: input_pads,
             players: input_players,
             expansion: crate::debugger::ExpansionMini::None,
+            port: 1,
         };
         if let Some(debugger) = self.debugger.as_mut() {
             debugger.set_fps(fps);

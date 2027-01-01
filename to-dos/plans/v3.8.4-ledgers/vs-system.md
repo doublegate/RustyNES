@@ -76,6 +76,9 @@ Built by `python3 tests/roms/vs/build.py`; what each byte means is in that file.
 - From the sixth: a gun connected while the strobe was high lost its first report; the pad of
   player 1 presses the cabinet's buttons beside the gun on the desktop too; a state taken while
   shooting comes back byte for byte in RetroArch. 8 mutants, each caught.
+- From the seventh: the two pads beside the gun, joined, could hold opposite directions, on the
+  desktop and in RetroArch; the input display drew the gun over the pad of port 2; a sentence
+  added to a warning took its colour. 11 mutants, each caught.
 - The tests are `vs_light_gun.rs` and `held_devices.rs` in `crates/rustynes-core/tests`, `app/vs_tests.rs` of the desktop,
   and those of the libretro core, the phones' bridge and the exporter whose names have `gun`,
   `vs_notice` or `vs_games`.

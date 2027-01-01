@@ -3461,7 +3461,7 @@ fn a_vs_gun_game_is_played_through_the_frontends_light_gun() {
 
     // The cabinet's buttons are on $4017, whichever port has the gun and whichever a pad: a
     // player with one pad has it on port 1. `$600F` is the button A the ROM read there.
-    let button = || {
+    let console = || {
         for _ in 0..12 {
             run_frame();
         }
@@ -3470,8 +3470,9 @@ fn a_vs_gun_game_is_played_through_the_frontends_light_gun() {
         let mut nes = Nes::from_rom(GUN).unwrap();
         let (state, _) = crate::options::split_state(&state).expect("a valid record");
         nes.restore(state).expect("the state");
-        nes.cpu_bus_peek(0x600F)
+        nes
     };
+    let button = || console().cpu_bus_peek(0x600F);
     for gun in 0..2 {
         set_port(gun, RETRO_DEVICE_LIGHTGUN);
         set_port(1 - gun, RETRO_DEVICE_JOYPAD);
@@ -3481,6 +3482,19 @@ fn a_vs_gun_game_is_played_through_the_frontends_light_gun() {
             assert_eq!(button(), 1, "gun on {gun}, pad on {pad}");
             held.store(0, SeqCst);
         }
+    }
+    // One stick cannot be held both ways, as two pads can be together.
+    let p2 = || rustynes_core::FrameInput::held_on(&console()).p2;
+    for (one, other) in [
+        (RETRO_DEVICE_ID_JOYPAD_UP, RETRO_DEVICE_ID_JOYPAD_DOWN),
+        (RETRO_DEVICE_ID_JOYPAD_RIGHT, RETRO_DEVICE_ID_JOYPAD_LEFT),
+    ] {
+        PADS[0].store(1 << one | 1 << RETRO_DEVICE_ID_JOYPAD_A, SeqCst);
+        assert_eq!(p2().bits().count_ones(), 2, "{one} alone");
+        PADS[1].store(1 << other, SeqCst);
+        assert_eq!(p2(), rustynes_core::Buttons::A, "{one} against {other}");
+        PADS[0].store(0, SeqCst);
+        PADS[1].store(0, SeqCst);
     }
     // Without a gun each stick is its own again.
     set_port(0, RETRO_DEVICE_JOYPAD);
@@ -3546,8 +3560,9 @@ fn a_cabinet_of_two_consoles_shows_its_message() {
         set_port(0, device);
         let before = shown().len();
         assert!(load(&TWO, true));
-        unload();
+        unload(); // and every port is a pad again
         assert!(load(&TWO, true));
+        set_port(0, device);
         run_frame();
         run_frame();
         let said = &shown()[before..];

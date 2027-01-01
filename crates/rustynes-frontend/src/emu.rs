@@ -604,6 +604,9 @@ pub struct FrameInputs {
     pub turbo_mask: Buttons,
     /// Frames the turbo buttons hold each on/off state (clamped to >= 1).
     pub turbo_period: u32,
+    /// v3.8.4 — `[input] allow_opposing_directions`. Each pad above is clean already; this is
+    /// for the one place that joins two of them ([`hold_live_input`]).
+    pub opposing_directions: bool,
     /// v1.1.0 beta.1 (T-110-B1) — Power Pad mat button mask (bit `i` = mat
     /// button `i+1`). Consumed only when the player-2 expansion device is a
     /// Power Pad.
@@ -667,6 +670,7 @@ impl FrameInputs {
             mouse_pressed: false,
             turbo_mask: Buttons::empty(),
             turbo_period: 1,
+            opposing_directions: false,
             power_pad: 0,
             mouse_delta: (0, 0),
             mouse_right: false,
@@ -824,13 +828,19 @@ fn hold_live_input(nes: &mut Nes, inputs: &FrameInputs, script: ScriptInput) {
     nes.hold_devices(held_devices(nes, inputs));
     // v3.8.4: the cabinet's gun is in the place of the right stick, so the buttons are the
     // left one's, on `$4017`. Player 1's pad has nothing to do there and presses them too,
-    // as in RetroArch: one player has the gun and the buttons.
+    // as in RetroArch: one player has the gun and the buttons. Two sticks can be held against
+    // each other, one cannot, so the two are cleaned once more, unless the player allows that
+    // or a script put its own in.
     if matches!(
         DeviceInput::capture(nes.expansion_device(0)),
         DeviceInput::VsZapper { .. }
     ) {
         let held = rustynes_core::FrameInput::held_on(nes);
-        nes.set_buttons(1, held.p1 | held.p2);
+        let mut both = held.p1 | held.p2;
+        if script == [None; 2] && !inputs.opposing_directions {
+            both = crate::input::socd_neutral(both);
+        }
+        nes.set_buttons(1, both);
     }
 }
 
@@ -4966,6 +4976,7 @@ pub(crate) mod tests {
     /// With the cabinet's gun in the place of the right stick the buttons are on `$4017`, and
     /// player 1's pad presses them as well as player 2's: one player has both. What is
     /// recorded is what the console read, so the movie plays the same without this rule.
+    #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn one_player_has_the_cabinets_buttons_beside_the_gun() {
         let rom = include_bytes!("../../../tests/roms/vs/gun.nes");
@@ -4999,6 +5010,32 @@ pub(crate) mod tests {
                 alone.run_frame();
             }
             assert_eq!(alone.cpu_bus_peek(0x600F), read, "replayed");
+        }
+    }
+
+    /// The pads are cleaned of opposite directions one by one, and two clean ones joined can
+    /// hold them again (seventh review on #871). The option that allows them does so here too,
+    /// and a script's buttons are its own.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn the_two_pads_beside_the_gun_cannot_hold_opposite_directions() {
+        let rom = include_bytes!("../../../tests/roms/vs/gun.nes");
+        let mut nes = Nes::from_rom(rom).unwrap();
+        let (up, down) = (Buttons::UP | Buttons::A, Buttons::DOWN | Buttons::LEFT);
+        let (all, clean) = (up | down, Buttons::A | Buttons::LEFT);
+        let mut inputs = quiet_inputs();
+        for (pads, allowed, script, read) in [
+            ([up, down], false, [None; 2], clean),
+            ([up, down], true, [None; 2], all),
+            ([up, Buttons::empty()], false, [None; 2], up),
+            ([down, up], false, [Some(up.bits()), Some(down.bits())], all),
+            ([up, up], false, [None, Some(down.bits())], all),
+        ] {
+            inputs.buttons[..2].copy_from_slice(&pads);
+            inputs.opposing_directions = allowed;
+            hold_live_input(&mut nes, &inputs, script);
+            let held = rustynes_core::FrameInput::held_on(&nes).p2;
+            assert_eq!(held, read, "{pads:?}, allowed {allowed}, {script:?}");
         }
     }
 

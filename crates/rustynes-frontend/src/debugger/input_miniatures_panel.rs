@@ -130,8 +130,10 @@ pub struct MiniaturesSnapshot {
     pub pads: [Buttons; 4],
     /// Number of standard pads to draw (2, or 4 with the Four Score).
     pub players: usize,
-    /// The port-2 / expansion device, if any (drawn in place of pad P2 when set).
+    /// The device on a port, if any, drawn in the place of that port's pad.
     pub expansion: ExpansionMini,
+    /// The port of `expansion`, 0 or 1 (v3.8.4; it was always port 2's pad that gave way).
+    pub port: usize,
 }
 
 impl Default for MiniaturesSnapshot {
@@ -140,8 +142,40 @@ impl Default for MiniaturesSnapshot {
             pads: [Buttons::empty(); 4],
             players: 2,
             expansion: ExpansionMini::None,
+            port: 1,
         }
     }
+}
+
+/// One thing the window draws.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Part {
+    /// The standard pad of a player, from 0.
+    Pad(usize),
+    /// [`MiniaturesSnapshot::expansion`].
+    Device,
+}
+
+/// What the window draws, from the top: port 1, port 2, and the pads of a Four Score, which
+/// is not there beside another device. The device is in the place of its port's pad; only the
+/// Network Controller is a pad itself, with more keys, and is drawn as both.
+fn parts(snap: &MiniaturesSnapshot) -> Vec<Part> {
+    let taken = (snap.expansion != ExpansionMini::None).then_some(snap.port);
+    let mut parts = Vec::with_capacity(4);
+    for port in 0..2 {
+        if taken != Some(port) {
+            parts.push(Part::Pad(port));
+            continue;
+        }
+        if matches!(snap.expansion, ExpansionMini::NetworkController { .. }) {
+            parts.push(Part::Pad(port));
+        }
+        parts.push(Part::Device);
+    }
+    if taken.is_none() {
+        parts.extend((2..snap.players.min(4)).map(Part::Pad));
+    }
+    parts
 }
 
 /// Panel state — stateless today (the snapshot is pushed each frame).
@@ -167,26 +201,17 @@ pub fn show(
         },
         open,
         |ui| {
-            // P1 standard pad.
-            label(ui, "P1");
-            draw_pad(ui, snap.pads.first().copied().unwrap_or_default());
-            ui.add_space(6.0);
-
-            // Port 2: either the expansion device or the standard P2 pad.
-            match snap.expansion {
-                ExpansionMini::None => {
-                    label(ui, "P2");
-                    draw_pad(ui, snap.pads.get(1).copied().unwrap_or_default());
-                    // P3 / P4 (Four Score multitap).
-                    if snap.players >= 3 {
-                        for p in 2..snap.players.min(4) {
-                            ui.add_space(6.0);
-                            label(ui, &format!("P{}", p + 1));
-                            draw_pad(ui, snap.pads.get(p).copied().unwrap_or_default());
-                        }
-                    }
+            for (i, part) in parts(snap).into_iter().enumerate() {
+                if i > 0 {
+                    ui.add_space(6.0);
                 }
-                exp => draw_expansion(ui, exp),
+                match part {
+                    Part::Pad(p) => {
+                        label(ui, &format!("P{}", p + 1));
+                        draw_pad(ui, snap.pads.get(p).copied().unwrap_or_default());
+                    }
+                    Part::Device => draw_expansion(ui, snap.expansion),
+                }
             }
         },
     );
@@ -482,5 +507,41 @@ fn draw_mat(ui: &mut egui::Ui, cols: usize, rows: usize, mask: u32) {
             egui::FontId::monospace(9.0),
             LABEL,
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A device hides the pad of its own port and no other (seventh review on #871).
+    #[test]
+    fn a_device_is_drawn_on_its_own_port() {
+        use Part::{Device, Pad};
+        let gun = ExpansionMini::Zapper {
+            trigger: false,
+            on_screen: false,
+        };
+        let keys = ExpansionMini::NetworkController { keys: 0 };
+        for (expansion, port, players, drawn) in [
+            (ExpansionMini::None, 1, 2, vec![Pad(0), Pad(1)]),
+            (
+                ExpansionMini::None,
+                0,
+                4,
+                vec![Pad(0), Pad(1), Pad(2), Pad(3)],
+            ),
+            (gun, 0, 2, vec![Device, Pad(1)]),
+            (gun, 1, 4, vec![Pad(0), Device]),
+            (keys, 0, 2, vec![Pad(0), Device, Pad(1)]),
+        ] {
+            let snap = MiniaturesSnapshot {
+                players,
+                expansion,
+                port,
+                ..MiniaturesSnapshot::default()
+            };
+            assert_eq!(parts(&snap), drawn, "{expansion:?} on port {port}");
+        }
     }
 }

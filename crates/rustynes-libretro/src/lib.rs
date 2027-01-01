@@ -1249,6 +1249,24 @@ fn restore_cabinet(
     result
 }
 
+/// Two pads that press one stick's buttons. A stick cannot be held both ways of one axis, as
+/// two pads can be together: both are let go then, as the desktop app does (v3.8.4).
+const fn one_stick(pads: [rustynes_core::Buttons; 2]) -> rustynes_core::Buttons {
+    use rustynes_core::Buttons;
+    let mut both = pads[0].union(pads[1]);
+    let (vertical, horizontal) = (
+        Buttons::UP.union(Buttons::DOWN),
+        Buttons::LEFT.union(Buttons::RIGHT),
+    );
+    if both.contains(vertical) {
+        both = both.difference(vertical);
+    }
+    if both.contains(horizontal) {
+        both = both.difference(horizontal);
+    }
+    both
+}
+
 /// Hand one frame's pad state to a single console: players 1-2 always, and
 /// players 3-4 with the Four Score adapter plugged in exactly when `extra` is
 /// present (the `rustynes_four_score` option). Unplugging it again restores
@@ -2432,7 +2450,7 @@ impl RustyNesLibretro {
                 // The one gun takes the right stick's place on $4016, so the buttons are
                 // the left one's, on $4017: either port's pad presses them, or a gun on
                 // port 2 would leave a player with a pad on port 1 without any.
-                nes.set_buttons(1, pads[0] | pads[1]);
+                nes.set_buttons(1, one_stick(pads));
             }
             // Advance the emulator by precisely one frame (the core's one-clock
             // scheduler drives CPU/PPU/APU progression). The returned framebuffer borrow is
