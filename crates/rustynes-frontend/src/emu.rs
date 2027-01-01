@@ -2974,8 +2974,11 @@ impl EmuCore {
                     ScriptHeld::Over => {
                         self.script_held = ScriptHeld::No;
                         if !self.movie.is_playing() {
+                            #[cfg(target_arch = "wasm32")]
+                            let still = *inputs;
+                            // The mouse has moved that far in the frame before.
+                            #[cfg(not(target_arch = "wasm32"))]
                             let still = FrameInputs {
-                                #[cfg(not(target_arch = "wasm32"))]
                                 mouse_delta: (0, 0),
                                 ..*inputs
                             };
