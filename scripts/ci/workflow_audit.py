@@ -221,7 +221,7 @@ FETCH = """\
 # And what may stand around it: on these machines a step's shell is bash, which ends at an
 # error, and none of these keys changes that or lets a failed step pass.
 TOP_KEYS = re.compile(r"(name|on|permissions|concurrency|env|jobs):( .*)?")
-JOB_KEYS = re.compile(r"    ((name|needs|if|permissions|timeout-minutes|env|steps):( .*)?|runs-on: (ubuntu-26\.04|macos-26))")
+JOB_KEYS = re.compile(r"    ((name|needs|if|permissions|timeout-minutes|env):( .*)?|steps:|runs-on: (ubuntu-26\.04|macos-26))")
 
 
 def download_step(step: list[str]) -> tuple[str, str, list[str]] | None:
@@ -266,14 +266,14 @@ def curls(name: str, text: str) -> list[str]:
     Nothing here reads shell: a download in another form is rewritten, or FETCH is changed."""
     lines = without_comments(text).split("\n")
     ours = name.startswith(".github/workflows/") and "BASH_ENV" not in text
-    ours = ours and all(TOP_KEYS.fullmatch(line) for line in lines if line[:1].strip())
+    ours = ours and "jobs:" in lines and all(TOP_KEYS.fullmatch(line) for line in lines if line[:2].strip())
     left: list[str] = []
     heads = [n for n, line in enumerate(lines) if re.match(r" {0,2}\S", line)]
     for at, end in itertools.pairwise([0, *heads, len(lines)]):
         part = lines[at:end]
         keys = [line for line in part[1:] if re.match(r" {3,4}\S", line)]
         # The first key stands four deep, and so all of them do.
-        if ours and keys[:1] == part[1:2] and all(JOB_KEYS.fullmatch(line) for line in keys):
+        if ours and re.fullmatch(r"  [\w-]+:", "".join(part[:1])) and keys[:1] == part[1:2] and all(JOB_KEYS.fullmatch(line) for line in keys):
             part = download_steps(part)[1]
         left += part
     return [
@@ -285,15 +285,18 @@ def curls(name: str, text: str) -> list[str]:
 
 def trunk_tools(name: str, text: str, trunk_toml: str) -> list[str]:
     """Where trunk's two tools are installed, the two steps before it have to download them, at
-    the versions of Trunk.toml."""
+    the versions of Trunk.toml, and nothing else happens in the three."""
     tools = tomllib.loads(trunk_toml)["tools"]
-    want = [("wasm-bindgen.tar.gz", tools["wasm_bindgen"]), ("binaryen.tar.gz", tools["wasm_opt"])]
+    want = [("wasm-bindgen.tar.gz", tools["wasm_bindgen"], []), ("binaryen.tar.gz", tools["wasm_opt"], [])]
     steps = re.split(r"(?m)^(?=      - )", without_comments(text))
     return [
-        f"download: {name}: the two steps before install-trunk-tools.sh have to be the downloads of {want}"
+        f"download: {name}: the two steps before install-trunk-tools.sh have to be the downloads of {want}, and nothing else in the three"
         for at, step in enumerate(steps)
         if re.search(r"install-trunk-tools\.sh(?! --used)", step.partition("run:")[2])
-        and [(download_step(x.split("\n")) or (None, None))[:2] for x in steps[max(at - 2, 0) : at]] != want
+        and (
+            [download_step(x.split("\n")) for x in steps[max(at - 2, 0) : at]] != want
+            or not step.rstrip().endswith("\n        run: bash .github/scripts/install-trunk-tools.sh")
+        )
     ]
 
 
@@ -814,6 +817,18 @@ def lost_failures(name: str, text: str) -> list[str]:
     ]
 
 
+def script_downloads(root: Path, run: set[str]) -> list[str]:
+    """What the scripts of .github, and those that a workflow runs, fetch: one level deep. A
+    download with curl stands in a workflow, and so does the call that unpacks trunk's tools."""
+    found = []
+    for path in sorted({*(root / ".github").glob("**/*.sh"), *(root / f for f in run if f.endswith(".sh"))}):
+        script, name = path.read_text(encoding="utf-8"), path.relative_to(root).as_posix()
+        found += [f"download: {name}: {why}" for _, why in downloads_in([(1, script)])]
+        if "install-trunk-tools.sh" in without_comments(script) and path.name != "install-trunk-tools.sh":
+            found.append(f"download: {name}: only a workflow calls install-trunk-tools.sh, behind its two downloads")
+    return found
+
+
 def audit(root: Path) -> list[str]:
     found: list[str] = []
     workflows = sorted((root / ".github").glob("workflows/*.yml"))
@@ -827,11 +842,8 @@ def audit(root: Path) -> list[str]:
         found += downloads(name, text) + moving_actions(name, text) + trunk_tools(name, text, trunk_toml)
         if path in workflows:
             found += trigger_paths(name, text, root) + deploy_refs(name, text)
-    # And the scripts they run, one level deep; a download stands in a workflow, in none of them.
     run = set().union(*(used_files(p.read_text(encoding="utf-8"), root) for p in [*workflows, *actions]))
-    for path in sorted({*(root / ".github").glob("**/*.sh"), *(root / f for f in run if f.endswith(".sh"))}):
-        script, name = path.read_text(encoding="utf-8"), path.relative_to(root).as_posix()
-        found += [f"download: {name}: {why}" for _, why in downloads_in([(1, script)])]
+    found += script_downloads(root, run)
     for path in sorted({*(root / ".github").glob("**/*"), *root.glob("scripts/**/*.sh"), *(root / f for f in run)}):
         name = path.relative_to(root).as_posix()
         # These two are about the word.

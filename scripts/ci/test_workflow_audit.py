@@ -173,7 +173,11 @@ class Downloads(unittest.TestCase):
             ("on:\n", '"defaults" :\n  run:\n    shell: bash {0}\non:\n'),
             ("on:\n", "defaults : {run: {shell: 'bash {0}'}}\non:\n"),
             ("on:\n", "env:\n  BASH_ENV: x\non:\n"),
-            # Keys of the job at another depth.
+            # The same steps, or the same job, under other settings further down.
+            ("    steps:\n", "    steps: &tools\n"),
+            ("  a:\n", "  a: &job\n"),
+            # Keys at another depth.
+            ("on:\n  push:\njobs:\n", " on:\n  push:\n defaults:\n  run:\n   shell: bash {0}\n jobs:\n"),
             ("    runs-on: ubuntu-26.04\n    steps:\n",
              "     runs-on: ubuntu-26.04\n     defaults:\n       run:\n         shell: bash {0}\n     steps:\n"),
             # A step that begins inside a quoted name.
@@ -214,6 +218,18 @@ class Downloads(unittest.TestCase):
         self.assertIn(put, web)
         between = web.replace(put, "      - uses: actions/download-artifact@v8\n" + put)
         self.assertEqual(len(audit.trunk_tools("web.yml", between, own)), 1)
+        # Nor may a line behind the check, or beside the call, put another archive there.
+        call = "run: bash .github/scripts/install-trunk-tools.sh\n"
+        check = '$RUNNER_TEMP/binaryen.tar.gz" | sha256sum -c -\n'
+        for old, new in ((check, check + "          cp x y\n"), (call, "run: |\n          cp x y\n          " + call[5:])):
+            self.assertIn(old, web)
+            self.assertEqual(len(audit.trunk_tools("web.yml", web.replace(old, new, 1), own)), 1, new)
+        # A script that calls it has no such steps before it.
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "scripts/web.sh"
+            path.parent.mkdir()
+            path.write_text("bash .github/scripts/install-trunk-tools.sh\ntrunk build\n")
+            self.assertEqual(len(audit.script_downloads(Path(tmp), {"scripts/web.sh"})), 1)
         self.assertEqual(len(audit.trunk_tools("w", step("bash .github/scripts/install-trunk-tools.sh"), own)), 1)
 
     def test_what_is_refused(self) -> None:
