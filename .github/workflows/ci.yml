@@ -1631,8 +1631,6 @@ jobs:
     timeout-minutes: 30
     env:
       CC65_COMMIT: 568b49d4794efd9e65b376452a2ea2883dde4363
-      LLVM_MOS_SDK_TAG: v23.5.0
-      LLVM_MOS_SDK_SHA256: f007595758e421a73fe605c1e7783e9e0597f3e28ef2e722d17c82cef76de0f6
     steps:
       - uses: actions/checkout@v7
         with:
@@ -1649,9 +1647,12 @@ jobs:
           make -C "$RUNNER_TEMP/cc65" -j"$(nproc)" >/dev/null
           echo "CC65_HOME=$RUNNER_TEMP/cc65" >> "$GITHUB_ENV"
       - name: Install the llvm-mos SDK at the pinned release
+        env:
+          LLVM_MOS_SDK_VERSION: "23.5.0"
+          LLVM_MOS_SDK_SHA256: "f007595758e421a73fe605c1e7783e9e0597f3e28ef2e722d17c82cef76de0f6"
         run: |
           curl -fsSL -o "$RUNNER_TEMP/llvm-mos.tar.xz" \
-            "https://github.com/llvm-mos/llvm-mos-sdk/releases/download/$LLVM_MOS_SDK_TAG/llvm-mos-linux.tar.xz"
+            "https://github.com/llvm-mos/llvm-mos-sdk/releases/download/v${LLVM_MOS_SDK_VERSION}/llvm-mos-linux.tar.xz"
           echo "$LLVM_MOS_SDK_SHA256  $RUNNER_TEMP/llvm-mos.tar.xz" | sha256sum -c -
           tar -xJf "$RUNNER_TEMP/llvm-mos.tar.xz" -C "$RUNNER_TEMP"
           echo "LLVM_MOS=$RUNNER_TEMP/llvm-mos" >> "$GITHUB_ENV"

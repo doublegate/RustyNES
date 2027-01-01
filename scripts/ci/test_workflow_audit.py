@@ -11,6 +11,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -103,8 +104,9 @@ class Downloads(unittest.TestCase):
 
     FETCH = (
         "on:\n  push:\njobs:\n  a:\n    runs-on: ubuntu-26.04\n    steps:\n      - name: x\n        env:\n"
-        '          A_VERSION: "1"\n          A_SHA256: "0"\n        run: |\n          set -euo pipefail\n'
-        '          curl -fsSL -o "$RUNNER_TEMP/a.gz" \\\n            "https://github.com/x/a/${A_VERSION}/a.gz"\n'
+        '          A_VERSION: "1"\n          A_SHA256: "' + "0" * 64 + '"\n        run: |\n          set -euo pipefail\n'
+        '          curl -fsSL -o "$RUNNER_TEMP/a.gz" \\\n'
+        '            "https://github.com/x/a/releases/download/${A_VERSION}/a.gz"\n'
         '          echo "$A_SHA256  $RUNNER_TEMP/a.gz" | sha256sum -c -\n          tar -xzf "$RUNNER_TEMP/a.gz"\n'
         "      - name: y\n        run: true\n"
     )
@@ -115,7 +117,7 @@ class Downloads(unittest.TestCase):
     def test_our_downloads_have_the_one_form(self) -> None:
         self.assertEqual(self.curls(self.FETCH), 0)
         own = [p.read_text(encoding="utf-8") for p in (audit.ROOT / ".github/workflows").glob("*.yml")]
-        steps = sum(len(audit.FETCH.findall(audit.without_comments(text))) for text in own)
+        steps = sum(len(audit.download_steps(audit.without_comments(text).split("\n"))[0]) for text in own)
         self.assertEqual(steps, sum(text.count("curl -") for text in own))
         self.assertGreaterEqual(steps, 5)
 
@@ -164,7 +166,27 @@ class Downloads(unittest.TestCase):
             ("ubuntu-26.04", "windows-2025"),
             ("ubuntu-26.04", "${{ matrix.os }}"),
             ("on:\n", "env:\n  GET: wget\non:\n"),
+            # Another key at the top, wherever it stands and however it is written.
             ("jobs:\n", "defaults:\n  run:\n    shell: bash {0}\njobs:\n"),
+            ("on:\n", "defaults:\n  run:\n    shell: bash {0}\non:\n"),
+            ("        run: true\n", "        run: true\ndefaults:\n  run:\n    shell: bash {0}\n"),
+            ("on:\n", '"defaults" :\n  run:\n    shell: bash {0}\non:\n'),
+            ("on:\n", "defaults : {run: {shell: 'bash {0}'}}\non:\n"),
+            ("on:\n", "env:\n  BASH_ENV: x\non:\n"),
+            # Keys of the job at another depth.
+            ("    runs-on: ubuntu-26.04\n    steps:\n",
+             "     runs-on: ubuntu-26.04\n     defaults:\n       run:\n         shell: bash {0}\n     steps:\n"),
+            # A step that begins inside a quoted name.
+            ("      - name: x\n", '      - continue-on-error: true\n        name: "a      - name: b"\n'),
+            ("name: x", 'name: "x"'),
+            # What is fetched, and the sum it has to have, are in the step and in the commit.
+            ('A_VERSION: "1"', 'A_VERSION: "${{ vars.A }}"'),
+            ("0" * 64, "${{ vars.A }}"),
+            ("0" * 64, "0" * 63),
+            ('          A_VERSION: "1"\n', ""),
+            ("/${A_VERSION}/", "/$A_VERSION/"),
+            ("download/${A_VERSION}", "latest/download"),
+            ("releases/download/${A_VERSION}", "raw/main"),
         ):
             self.assertIn(old, self.FETCH)
             self.assertGreaterEqual(self.curls(self.FETCH.replace(old, new, 1)), 1, (old, new))
@@ -172,6 +194,27 @@ class Downloads(unittest.TestCase):
         for name in (".github/scripts/x.sh", ".github/actions/x/action.yml", "scripts/x.sh"):
             self.assertEqual(self.curls(self.FETCH, name), 1, name)
         self.assertEqual(self.curls("# curl https://x\nlibcurl4-openssl-dev\n"), 0)
+
+    def test_a_long_hostile_text_takes_no_time(self) -> None:
+        # CodeQL on #874: the pattern for the address tried every way to divide `00$00$...`.
+        for part in ("00$", "a/", "${A_VERSION}", "$A_VERSION"):
+            text = self.FETCH.replace("${A_VERSION}/a.gz", "${A_VERSION}/" + part * 50_000 + "!")
+            begin = time.monotonic()
+            self.assertGreaterEqual(self.curls(text), 1, part)
+            self.assertLess(time.monotonic() - begin, 5, part)
+
+    def test_trunks_tools_are_those_of_its_settings(self) -> None:
+        toml = '[tools]\nwasm_bindgen = "1.2"\nwasm_opt = "version_3.a"\n'
+        web = (audit.ROOT / ".github/workflows/web.yml").read_text(encoding="utf-8")
+        own = (audit.ROOT / "crates/rustynes-frontend/web/Trunk.toml").read_text(encoding="utf-8")
+        self.assertEqual(audit.trunk_tools("web.yml", web, own), [])
+        self.assertEqual(len(audit.trunk_tools("web.yml", web, toml)), 1)
+        # Another workflow's archives, or one that comes between the check and its use.
+        put = "      - name: Put both where trunk looks\n"
+        self.assertIn(put, web)
+        between = web.replace(put, "      - uses: actions/download-artifact@v8\n" + put)
+        self.assertEqual(len(audit.trunk_tools("web.yml", between, own)), 1)
+        self.assertEqual(len(audit.trunk_tools("w", step("bash .github/scripts/install-trunk-tools.sh"), own)), 1)
 
     def test_what_is_refused(self) -> None:
         for bad in (

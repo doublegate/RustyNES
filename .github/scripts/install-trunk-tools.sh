@@ -35,7 +35,10 @@ fi
 [[ $# -eq 0 ]] || { echo "usage: install-trunk-tools.sh [--used]" >&2; exit 2; }
 
 pinned() {
-  sed -n "s/^$1 = \"\\([^\"]*\\)\"\$/\\1/p" "$root/crates/rustynes-frontend/web/Trunk.toml"
+  local v
+  v="$(sed -n "s/^$1 = \"\\([^\"]*\\)\"\$/\\1/p" "$root/crates/rustynes-frontend/web/Trunk.toml")"
+  [[ -n "$v" ]] || { echo "::error::Trunk.toml has no line \`$1 = \"...\"\`" >&2; return 1; }
+  echo "$v"
 }
 
 # unpack ARCHIVE TOP DESTINATION FILE: one file of the archive's folder TOP.
