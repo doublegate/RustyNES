@@ -80,7 +80,7 @@ case "${name}" in
 esac
 # A row that fails is timed again on copies of each binary (`..._copy1`, `..._copy2`). They read
 # as the first A/B did, unless STUB_COPIES names them: those of the base, then of the head.
-if [[ "${name}" == *_copy[1-9] && -n "${STUB_COPIES:-}" ]]; then
+if [[ "${name}" =~ _copy[0-9]+$ && -n "${STUB_COPIES:-}" ]]; then
     read -r -a copies <<<"${STUB_COPIES}"
     at=$(( ${name##*_copy} - 1 ))
     [[ "${name}" != relgate_head_* ]] || at=$(( at + ${#copies[@]} / 2 ))
@@ -89,7 +89,7 @@ fi
 # STUB_ONLY=SET: only that build of the head is the slow one.
 case "${name}" in
     relgate_head_"${STUB_ONLY:-}"*) ;;
-    relgate_*_copy[1-9]) [[ -n "${STUB_COPIES:-}" ]] || ns=4000000 ;;
+    relgate_*_copy[1-9]*) [[ -n "${STUB_COPIES:-}" ]] || ns=4000000 ;;
     *) ns=4000000 ;;
 esac
 case "${name}" in
@@ -305,6 +305,14 @@ many "${fast3} 3000000 3300000 3700000 4000000 4400000 4800000 5300000 5800000 6
 # They do not agree here either, and still every one is slower than every copy of the base.
 many "${fast3} 5100000 5600000 6200000 6800000 7500000 8300000 9100000 9900000 9990000" \
     beyond_every_copy_fails_without_agreement 1 5000000 5000000 40 "FAIL: core:"
+# The three fastest count as one speed within a third of the limit: 3.7 % apart they do not.
+many "${fast3} 2200000 2240000 2282000 4000000 4100000 4200000 4300000 4400000 4500000" \
+    the_three_fastest_have_to_agree 0 5000000 5000000 40 "NO VERDICT on"
+# The size of a batch does not switch the rule off: all of them at once, and more than the most.
+BENCH_COPIES=9 BENCH_COPIES_MAX=9 STUB_COPIES="${fast3} 2530000 4600000 4700000 2540000 4800000 2535000 4600000 4700000 4800000" \
+    check one_batch_of_all_copies_decides 1 5000000 5000000 40 "9 fresh copies of each: +14.97% by the three fastest"
+BENCH_COPIES=12 BENCH_COPIES_MAX=9 STUB_COPIES="${fast3} 4000000 4000000 2200000 4000000 4700000 3100000 2200000 4000000 4000000 4000000 4000000 4000000 4000000 2210000 2205000" \
+    check a_batch_above_the_most_decides 0 5000000 5000000 52 "12 fresh copies of each: +0.23% by the three fastest"
 # On a Zen 5 a slow copy of the base can hide a slow-down in the A/B: copies decide on every row.
 printf 'processor\t: 0\nvendor_id\t: AuthenticAMD\ncpu family\t: 26\nmodel name\t: a Zen 5\n' > "${scratch}/zen5"
 sed 's/: 26/: 25/' "${scratch}/zen5" > "${scratch}/zen3"
@@ -313,6 +321,11 @@ on() { BENCH_BY_COPIES=auto BENCH_CPUINFO="${scratch}/$1" many "${@:2}"; }
 slower="2530000 4600000 4700000 2540000 4800000 2535000 4600000 4700000 4800000"
 on zen5 "${fast3} ${slower}" a_zen5_asks_copies_for_every_row 1 4000000 4000000 36 "no A/B, copies decide"
 on zen5 "${fast3} ${fast3}" a_zen5_passes_the_same_code 0 4000000 4000000 24 "PASS: core:"
+# A first batch that agrees is no pass yet: the base had met slow copies alone.
+on zen5 "4000000 4010000 4020000 2200000 2205000 2210000 4000000 4000000 4000000 4050000 4060000 4070000 2530000 2535000 2540000 4600000 4600000 4600000" \
+    a_zen5_pass_needs_a_second_batch 1 4000000 4000000 36 "+14.97% by the three fastest"
+on zen5 "4000000 4000000 4000000 4000000 4000000 4000000 1 1 1 4000000 4000000 4000000 4000000 4000000 4000000 1 1 1" \
+    a_zen5_passes_after_the_second_batch 0 4000000 4000000 24 "6 fresh copies of each: +0.00% by the medians"
 on zen5 "${fast3} 3000000 3300000 3700000 4000000 4400000 4800000 5300000 5800000 6400000" \
     a_zen5_can_have_no_verdict 0 4000000 4000000 36 "NO VERDICT on"
 on zen5 "${fast3} 2200000 MISSING 1 1 1 1 1 1 1" a_zen5_copy_without_a_result_fails 1 4000000 4000000 6 \

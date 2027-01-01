@@ -95,8 +95,10 @@
 #                             A/B makes the gate bench BOTH commits once more; 0: no
 #   BENCH_COPIES              how many fresh copies of each program decide on a row
 #                             that would fail (default 6; 0: none, the A/Bs decide)
-#   BENCH_COPIES_MAX          where copies of one program differ, how many to time at most
-#                             (default 24; not above BENCH_COPIES: no more than those)
+#   BENCH_COPIES_MAX          how many copies of each program to time at most, where more are
+#                             needed (default 24; below BENCH_COPIES it counts as that many).
+#                             0 switches the rules of v3.8.4 off: BENCH_COPIES copies, once,
+#                             and the three fastest are not asked
 #   BENCH_BY_COPIES           1: no A/B, copies decide on every row; 0: as the table says;
 #                             auto (default): 1 on an AMD Zen 5 (see "Why the copies")
 #   BENCH_CPUINFO             selftest only: read this file instead of /proc/cpuinfo
@@ -209,10 +211,18 @@
 #
 # So a copy can be slower than its program is, and not faster. Where the copies of one
 # binary are further apart than the limit, the three fastest of each side stand for it, if they
-# agree within BENCH_MAX_NOISE_CV_PCT: several copies at one speed, which nothing undercuts.
-# A pass, each side within the limit of the other, is final. Anything else, a slow-down, a speed-up
-# or no agreement, is believed only when BENCH_COPIES_MAX copies of each have been timed, since a
-# side can have met no undisturbed copy yet; until then BENCH_COPIES more are.
+# are no further apart, fastest to slowest, than a third of the limit: several copies at one
+# speed, which nothing undercuts. Each side within the limit of the other is a pass. Anything
+# else, a slow-down, a speed-up or no agreement, is believed only when BENCH_COPIES_MAX copies
+# of each have been timed, since a side can have met no undisturbed copy yet; until then
+# BENCH_COPIES more are.
+#
+# A pass could come too early in the same way: the base's first six are all slow ones and a
+# slowed head looks like them. So on a Zen 5, and wherever copies of one program differ, a
+# pass needs two batches. Drawn 20,000 times from the copies timed on an EPYC 9V45, a program made
+# 15 % slower passed 0.5 % of the time at worst after one batch of six, and 0.005 to 0.025 %
+# after two. That is a calculation from two sets of copies (20 of 32 slow, and 13 of 120),
+# not a count of runs, and what is left of the risk.
 #
 # What this does not see: a change that makes such meetings MORE LIKELY and the program no
 # slower otherwise.
@@ -277,8 +287,8 @@ case "${BY_COPIES}" in
         # these programs was seen to be slow.
         BY_COPIES=0
         if (( COPIES )) && [[ -r "${CPUINFO}" ]] \
-            && grep -qE '^vendor_id[[:space:]]*: AuthenticAMD$' "${CPUINFO}" \
-            && grep -qE '^cpu family[[:space:]]*: 26$' "${CPUINFO}"; then
+            && grep -qE '^vendor_id[[:space:]]*: AuthenticAMD$' -- "${CPUINFO}" \
+            && grep -qE '^cpu family[[:space:]]*: 26$' -- "${CPUINFO}"; then
             BY_COPIES=1
         fi ;;
     *) echo "bench_relative_check: BENCH_BY_COPIES must be 0, 1 or auto, got '${BY_COPIES}'" >&2; exit 2 ;;
@@ -470,7 +480,7 @@ echo "    no verdict above ${MAX_NOISE_CV_PCT}% robust CV (host too noisy to res
 if [[ -r "${CPUINFO}" ]]; then
     # Hosted runners differ, and where the code lies costs one processor what it
     # does not cost another: two runs are comparable on the same one only.
-    echo "    cpu:  $(sed -n 's/^model name[[:space:]]*: *//p' "${CPUINFO}" | sort | uniq -c | tr -s ' ' | paste -sd ';' -)"
+    echo "    cpu:  $(sed -n 's/^model name[[:space:]]*: *//p' -- "${CPUINFO}" | sort | uniq -c | tr -s ' ' | paste -sd ';' -)"
 fi
 echo "    options, both builds: RUSTFLAGS='${RUSTFLAGS:-}' x86-64 Linux: '${CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS:-}'"
 if [[ -r /proc/loadavg ]]; then
@@ -959,12 +969,14 @@ judge_by_copies() {
 }
 # What the copies' times of both sides say: `slow`, `pass`, `unclear` or `more`, and the figures.
 read_copies() {
-    python3 - "${MAX_REGRESSION_PCT}" "${MAX_NOISE_CV_PCT}" "${COPIES_MAX}" "${COPIES}" "$1" "$2" <<'PY'
+    python3 - "${MAX_REGRESSION_PCT}" "${BY_COPIES}" "${COPIES_MAX}" "${COPIES}" "$1" "$2" <<'PY'
 import statistics
 import sys
 
-limit, agree = float(sys.argv[1]), float(sys.argv[2])
+limit, by_copies = float(sys.argv[1]), sys.argv[2] == "1"
 most, step = int(sys.argv[3]), int(sys.argv[4])
+escalate = most > 0
+most = max(most, step)
 if "MISSING" in sys.argv[5] + sys.argv[6]:
     sys.exit("bench_relative_check: a copy wrote no estimate")
 base, head = (sorted(float(x) for x in a.split()) for a in sys.argv[5:7])
@@ -986,9 +998,12 @@ def slower(a, b):
 pct, how = slower(base, head), "by the medians"
 beyond_every_copy = (min(head) / max(base) - 1) * 100 > limit
 agreed = max(apart(base), apart(head)) <= limit
-if not agreed and most > step and timed >= 3 and max(apart(side) for side in fastest) <= agree:
+# Two batches before a pass, where one file of each says little (see the header).
+enough = min(2 * step, most) if escalate and (by_copies or not agreed) else step
+# A third of the limit, as the noise of one run may be; this is a spread, and no CV.
+if not agreed and escalate and timed >= 3 and max(apart(side) for side in fastest) <= limit / 3:
     pct, how, agreed = slower(*fastest), "by the three fastest", True
-if agreed and abs(pct) <= limit:
+if agreed and abs(pct) <= limit and timed >= enough:
     verdict = "pass"
 elif timed < most:
     verdict = "more"
@@ -1016,8 +1031,12 @@ if [[ -n "$(rows "* trial")" && -z "$(rows "*missing*")" ]]; then
             fail\ unclear) echo "FAIL: ${note}; the first A/B stands" ;;
             fail\ *) echo "FAIL: ${note}" ;;
             unclear\ *) echo "NO VERDICT: ${note}" ;;
-            pass\ *) if (( BY_COPIES )); then echo "PASS: ${note}"; continue; fi
-                report "${note}: not the change, but the copy that was timed" ;;
+            pass\ *)
+                if (( BY_COPIES )); then
+                    echo "PASS: ${note}"
+                else
+                    report "${note}: not the change, but the copy that was timed"
+                fi ;;
         esac
     done
 fi

@@ -525,10 +525,11 @@ release), not per-PR-push.
    copy of each is left out, so that one that was disturbed decides nothing (with two or
    three copies all of them count). Where the copies of each program agree within the limit,
    their medians are compared. Where they do not, the three fastest copies of each stand
-   for it, if they agree within the noise limit: a meeting in the predictor makes a copy
-   slower than its program, never faster. A pass is final. A slow-down, a speed-up or no
+   for it, if they are no further apart than a third of the limit: a meeting in the predictor
+   makes a copy slower than its program, never faster. A slow-down, a speed-up or no
    agreement is believed only after 24 copies of each (`BENCH_COPIES_MAX`), because six can
-   all be unlucky. If the three fastest still do not agree, the row fails if every copy of
+   all be unlucky. For the same reason a pass needs twelve of each on a Zen 5 and wherever
+   copies differ. If the three fastest still do not agree, the row fails if every copy of
    the newer program is slower than every copy of the older by more than the limit, and
    has NO VERDICT otherwise, with a warning on the run. **The job is green then, and that is not
    a pass**: run it again until it lands on another machine, or count instructions.
@@ -540,8 +541,25 @@ release), not per-PR-push.
    Tried on the `shipped` rows of one EPYC 9V45 and one Xeon 6975P-C, three times each: code
    that is the same passed every time, and a loop of about 0.4 ms in every frame failed
    every time (+12% to +20% by row on the 9V45, where copies of one program were up to 133%
-   apart; +10% to +17% on the Xeon). With the builds, a pass of that set takes about four
-   minutes on the 9V45 and a failure nine.
+   apart; +10% to +17% on the Xeon). With the builds, a pass of that set took about four
+   minutes on the 9V45 and a failure nine. That was before a pass needed twelve copies, which
+   adds about two; no reading of a slowed program in those runs was within the limit after
+   any batch, so the change could not have let one pass.
+
+   **The risk that is left.** The older program's copies can all be slow ones, and then a
+   slowed program looks the same. How often was calculated, not counted: 20,000 draws from
+   the copies timed on EPYC 9V45 machines, 32 of one program (20 slow, mostly 4.1 to 5.1 ms
+   against 2.2) and 120 of another (13 slow, 3.3 to 5.4). A program made 15% slower passed
+
+   | passes after | 20 of 32 copies slow | 13 of 120 copies slow |
+   | --- | --- | --- |
+   | 6 copies of each | 0.035% | 0.5% |
+   | 12 (the rule) | 0.025% | 0.005% |
+   | 24 | 0 of 20,000 | 0 of 20,000 |
+
+   Made 20% slower it passed 0 times in 20,000 after 12. The same code failed in 0.005% at most,
+   and had no verdict in about 1.2% where most copies are slow. The draws take the copies as
+   independent and the slow-down as the same in each.
 
    What this does not see: a change that makes such meetings more likely and the program no
    slower otherwise.
