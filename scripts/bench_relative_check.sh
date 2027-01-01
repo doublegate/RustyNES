@@ -95,6 +95,14 @@
 #                             A/B makes the gate bench BOTH commits once more; 0: no
 #   BENCH_COPIES              how many fresh copies of each program decide on a row
 #                             that would fail (default 6; 0: none, the A/Bs decide)
+#   BENCH_COPIES_MAX          how many copies of each program to time at most, where more are
+#                             needed (default 24; below BENCH_COPIES it counts as that many).
+#                             0 switches the rules of v3.8.4 off: BENCH_COPIES copies, once,
+#                             the three fastest are not asked, and `auto` below is 0
+#   BENCH_BY_COPIES           1: no A/B, copies decide on every row; 0: as the table says;
+#                             auto (default): 1 on an AMD Zen 5 (see "Why the copies"),
+#                             unless BENCH_COPIES or BENCH_COPIES_MAX is 0
+#   BENCH_CPUINFO             selftest only: read this file instead of /proc/cpuinfo
 #   BENCH_SETS                which builds to compare (default "core shipped
 #                             frontend", see SETS below)
 #   BENCH_STUB_CARGO          selftest only (an ABSOLUTE path: the base is built
@@ -155,6 +163,7 @@
 #   slow                noisy   unclear   fail: the first A/B stands
 #   any other with a slow one   unclear   no verdict
 #   missing in either A/B       -         fail at once
+#   not taken (Zen 5)   -       any       what the copies say: fail, pass or no verdict
 #
 # "One is slow" is slow then slow or noisy, pass or noisy then slow, and slow alone with
 # BENCH_RETRY=0.
@@ -187,11 +196,43 @@
 # slowest copy of each program is left out if there are four or more: one copy that
 # shared its second with something else must not hide a slow-down. They read
 #
-#   * slow, if every copy of the head is slower than every copy of the base by more than
-#     the limit, whatever the copies of one binary do among themselves;
-#   * else unclear, if copies of ONE binary are further apart than the limit: the same
-#     program differs from itself by more than what is being looked for;
-#   * else what the medians say.
+#   * what the medians say, if the copies of each binary are no further apart than the limit;
+#   * else what the three fastest copies of each say, if those agree (below);
+#   * else slow, if every copy of the head is slower than every copy of the base by more than
+#     the limit, and unclear if not.
+#
+# ### Why some copies are slow, and why the fastest decide (v3.8.4)
+#
+# The processor learns which loads have to wait for an earlier store whose address is not
+# known yet. It keeps that in a table, and on AMD's processors finds a load there by a
+# hash of the PHYSICAL address of the instruction. Two loads on different pages can fall
+# on one entry, one that has to wait and one that does not, and then it goes on guessing wrong.
+# Which loads meet is settled by the pages the file was given, so it lasts as long as the copy
+# does (docs/performance.md, "Which part of the processor").
+#
+# So a copy can be slower than its program is, and not faster. Where the copies of one
+# binary are further apart than the limit, the three fastest of each side stand for it, if they
+# are no further apart, fastest to slowest, than a third of the limit: several copies at one
+# speed, which nothing undercuts. Each side within the limit of the other is a pass. Anything
+# else, a slow-down, a speed-up or no agreement, is believed only when BENCH_COPIES_MAX copies
+# of each have been timed, since a side can have met no undisturbed copy yet; until then
+# BENCH_COPIES more are.
+#
+# A pass could come too early in the same way: the base's first six are all slow ones and a
+# slowed head looks like them. So on a Zen 5, and wherever copies of one program differ, a
+# pass needs two batches. Drawn 20,000 times from the copies timed on an EPYC 9V45, a program made
+# 15 % slower passed 0.5 % of the time at worst after one batch of six, and 0.005 to 0.025 %
+# after two. That is a calculation from two sets of copies (20 of 32 slow, and 13 of 120),
+# not a count of runs, and what is left of the risk.
+#
+# At the most, 24 copies of each in all nine rows, this takes 24 to 40 minutes of the job's 90 and
+# 0.5 GB of disk (docs/performance.md).
+#
+# What this does not see: a change that makes such meetings MORE LIKELY and the program no
+# slower otherwise.
+#
+# On a Zen 5 an A/B of one file each can also hide a slow-down: the base's copy may be the slow
+# one. There the A/Bs are left out and copies decide on every row.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -237,6 +278,29 @@ case "${COPIES}" in
     0|[2-9]|[1-9][0-9]) ;;
     *) echo "bench_relative_check: BENCH_COPIES must be 0 or 2 to 99, got '${COPIES}'" >&2; exit 2 ;;
 esac
+COPIES_MAX="${BENCH_COPIES_MAX:-24}"
+[[ "${COPIES_MAX}" =~ ^[0-9]{1,2}$ ]] \
+    || { echo "bench_relative_check: BENCH_COPIES_MAX must be 0 to 99, got '${COPIES_MAX}'" >&2; exit 2; }
+COPIES_MAX=$(( 10#${COPIES_MAX} ))
+CPUINFO="${BENCH_CPUINFO:-/proc/cpuinfo}"
+BY_COPIES="${BENCH_BY_COPIES:-auto}"
+case "${BY_COPIES}" in
+    0|1) ;;
+    auto)
+        # AMD's family 26 is Zen 5. Zen 3 and 4 have such a table too, and there no copy of
+        # these programs was seen to be slow.
+        BY_COPIES=0
+        if (( COPIES && COPIES_MAX )) && [[ -r "${CPUINFO}" && ! -d "${CPUINFO}" ]] \
+            && grep -qE '^vendor_id[[:space:]]*: AuthenticAMD$' -- "${CPUINFO}" \
+            && grep -qE '^cpu family[[:space:]]*: 26$' -- "${CPUINFO}"; then
+            BY_COPIES=1
+        fi ;;
+    *) echo "bench_relative_check: BENCH_BY_COPIES must be 0, 1 or auto, got '${BY_COPIES}'" >&2; exit 2 ;;
+esac
+if (( BY_COPIES && ! COPIES )); then
+    echo "bench_relative_check: BENCH_BY_COPIES=1 needs BENCH_COPIES" >&2
+    exit 2
+fi
 # The SHIPPED configuration: the `*_fast` pair runs the fast dot path, which is
 # the PPU default and what every user runs. Until 2026-09-23 this named the stock
 # pair, which silently measured the same fast path (the default changed in
@@ -417,10 +481,10 @@ echo "    no verdict above ${MAX_NOISE_CV_PCT}% robust CV (host too noisy to res
 # to know what the machine was doing. Nothing branches on this — load average is
 # a lagging 1-minute figure and the runner may not be Linux, so the actual
 # contention decision is made from criterion's own per-sample data below.
-if [[ -r /proc/cpuinfo ]]; then
+if [[ -r "${CPUINFO}" && ! -d "${CPUINFO}" ]]; then
     # Hosted runners differ, and where the code lies costs one processor what it
     # does not cost another: two runs are comparable on the same one only.
-    echo "    cpu:  $(sed -n 's/^model name[[:space:]]*: *//p' /proc/cpuinfo | sort | uniq -c | tr -s ' ' | paste -sd ';' -)"
+    echo "    cpu:  $(sed -n 's/^model name[[:space:]]*: *//p' -- "${CPUINFO}" | sort | uniq -c | tr -s ' ' | paste -sd ';' -)"
 fi
 echo "    options, both builds: RUSTFLAGS='${RUSTFLAGS:-}' x86-64 Linux: '${CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS:-}'"
 if [[ -r /proc/loadavg ]]; then
@@ -611,7 +675,7 @@ bench_both() {
             --save-baseline "relgate_head_${name}${suffix}"
     done
 }
-bench_both ""
+(( BY_COPIES )) || bench_both ""
 
 # ---- Compare -------------------------------------------------------------
 # Read the two saved baselines directly rather than criterion's `change/`
@@ -778,6 +842,10 @@ PY
 # differ. `trial` is a row whose last look was slow: the copies have to be asked, if they are on.
 verdict_of() {
     case "$1 $2 $3" in
+        "copies - -") echo trial ;;
+        "copies - slow") echo fail ;;
+        "copies - pass") echo pass ;;
+        "copies - unclear") echo unclear ;;
         missing\ * | *\ missing\ *) echo fail ;;
         "pass - -" | "pass pass -" | "noisy pass -" | "slow pass -") echo pass ;;
         "noisy - -" | "pass noisy -" | "noisy noisy -") echo noisy ;;
@@ -826,9 +894,14 @@ report() {
     [[ -z "${GITHUB_STEP_SUMMARY:-}" ]] || echo "Relative frame-time gate: $1." >> "${GITHUB_STEP_SUMMARY}"
 }
 
-read_ab "" "${RUN_SETS[@]}"
-FIRST=(${READ[@]+"${READ[@]}"})
-FIRST_PCT=(${PCT[@]+"${PCT[@]}"})
+if (( BY_COPIES )); then
+    echo "==> On this processor the speed belongs to the copy of a program: no A/B, copies decide"
+    for (( row = 0; row < ${#BENCH_IDS[@]}; row++ )); do FIRST[row]=copies; done
+else
+    read_ab "" "${RUN_SETS[@]}"
+    FIRST=(${READ[@]+"${READ[@]}"})
+    FIRST_PCT=(${PCT[@]+"${PCT[@]}"})
+fi
 decide
 
 # One rerun of both commits when a row was slow (see the header). A missing estimate is a
@@ -870,36 +943,51 @@ judge_by_copies() {
         [[ "${RUN_SETS[i]}" == "${name}" ]] && break
     done
     mkdir -p "${work_dir}/copies"
-    for (( j = 1; j <= COPIES; j++ )); do
-        # The one that goes first has the machine in another state than the second.
-        sides=(base head)
-        (( j % 2 )) || sides=(head base)
-        for side in "${sides[@]}"; do
-            exe="${BASE_EXES[i]}"
-            [[ "${side}" == base ]] || exe="${HEAD_EXES[i]}"
-            # All of them stay until the end, so that no copy gets the pages of another.
-            cp "${exe}" "${work_dir}/copies/${side}_${name}_${j}"
-            "${work_dir}/copies/${side}_${name}_${j}" --bench "${pattern}" \
-                --warm-up-time 0.5 --measurement-time 1 \
-                --save-baseline "relgate_${side}_${name}_copy${j}" >&2
+    local base=() head=() says upto="${COPIES}"
+    j=1
+    while :; do
+        for (( ; j <= upto; j++ )); do
+            # The one that goes first has the machine in another state than the second.
+            sides=(base head)
+            (( j % 2 )) || sides=(head base)
+            for side in "${sides[@]}"; do
+                exe="${BASE_EXES[i]}"
+                [[ "${side}" == base ]] || exe="${HEAD_EXES[i]}"
+                # All of them stay until the end, so that no copy gets the pages of another.
+                cp "${exe}" "${work_dir}/copies/${side}_${name}_${j}"
+                "${work_dir}/copies/${side}_${name}_${j}" --bench "${pattern}" \
+                    --warm-up-time 0.5 --measurement-time 1 \
+                    --save-baseline "relgate_${side}_${name}_copy${j}" >&2
+            done
+            suffix="_copy${j}"
+            base+=("$(mean_ns "${id}" base "${suffix}")")
+            head+=("$(mean_ns "${id}" head "${suffix}")")
         done
-    done
-    local base=() head=()
-    for (( j = 1; j <= COPIES; j++ )); do
-        suffix="_copy${j}"
-        base+=("$(mean_ns "${id}" base "${suffix}")")
-        head+=("$(mean_ns "${id}" head "${suffix}")")
+        says="$(read_copies "${base[*]}" "${head[*]}")"
+        [[ "${says}" == more\ * ]] || break
+        echo "    ${id}: ${says#more }; timing more" >&2
+        upto=$(( upto + COPIES < COPIES_MAX ? upto + COPIES : COPIES_MAX ))
     done
     rm -rf "${work_dir}/copies"
-    python3 - "${MAX_REGRESSION_PCT}" "${base[*]}" "${head[*]}" <<'PY'
+    echo "${says}"
+}
+# What the copies' times of both sides say: `slow`, `pass`, `unclear` or `more`, and the figures.
+read_copies() {
+    python3 - "${MAX_REGRESSION_PCT}" "${BY_COPIES}" "${COPIES_MAX}" "${COPIES}" "$1" "$2" <<'PY'
 import statistics
 import sys
+from fractions import Fraction
 
-limit = float(sys.argv[1])
-if "MISSING" in sys.argv[2] + sys.argv[3]:
+# Exact, as the A/B is: as floats, 4.4 to 4 is 10.000000000000009 %, and over a limit of 10.
+limit, by_copies = Fraction(sys.argv[1]), sys.argv[2] == "1"
+most, step = int(sys.argv[3]), int(sys.argv[4])
+escalate = most > 0
+most = max(most, step)
+if "MISSING" in sys.argv[5] + sys.argv[6]:
     sys.exit("bench_relative_check: a copy wrote no estimate")
-base, head = (sorted(float(x) for x in a.split()) for a in sys.argv[2:4])
+base, head = (sorted(Fraction(x) for x in a.split()) for a in sys.argv[5:7])
 timed = len(base)
+fastest = [side[:3] for side in (base, head)]
 if timed >= 4:
     base.pop()
     head.pop()
@@ -909,22 +997,45 @@ def apart(xs):
     return (max(xs) / min(xs) - 1) * 100
 
 
-pct = (statistics.median(head) / statistics.median(base) - 1) * 100
-if (min(head) / max(base) - 1) * 100 > limit:
-    verdict = "slow"
-elif max(apart(base), apart(head)) > limit:
-    verdict = "unclear"
-else:
+def slower(a, b):
+    return (statistics.median(b) / statistics.median(a) - 1) * 100
+
+
+beyond = (min(head) / max(base) - 1) * 100
+pct, how = None, ""
+if max(apart(base), apart(head)) <= limit:
+    pct, how = slower(base, head), "by the medians"
+# A third of the limit, as the noise of one run may be; this is a spread, and no CV.
+elif escalate and max(apart(side) for side in fastest) <= limit / 3:
+    pct, how = slower(*fastest), "by the three fastest"
+# Two batches before a pass, where one file of each says little (see the header).
+enough = min(2 * step, most) if escalate and (by_copies or how != "by the medians") else step
+if pct is not None and abs(pct) <= limit and timed >= enough:
+    verdict = "pass"
+elif timed < most:
+    verdict = "more"
+elif pct is not None:
     verdict = "slow" if pct > limit else "pass"
+else:
+    verdict = "slow" if beyond > limit else "unclear"
+if pct is not None:
+    said = f": {float(pct):+.2f}% {how}"
+elif verdict == "slow":
+    said = (
+        f", which do not agree, but even the fastest of the head is {float(beyond):+.2f}% "
+        "slower than the slowest of the base"
+    )
+else:
+    said = ", which do not agree"
 print(
-    f"{verdict} {timed} fresh copies of each: {pct:+.2f}%; copies of the base are up to "
-    f"{apart(base):.1f}% apart, of the head {apart(head):.1f}%"
+    f"{verdict} {timed} fresh copies of each{said}; copies of the base are up to "
+    f"{float(apart(base)):.1f}% apart, of the head {float(apart(head)):.1f}%"
 )
 PY
 }
 
 if [[ -n "$(rows "* trial")" && -z "$(rows "*missing*")" ]]; then
-    echo "==> Over the limit; timing ${COPIES} fresh copies of each program"
+    (( BY_COPIES )) || echo "==> Over the limit; timing ${COPIES} fresh copies of each program"
     for (( at = 0; at < ${#BENCH_IDS[@]}; at++ )); do
         [[ "${VERDICT[at]}" == trial ]] || continue
         # Not in a condition: a copy that writes no result has to stop the script.
@@ -936,7 +1047,12 @@ if [[ -n "$(rows "* trial")" && -z "$(rows "*missing*")" ]]; then
             fail\ unclear) echo "FAIL: ${note}; the first A/B stands" ;;
             fail\ *) echo "FAIL: ${note}" ;;
             unclear\ *) echo "NO VERDICT: ${note}" ;;
-            pass\ *) report "${note}: not the change, but the copy that was timed" ;;
+            pass\ *)
+                if (( BY_COPIES )); then
+                    echo "PASS: ${note}"
+                else
+                    report "${note}: not the change, but the copy that was timed"
+                fi ;;
         esac
     done
 fi

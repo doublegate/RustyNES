@@ -480,28 +480,105 @@ release), not per-PR-push.
    same, were timed in turn, three rounds: 12 took about 2.2 ms a frame in every
    round and 20 took 3.2 to 5.1 ms. A copy keeps its physical pages in the page
    cache from one process to the next, which is why a repeat repeats the fault. Two
-   EPYC 9V74 and a Xeon 6975P-C showed no such copies. Which part of the processor
-   minds, and whether a desktop Zen 5 does, is not known. The gate no longer counts
+   EPYC 9V74 and a Xeon 6975P-C showed no such copies. The gate no longer counts
    the workspace's own version as a change.
 
-   **Copies decide (v3.8.3).** A row that is too slow in both A/Bs is timed once more on
-   six fresh copies of each program (`BENCH_COPIES`), in turn, and the slowest copy of
-   each is left out, so that one that was disturbed decides nothing (with two or three
-   copies all of them count). If even the fastest copy
-   of the newer program is slower than the slowest of the older by more than the limit,
-   the row fails. If the copies of one program differ among themselves by more than the
-   limit, the machine cannot say: NO VERDICT, with a warning on the run. **The job is
-   green then, and that is not a pass**: run it again until it lands on another machine,
-   or count instructions. Otherwise the medians decide. One kind of row is judged more
-   strictly: if it failed the first A/B and was too noisy to judge on the rerun, copies
-   that disagree are more of the same noise, so the first failure stands and the job is
-   red. A row that was slow on the rerun alone is asked for its copies too. Without
-   copies (`BENCH_COPIES=0`) a row that was slow in both A/Bs fails, and so does one that
-   was slow and whose rerun was too noisy; one that was slow on the rerun alone passes with a warning, or has no
-   verdict if the first A/B was too noisy there. Every row has
-   its own state, the header of `scripts/bench_relative_check.sh` has the whole table, and
-   the self-test walks it. The self-test has a slow-down
-   that must still fail, and the case above, which must not.
+   **Which part of the processor (2027-01-01, `T-CI-BENCH-ZEN5-PLACEMENT`).** The
+   memory dependence predictor. A load that follows a store whose address is not yet
+   known can wait for it or go ahead and be thrown away if it was wrong, and the
+   predictor remembers which loads have to wait. Probes on hosted EPYC 9V45 machines
+   changed one thing at a time, always with the same bytes (7 of 59 job runs met that
+   processor):
+
+   | what was changed | result |
+   | --- | --- |
+   | speculative store bypass switched off (bit 2 of MSR `0x48`, which Linux calls SSBD) | every slow copy tried runs at full speed, one on each of two machines and all three of a third: 4.85 to 2.05 ms, 4.39 to 2.06, 3.13 to 1.91. Switched back on, the last one took 3.13 ms again. A fast copy hardly changes (at most 1.91 to 2.08) |
+   | two of the program's 1,290 read-only pages in a fast copy replaced by a slow copy's | slow: 1.9 to 3.0 ms. Both pages are PPU code. A second machine named the same two, a third one of them |
+   | all read-only pages of a slow copy replaced by a fast copy's | fast |
+   | those two pages on other physical pages that agree with the slow ones in the low 0 to 14 bits of the page number | slow in 0 to 3 of 8 processes whatever the number of bits, so it is no cache or table that low address bits choose |
+   | virtual addresses random or fixed | no difference |
+   | copies written in one piece, so in physical order | 60 of 60 fast on three machines; but 2 of 12 slow on a `tmpfs` with huge pages, so a larger page size does not end it |
+   | every read-only page on a physical page whose number has the published hash (below) of the slow copy's | 11 of 20 processes above 2.0 ms, three of them above 2.4; with the fast copy's hashes 2 of 20, with any hash 1 of 20 |
+
+   Why it goes with the copy: on Zen 3, 4 and 5 the predictor finds a load by a hash of
+   the *physical* address of the instruction, twelve bits, each the parity of address bits
+   twelve apart (Liu et al., "SSBench: Automated Characterization of Memory Dependence
+   Predictors on Modern CPUs", 2026, table II). Two loads on different pages that
+   meet on one entry teach it opposite things, and which loads meet is settled by the
+   pages the file was given. A small program that looks for such pairs of loads agrees: on
+   the 9V45, 94 of the 102 it found had one of four values as the difference of that hash,
+   where chance gives each value about once in 4,096. Intel's predictor uses the low
+   bits of the *virtual* address, which no copy changes: on a Xeon 6975P-C the same
+   program found the nine low bits which that paper gives for newer Intel cores.
+
+   **What is not known.** The hash alone does not settle it: pages with the slow copy's
+   hashes were slow more often, not always (last row of the table), so something else
+   counts too, and it was not found. The hosted machines give no performance counters, so
+   the thrown-away or waiting loads were not counted, and which two loads meet was
+   not worked out. No desktop Zen 5 was tried. That paper measured the same hash on
+   a Ryzen 9 9950X, which makes the same effect likely there and does not show it. EPYC
+   7763 and 9V74 (Zen 3 and 4) have such a predictor too, and no copy of this program was
+   slow on them (48 and 64 copies).
+
+   **Copies decide (v3.8.3, completed in v3.8.4).** A row that is too slow in both A/Bs
+   is timed on six fresh copies of each program (`BENCH_COPIES`), in turn, and the slowest
+   copy of each is left out, so that one that was disturbed decides nothing (with two or
+   three copies all of them count). Where the copies of each program agree within the limit,
+   their medians are compared. Where they do not, the three fastest copies of each stand
+   for it, if they are no further apart than a third of the limit: a meeting in the predictor
+   makes a copy slower than its program, never faster. A slow-down, a speed-up or no
+   agreement is believed only after 24 copies of each (`BENCH_COPIES_MAX`), because six can
+   all be unlucky. For the same reason a pass needs twelve of each on a Zen 5 and wherever
+   copies differ. If the three fastest still do not agree, the row fails if every copy of
+   the newer program is slower than every copy of the older by more than the limit, and
+   has NO VERDICT otherwise, with a warning on the run. **The job is green then, and that is not
+   a pass**: run it again until it lands on another machine, or count instructions.
+
+   On a Zen 5 one file of each cannot be compared at all: the older program's copy can be
+   the slow one, and then a slow-down reads as a speed-up. So there the A/Bs are left out
+   and copies decide on every row (`BENCH_BY_COPIES`; the log says so).
+
+   Tried on the `shipped` rows of one EPYC 9V45 and one Xeon 6975P-C, three times each: code
+   that is the same passed every time, and a loop of about 0.4 ms in every frame failed
+   every time (+12% to +20% by row on the 9V45, where copies of one program were up to 133%
+   apart; +10% to +17% on the Xeon). With the builds, a pass of that set took about four
+   minutes on the 9V45 and a failure nine. That was before a pass needed twelve copies, which
+   adds about two; no reading of a slowed program in those runs was within the limit after
+   any batch, so the change could not have let one pass.
+
+   **The longest it can take there.** All three sets with 24 copies of each program in every row
+   are 9 rows and 432 timings. One took 3.3 s on the 9V45, and 5.5 s is the most a row of the
+   longer A/B took on a Xeon 6973P-C, so 24 to 40 minutes. What comes before it, builds
+   included, took 12 minutes on that Xeon. Together 36 to 52 minutes, of the 90 the job
+   has. That is worked out and was not run. The copies of one row are on disk together and are
+   deleted after it: 48 files of at most 11 MB (`frame_turn`; `full_frame` has 6), 0.5 GB.
+
+   **The risk that is left.** The older program's copies can all be slow ones, and then a
+   slowed program looks the same. How often was calculated, not counted: 20,000 draws from
+   the copies timed on EPYC 9V45 machines, 32 of one program (20 slow, mostly 4.1 to 5.1 ms
+   against 2.2) and 120 of another (13 slow, 3.3 to 5.4). A program made 15% slower passed
+
+   | passes after | 20 of 32 copies slow | 13 of 120 copies slow |
+   | --- | --- | --- |
+   | 6 copies of each | 0.035% | 0.5% |
+   | 12 (the rule) | 0.025% | 0.005% |
+   | 24 | 0 of 20,000 | 0 of 20,000 |
+
+   Made 20% slower it passed 0 times in 20,000 after 12. The same code failed in 0.005% at most,
+   and had no verdict in about 1.2% where most copies are slow. The draws take the copies as
+   independent and the slow-down as the same in each.
+
+   What this does not see: a change that makes such meetings more likely and the program no
+   slower otherwise.
+
+   On every other processor one kind of row is judged more strictly: if it failed the first A/B
+   and was too noisy to judge on the rerun, copies that disagree are more of the same noise,
+   so the first failure stands and the job is red. A row that was slow on the rerun alone is
+   asked for its copies too. Without copies (`BENCH_COPIES=0`) a row that was slow in both A/Bs
+   fails, and so does one that was slow and whose rerun was too noisy; one that was slow on
+   the rerun alone passes with a warning, or has no verdict if the first A/B was too noisy
+   there. Every row has its own state, the header of `scripts/bench_relative_check.sh` has the
+   whole table, and the self-test walks it.
 
    **Until v3.8.2 it compared the base with itself.** Both commits were built
    into one target directory. Cargo names a workspace member's files by its path
