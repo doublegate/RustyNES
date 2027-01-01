@@ -71,4 +71,6 @@ of v3.8.3. No frame, sample or bus cycle moves in any row.
 
 - Hosted runs: the new job, the changed workflows and the time of `api-compat` are known with
   the first run.
-- `T-CI-BENCH-ZEN5-PLACEMENT`: the cause needs such a processor at hand.
+- `T-CI-BENCH-ZEN5-PLACEMENT`: done afterwards, on hosted runners. The cause is the memory
+  dependence predictor, and the speed gate times copies on such a processor. No desktop Zen 5
+  was tried.
