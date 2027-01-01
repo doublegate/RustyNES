@@ -956,7 +956,7 @@ mod tests {
             (1 << 20) - 1,
             1 << 20,
             3 << 20,
-            1 << 32,
+            usize::try_from(1u64 << 32).unwrap_or(usize::MAX),
             usize::MAX,
         ] {
             let most: u32 = fcm_frames_for(bytes);

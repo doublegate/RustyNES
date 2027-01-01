@@ -9,7 +9,8 @@
 //!
 //! So the room is 64 KiB, in a buffer of the core's own ([`Shown`]), until the console first
 //! runs or first takes a state. By then the frontend has filled it, as far as the file goes, and
-//! what it did not fill still holds the marks that were put there. From then on the size is the
+//! what it did not fill still holds the marks that were put there: bytes that follow no rule a
+//! game has, so that where they begin is where the file ended, to the byte. From then on the size is the
 //! save's: 8 KiB, or 64. A frontend that goes by the first answer all the same writes 64 KiB with
 //! the marks behind the save, and that file is read here as one of 8 KiB again.
 
@@ -20,11 +21,16 @@ const ROOM: usize = 0x1_0000;
 /// What a save has without a longer one before it, and one bank of the RAM.
 const STATED: usize = 0x2000;
 
-/// The byte at `at` of a buffer that nobody has filled: 64 bytes of `$00` and 64 of `$FF` by
-/// turns, as memory often comes up. A frontend may write it to the disk, so it is nothing a
-/// chip could not hold; and no game leaves seven banks of exactly this.
-const fn mark(at: usize) -> u8 {
-    if at & 0x40 == 0 { 0x00 } else { 0xFF }
+/// How many marks there have to be at the end for it to be one nobody has filled. Fewer are
+/// chance, and the file's: one byte in 256 is the same as the mark in its place.
+const SURE: usize = 16;
+
+/// The byte at `at` of a buffer that nobody has filled, a hash of its place. (Not a pattern like
+/// the one memory comes up with, `$00` and `$FF` by turns: a save may end with that.)
+fn mark(at: usize) -> u8 {
+    let x = u32::try_from(at).unwrap_or(0).wrapping_mul(0x9E37_79B1);
+    let x = (x ^ x >> 15).wrapping_mul(0x85EB_CA77);
+    (x ^ x >> 13).to_be_bytes()[0]
 }
 
 /// What the frontend is shown of such a board.
@@ -35,6 +41,8 @@ pub struct Shown {
     left: Box<[u8]>,
     /// The frontend may still be loading the save.
     waits: bool,
+    /// The save was all of the RAM when it was shown last.
+    long: bool,
 }
 
 impl Shown {
@@ -49,6 +57,7 @@ impl Shown {
             left: bytes.clone(),
             bytes,
             waits: true,
+            long: false,
         };
         shown.show(nes);
         Some(shown)
@@ -76,14 +85,14 @@ impl Shown {
             return;
         }
         if nes.save_data().len() == STATED {
-            // Whole banks of marks at the end are what nobody has filled. A bank that only ends
-            // like one is the file's.
-            let marked = |bank: &usize| {
-                let at = bank * STATED;
-                (at..at + STATED).all(|at| self.bytes[at] == mark(at))
+            // The marks at the end are what nobody has filled.
+            let marked = |&at: &usize| self.bytes[at] == mark(at);
+            let unfilled = (STATED..ROOM).rev().take_while(marked).count();
+            let filled = if unfilled < SURE {
+                ROOM
+            } else {
+                ROOM - unfilled
             };
-            let unfilled = (1..ROOM / STATED).rev().take_while(marked).count();
-            let filled = ROOM - unfilled * STATED;
             if filled == STATED {
                 nes.load_save_data(&self.bytes[..STATED]);
                 self.show(nes);
@@ -99,7 +108,59 @@ impl Shown {
     /// After the console ran or took a state.
     pub fn show(&mut self, nes: &Nes) {
         let save = nes.save_data();
+        if std::mem::replace(&mut self.long, save.len() == ROOM) && save.len() == STATED {
+            // Cleared since. What is behind it now is nobody's again.
+            for at in STATED..ROOM {
+                self.bytes[at] = mark(at);
+            }
+            self.left.copy_from_slice(&self.bytes);
+        }
         self.bytes[..save.len()].copy_from_slice(save);
         self.left[..save.len()].copy_from_slice(save);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn console() -> Nes {
+        let mut rom = b"NES\x1A".to_vec();
+        rom.extend_from_slice(&[2, 1, 0x52, 0]);
+        rom.resize(16 + 0x8000 + 0x2000, 0);
+        Nes::from_rom(&rom).expect("an MMC5")
+    }
+
+    /// A file whose last bytes are those of the marks, by chance, is not cut there.
+    #[test]
+    fn a_few_marks_at_the_end_are_the_files() {
+        for (same, kept) in [(1, true), (SURE - 1, true), (SURE, false)] {
+            let mut nes = console();
+            let mut shown = Shown::new(&nes).expect("either length");
+            shown.bytes_mut()[..ROOM - same].fill(0x64);
+            let before = ROOM - same - 1;
+            shown.bytes_mut()[before] = !mark(before);
+            let file = shown.bytes_mut().to_vec();
+            shown.take(&mut nes);
+            assert_eq!(nes.save_data() == file, kept, "{same}");
+        }
+    }
+
+    /// The board's save becomes short again when it is cleared. What the buffer had behind it
+    /// does not come back with the frontend's next write.
+    #[test]
+    fn a_save_that_became_short_stays_short() {
+        let mut nes = console();
+        let mut shown = Shown::new(&nes).expect("either length");
+        shown.bytes_mut().fill(0x64);
+        shown.take(&mut nes);
+        assert_eq!(nes.save_data(), vec![0x64; ROOM]);
+        nes.clear_save_data();
+        shown.show(&nes);
+        assert_eq!(shown.len(&nes), STATED);
+        shown.bytes_mut()[7] = 1;
+        shown.take(&mut nes);
+        assert_eq!((nes.save_data().len(), nes.save_data()[7]), (STATED, 1));
+        assert!(nes.save_data()[8..].iter().all(|&byte| byte == 0));
     }
 }

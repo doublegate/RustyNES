@@ -1908,7 +1908,7 @@ fn an_mmc5_buffer_written_whole_is_read_as_the_save_it_has() {
         unload();
         assert_eq!(left.len(), 8 * BANK);
         assert_eq!(&left[..srm.len()], srm);
-        assert!(left[srm.len()..].iter().all(|b| matches!(b, 0 | 0xFF)));
+        assert!(!left[srm.len()..].is_ascii());
         assert!(load(mmc5_rom(false, false), true));
         give(&left);
         run_frame();
@@ -1917,6 +1917,30 @@ fn an_mmc5_buffer_written_whole_is_read_as_the_save_it_has() {
         let mut want = srm.to_vec();
         want.resize(if srm.len() > BANK { 8 * BANK } else { BANK }, 0);
         assert!(save == want, "{} bytes", srm.len());
+    }
+}
+
+/// A file may end anywhere, another program's: nothing of what the core put into the buffer gets
+/// into the save, and nothing of the file is taken for that.
+#[test]
+fn an_mmc5_srm_of_any_length_arrives_as_it_is() {
+    const ALL: usize = 0x1_0000;
+    let _frontend = frontend();
+    // Bytes that alternate as memory often comes up, and a full chip.
+    let up: Vec<u8> = (0..ALL)
+        .map(|at| if at & 0x40 == 0 { 0x00 } else { 0xFF })
+        .collect();
+    for file in [up, vec![0xFF; ALL], vec![0x21; ALL]] {
+        for len in [0x2001, 0x2800, 0x3FC0, 0x4000, 0x8000, 0xE123, 0xF000, ALL] {
+            assert!(load(mmc5_rom(false, false), true));
+            give(&file[..len]);
+            run_frame();
+            let save = save_ram().to_vec();
+            unload();
+            let mut want = file[..len].to_vec();
+            want.resize(ALL, 0);
+            assert!(save == want, "{len} bytes of {:02X?}", &file[0x40..0x42]);
+        }
     }
 }
 

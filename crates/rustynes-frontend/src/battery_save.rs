@@ -249,7 +249,7 @@ impl BatterySave {
             // The board loads it (`Nes::load_save_data`), refusing a length it
             // does not take, so a file that changed size in between is caught
             // there.
-            Ok(meta) => match read_at_most(&path, meta.len() + 1) {
+            Ok(meta) => match read_at_most(&path, meta.len().saturating_add(1)) {
                 Ok(bytes) if nes.load_save_data(&bytes) => {}
                 // Changed size between the two calls.
                 Ok(bytes) => {

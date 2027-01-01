@@ -111,7 +111,6 @@ sha2.workspace = true
 lz4_flex.workspace = true
 
 [dev-dependencies]
-criterion.workspace = true
 pretty_assertions.workspace = true
 
 [[bench]]
@@ -123,3 +122,8 @@ harness = false
 name = "snapshot_restore"
 path = "benches/snapshot_restore.rs"
 harness = false
+
+# Not for wasm32, where it does not build as the workspace has it: the tests are built there as
+# the one 32-bit target with a standard library.
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+criterion.workspace = true

@@ -747,7 +747,7 @@ pub fn apply_header_overrides(bytes: &mut [u8], entry: &GameDbEntry) -> bool {
     // told (v3.8.4): an MMC5 then goes on taking a save of all its RAM.
     let is_mmc5 = (bytes[6] >> 4, bytes[7] & 0xF0, bytes[8] & 0x0F) == (5, 0, 0);
     if was_ines1 && (bytes[7] & 0x0C) == 0x08 && is_mmc5 && bytes[6] & 0x02 != 0 {
-        bytes[14] |= rustynes_core::rustynes_mappers::RAM_UNSTATED_MARK;
+        bytes[14] = (bytes[14] & 0x03) | rustynes_core::rustynes_mappers::RAM_UNSTATED_MARK;
     }
 
     changed

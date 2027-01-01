@@ -177,6 +177,7 @@ gate clippy-harness-roms cargo clippy -p rustynes-test-harness --all-targets --f
 gate clippy-wasm cargo clippy -p rustynes-frontend --target wasm32-unknown-unknown --lib --bins -- -D warnings
 gate clippy-wasm-canvas cargo clippy -p rustynes-frontend --target wasm32-unknown-unknown --no-default-features --features wasm-canvas --lib --bins -- -D warnings
 gate clippy-wasm-browser-cheevos cargo clippy -p rustynes-frontend --target wasm32-unknown-unknown --features browser-cheevos --lib --bins -- -D warnings
+gate build-tests-32-bit cargo build --tests -p rustynes-core --target wasm32-unknown-unknown
 gate clippy-netplay-signaling cargo clippy -p rustynes-netplay --all-targets --features signaling-server -- -D warnings
 gate rustdoc env RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
 gate rustdoc-cosim env RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --manifest-path "$cosim"

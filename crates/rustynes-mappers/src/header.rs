@@ -768,9 +768,9 @@ const fn ram_size_from_shift(shift: u8) -> u32 {
 
 /// In byte 14 of an NES 2.0 header made of an iNES 1.0 one: its RAM sizes are nominal (v3.8.4).
 ///
-/// The original did not state any. NES 2.0 reserves those bits (2 to 7), and this project alone writes them, into an image in memory. The one board that goes
-/// by it is the MMC5, which takes a save of all its RAM where the header cannot say how much
-/// that is.
+/// The original did not state any. NES 2.0 reserves those bits (2 to 7), and this project alone
+/// writes them, into an image in memory. The one board that goes by it is the MMC5, which takes a
+/// save of all its RAM where the header cannot say how much that is.
 pub const RAM_UNSTATED_MARK: u8 = 0xA4;
 
 /// Whether the image that begins with `bytes`, whose header is `h`, does not say how much RAM
