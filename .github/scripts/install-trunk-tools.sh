@@ -14,7 +14,7 @@
 set -euo pipefail
 
 declare -A SHA256=(
-  [wasm-bindgen-0.2.131-x86_64-unknown-linux-musl]=98086fb6ceb07d67906c476c7d1ea86fa1a0c6b8ccf5d1023acdaf7088fec862
+  [wasm-bindgen-0.2.132-x86_64-unknown-linux-musl]=b541dbefbab6f8aa68dd86bc0f52a3877bd5ef042bc851639616536ead9bc630
   [binaryen-version_134.a-x86_64-linux]=1d36402f83ccef82f7d53ed5cc4a1f55b73b4e9e141e469397cdcdc33d46f6dd
 )
 
