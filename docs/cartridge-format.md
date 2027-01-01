@@ -219,7 +219,9 @@ plus field assignment, so a later field is not an API break. What it does not
 model are the reserved bits (byte 12 bits 2-7, byte 13 for console types 0 and
 2, byte 13 bits 4-7 for console type 3, byte 14 bits 2-7, byte 15 bit 7), the
 exact value of a reserved Vs. PPU nibble, and iNES 1.0 bytes 8-15, which are not
-part of that format.
+part of that format. One reserved value is this project's own (v3.8.4): `RAM_UNSTATED_MARK` in byte
+14 bits 2-7, of an MMC5 header that the game database made NES 2.0 in memory
+(`docs/mappers.md`, "An MMC5's save under an iNES 1.0 header").
 
 The crate-private canonical encoding writes every field, choosing the standard
 size notation where it can express the size and the exponent-multiplier

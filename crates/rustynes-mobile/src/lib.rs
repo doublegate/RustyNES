@@ -2006,7 +2006,8 @@ impl NesController {
     /// whose v3.3.0 save was the main unit's 256-byte 24C02 alone and whose
     /// current one is 384 bytes, both chips (`T-DATACH-EXT-EEPROM-BATTERY`),
     /// and an MMC1 board with two RAM chips, 16 KiB up to v3.8.2 and 8 KiB
-    /// now. `false` without a battery. A host reads the file whole, so no
+    /// now. An MMC5 with an iNES 1.0 header takes 64 KiB beside its 8, and
+    /// [`Self::battery_ram`] is then as long (v3.8.4). `false` without a battery. A host reads the file whole, so no
     /// accepted size is large.
     pub fn accepts_battery_ram_len(&self, len: u64) -> bool {
         let g = self.lock();

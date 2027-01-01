@@ -1076,6 +1076,50 @@ pub(crate) mod tests {
         );
     }
 
+    /// A record of 64 KiB of an MMC5 whose iNES 1.0 header cannot say how much there is stays
+    /// one: a change in any bank is written, with all of it, and the next session reads that.
+    /// One of 8 KiB, or none, is written with 8 KiB (v3.8.4).
+    #[test]
+    fn an_mmc5_record_keeps_the_length_it_came_with() {
+        const BANK: usize = 0x2000;
+        let mut mmc5 = rom(true);
+        mmc5[6] = 0x52;
+        for len in [8 * BANK, BANK, 0] {
+            let mut record = vec![0x31u8; len];
+            let mut b = WebBattery::new();
+            for session in 0..2 {
+                let mut nes = Nes::from_rom(&mmc5).unwrap();
+                let sha = b.begin(&nes).unwrap();
+                let read = (!record.is_empty()).then(|| record.clone());
+                let found = b.restore(&mut nes, sha, just(Ok(read.clone())));
+                let want = read.map_or(Restored::Empty, |_| Restored::Loaded);
+                assert_eq!(found, want, "{len}, session {session}");
+                assert!(b.is_stored(&nes) && one(b.due(&mut nes, true)).is_none());
+                record.resize(len.max(BANK), 0);
+                *record.last_mut().unwrap() += 1;
+                *nes.save_data_mut().last_mut().unwrap() += 1;
+                assert!(!b.is_stored(&nes));
+                let write = one(b.due(&mut nes, true)).expect("a change");
+                assert!(write.bytes() == record, "{len}, session {session}");
+                b.written(write, true);
+                nes.power_cycle();
+                assert!(nes.save_data() == record);
+                assert!(b.is_stored(&nes));
+            }
+            // The game is left while the browser is at a write: it goes on from that save, and
+            // not from the record that is read.
+            let mut nes = Nes::from_rom(&mmc5).unwrap();
+            let sha = b.begin(&nes).unwrap();
+            b.restore(&mut nes, sha, just(Ok(Some(record.clone()))));
+            *nes.save_data_mut().last_mut().unwrap() += 1;
+            let newest = one(b.due(&mut nes, true)).expect("a change");
+            let mut nes = Nes::from_rom(&mmc5).unwrap();
+            b.begin(&nes).unwrap();
+            b.restore(&mut nes, sha, just(Ok(Some(record.clone()))));
+            assert!(nes.save_data() == newest.bytes(), "{len}");
+        }
+    }
+
     #[test]
     fn a_cart_without_a_battery_never_gates() {
         let nes = Nes::from_rom(&rom(false)).unwrap();

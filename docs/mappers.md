@@ -1192,16 +1192,6 @@ in no save file (`Mmc1::with_one_battery_chip`).
   If a copy cannot be made, or no name is free, the file is left alone: the
   session plays without it, saves nothing, and the player is told. An 8 KiB file goes into bank 1. A v3.8.2 or older RustyNES refuses the 8 KiB file
   and leaves it alone; give it the kept copy.
-
-### An MMC5's save under an iNES 1.0 header (v3.8.4)
-
-The board has 64 KiB of RAM here whatever the header says, and what is saved is what the header
-states. An iNES 1.0 header states nothing: its 8 KiB are nominal, and that is what RustyNES saves.
-The MiSTer core writes all 64 KiB for such an image, bank 0 first. That file loads, all of it, and
-is kept as it was under the names above (`.before-v3.8.3` and on). The next save is 8 KiB, bank 0
-alone, so a game with a larger battery RAM needs an NES 2.0 header to have all of it saved. An NES
-2.0 header that states 8 KiB refuses the file.
-
 - **libretro** goes on showing the frontend 16 KiB. RetroArch loads a `.srm` by copying its
   start into the buffer, so with 8 KiB asked for, bank 0's half of an older file would have
   gone into the save. The 16 KiB are a buffer of the core's, zeros and then the save, and
@@ -1214,6 +1204,37 @@ alone, so a game with a larger battery RAM needs an NES 2.0 header to have all o
   v3.8.2 file is not: there the first chip's bytes are taken for the save.
 - **Save states** of before load. An SZROM's has the state version 3 now; one of version 2
   gives both banks what bank 0 had, which is what its program saw in both.
+
+### An MMC5's save under an iNES 1.0 header (v3.8.4)
+
+The board has 64 KiB of RAM here whatever the header says, and what is saved is what the header
+states. An iNES 1.0 header states nothing. RustyNES takes it for 8 KiB, bank 0, and the MiSTer core
+for all 64 KiB, bank 0 first. So the file decides:
+
+- **A game that loaded 64 KiB** saves 64 KiB, for as long as it is open and, since the file is then
+  that long, whenever it is opened again. Every byte of every bank is in it, and a change in any bank
+  is written. Nothing is lost, so no copy is kept.
+- **A game that loaded 8 KiB, or had no save,** saves 8 KiB, as up to v3.8.3. Its program can write
+  to the other banks, and that is not in the file, as it never was.
+
+Any other length is refused, and so is a 64 KiB file where an NES 2.0 header states less.
+
+- `Nes::save_data` is the save, of either length. `Nes::sram`, which the memory maps,
+  RetroAchievements, the debugger and the race checkpoints go by, is the same 8 KiB in both cases.
+- **A save state** holds all 64 KiB in both cases, as it has since v2.7.2, in the same layout. It says
+  nothing about the file: loading one brings its bytes, and the save stays as long as it was.
+- **A power cycle** keeps the save and its length. **A start without the save** (a movie, a netplay
+  match, a race) clears all 64 KiB, and the length is 8 KiB again until the host gives the player's
+  save back, so the start is the same whatever file a player has.
+- **A corrected header.** The game database writes an iNES 1.0 header as NES 2.0 to give it a region
+  or a submapper. The 8 KiB in it are then the nominal ones still, and bits 2 to 7 of byte 14, which
+  NES 2.0 reserves, say so (`RAM_UNSTATED_MARK`), in memory only.
+- **libretro** does not learn how long a `.srm` is, and a frontend copies no more of it than there is
+  room for. So the room is 64 KiB until the game first runs or a state is made or loaded, in a buffer
+  of the core's that holds a pattern. What the file did not reach still has the pattern then, whole
+  banks of it, and the size becomes that of the save, 8 or 64 KiB (`unstated_ram.rs`). A frontend that
+  does not ask for the size again writes 64 KiB, with the pattern behind bank 0. The core reads that
+  as the 8 KiB save it is, and so keeps it one.
 
 ### Mapper 157 — Bandai Datach Joint ROM System (v3.2.0)
 

@@ -220,7 +220,7 @@ pub use fds::{
 };
 pub use ffe_super_magic_card::{FfeBoard, SuperMagicCard};
 pub use header::{
-    ExpansionDevice, ExtendedConsoleType, Header, VsHardwareType, parse_header,
+    ExpansionDevice, ExtendedConsoleType, Header, RAM_UNSTATED_MARK, VsHardwareType, parse_header,
     serialize_header_preserving,
 };
 pub use homebrew_boards::{Action53M28, Cufrom29, Gtrom111, Inl31, MagicFloor218, Unrom512M30};
@@ -813,7 +813,7 @@ pub fn parse(bytes: &[u8]) -> Result<(Cartridge, Box<dyn Mapper>), RomError> {
             // `$5105` arranges the nametables; no MMC5 board has four of RAM.
             let mmc5 = Mmc5::new(prg_rom, chr_rom, h.mirroring.two_screen(), prg_ram_bytes)
                 .map_err(|e| RomError::InvalidConfig(e.to_string()))?
-                .with_unstated_ram(!h.is_nes2);
+                .with_unstated_ram(header::leaves_ram_unstated(bytes, &h));
             Box::new(mmc5)
         }
         7 => {

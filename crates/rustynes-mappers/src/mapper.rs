@@ -1009,8 +1009,7 @@ pub trait Mapper: Send {
     /// The length of an earlier release's save that is longer than today's and still loads
     /// (v3.8.3): an MMC1 board with two RAM chips saved both, and one has the battery. The
     /// board takes its part of such a file; a host keeps the file as it was beside the new
-    /// one. Since v3.8.4 also an MMC5's under an iNES 1.0 header, which the `MiSTer` core
-    /// writes with all of the RAM.
+    /// one.
     fn longer_save_len(&self) -> Option<usize> {
         None
     }

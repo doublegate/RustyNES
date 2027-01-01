@@ -103,13 +103,16 @@ epoch branch, which lands with emulation epoch 17; the others are on the main br
 
 | Point | What became of it |
 | --- | --- |
-| A chained Ogg file cut in its second stream plays, on the strength of the first one's end | Each stream needs its own end |
+| A chained Ogg file cut in its second stream plays, on the strength of the first one's end | Each stream needs its own end, and its own beginning; one to three letters of a next page are a cut too |
 | `small_rom_banks.rs` would not see a wrong offset inside a KiB | The chip's bytes depend on every address bit, and whole windows are compared |
 | An `auth` chunk with fewer than three strings takes the header's other names away | They stay |
 | "Longer than 19 hours" is NTSC's figure | The text has the frames, and the hours of 60 and of 50 frames a second |
 | A mapper out of range was dropped and its submapper written | Both are dropped |
-| The MiSTer core's 64 KiB save of an MMC5 with an iNES 1.0 header was refused | It loads, all of it; what is saved stays 8 KiB, and the file is kept |
-| Four bytes of an `.fcm` could claim the longest movie, 235 MB of it | A little over an hour, and a minute more for each byte, is as far as input goes without buttons |
+| The MiSTer core's 64 KiB save of an MMC5 with an iNES 1.0 header was refused | It loads, and what is saved from then on is 64 KiB too. A game that loaded 8 KiB, or nothing, goes on with 8 |
+| A power cycle built such a board again for 8 KiB | It keeps the save and its length |
+| A region or submapper correction makes the header NES 2.0, and the file was refused | The header says that its RAM sizes are nominal |
+| RetroArch hands over as much of a `.srm` as it is given room for | There is room for 64 KiB until the game runs |
+| Four bytes of an `.fcm` could claim the longest movie, 235 MB of it | A little over an hour, and a minute more for each byte, is as far as input goes without buttons. Bytes behind the movie do not count, and the sum does not wrap where a `usize` has 32 bits |
 
 ## What was found on the way
 

@@ -712,14 +712,18 @@ pub struct Mmc5 {
     prg_rom: Box<[u8]>,
     chr: Box<[u8]>,
     chr_is_ram: bool,
+    /// The 64 KiB superset (v2.7.2), or what the header declares if that is more. In one piece
+    /// since v3.8.4, as a save of all of it is.
     prg_ram: Box<[u8]>,
-    /// The rest of the 64 KiB superset beyond the header's declared
-    /// `prg_ram` (v2.7.2). Declared RAM stays in `prg_ram` -- that is where
-    /// the battery save lives and where older save states put it -- and this
-    /// holds the pages a header under-declared. Saved as the v5 tail.
-    prg_ram_extra: Box<[u8]>,
+    /// How much of it, from the start, the header declares. That is where the battery save
+    /// lives and where older save states put it; the pages behind, which a header
+    /// under-declared, are their v5 tail.
+    stated_ram: usize,
     /// The header does not say how much of the RAM there is ([`Self::with_unstated_ram`]).
     ram_unstated: bool,
+    /// The save that was loaded has all of the RAM, so what is saved has too. Not in a save
+    /// state: it is about the file, which a state neither shortens nor lengthens.
+    saves_all: bool,
     /// 2 KiB on-cart CIRAM (indexed via `nametable_address`).
     /// Sized to the maximum the bus exposes (2 KiB) — extra nametables go
     /// through ExRAM, not VRAM.
@@ -950,10 +954,10 @@ impl Mmc5 {
             prg_rom,
             chr,
             chr_is_ram,
-            prg_ram: vec![0u8; prg_ram_size].into_boxed_slice(),
-            prg_ram_extra: vec![0u8; PRG_RAM_SUPERSET.saturating_sub(prg_ram_size)]
-                .into_boxed_slice(),
+            prg_ram: vec![0u8; prg_ram_size.max(PRG_RAM_SUPERSET)].into_boxed_slice(),
+            stated_ram: prg_ram_size,
             ram_unstated: false,
+            saves_all: false,
             vram: vec![0u8; 2 * NAMETABLE_SIZE].into_boxed_slice(),
             exram: [0u8; EXRAM_SIZE],
             prg_mode: 3,
@@ -1092,13 +1096,14 @@ impl Mmc5 {
     /// superset gives every game the RAM it expects whatever its header says.
     /// The battery save is still the header's declared part (see `sram`).
     fn prg_ram_offset(&self, bank: u8, off_8k: usize) -> usize {
-        let total = self.prg_ram.len() + self.prg_ram_extra.len();
+        let total = self.prg_ram.len();
         (usize::from(bank & 0x07) * PRG_RAM_BANK + (off_8k & (PRG_RAM_BANK - 1))) % total.max(1)
     }
 
-    /// Of an iNES 1.0 header, whose 8 KiB are only nominal (v3.8.4). What is saved stays that
-    /// long, but a save of all 64 KiB loads too, bank 0 first: this project's `MiSTer` core
-    /// writes one where the header cannot say.
+    /// Of an iNES 1.0 header, whose 8 KiB are only nominal (v3.8.4), corrected or not. A save of that length is
+    /// loaded and written as ever. One of all 64 KiB, bank 0 first, loads too, and then all of
+    /// it is saved: this project's `MiSTer` core writes one where the header cannot say, and a
+    /// shorter one in its place would lose seven banks.
     #[must_use]
     pub(crate) const fn with_unstated_ram(mut self, unstated: bool) -> Self {
         self.ram_unstated = unstated;
@@ -1107,21 +1112,12 @@ impl Mmc5 {
 
     /// Read a byte of the 64 KiB PRG-RAM space.
     fn ram_get(&self, idx: usize) -> u8 {
-        if idx < self.prg_ram.len() {
-            self.prg_ram[idx]
-        } else {
-            self.prg_ram_extra[idx - self.prg_ram.len()]
-        }
+        self.prg_ram[idx]
     }
 
     /// Write a byte of the 64 KiB PRG-RAM space.
     fn ram_set(&mut self, idx: usize, value: u8) {
-        if idx < self.prg_ram.len() {
-            self.prg_ram[idx] = value;
-        } else {
-            let base = self.prg_ram.len();
-            self.prg_ram_extra[idx - base] = value;
-        }
+        self.prg_ram[idx] = value;
     }
 
     /// The byte a PRG-RAM access reads (0 for a non-RAM target, which the
@@ -1498,15 +1494,16 @@ impl Mmc5 {
     /// (mode 0 or 1 — extended attributes is also a "nametable-mapped"
     /// mode for routing purposes; the per-tile-attribute interpretation
     /// is what's deferred).
-    /// How much of `prg_ram` (the header's declared RAM) is battery-backed:
+    /// How much of the header's declared RAM is battery-backed:
     /// all of it, except the 16 KiB two-chip ETROM layout, where "games with
     /// 16K PRG-RAM only battery-save the first 8K". The superset's extra pages
-    /// are never part of the save, so save files keep the size they had.
+    /// are part of the save only if the one that was loaded had them
+    /// (`save_data`), so save files keep the size they had.
     const fn battery_len(&self) -> usize {
-        if self.prg_ram.len() == 0x4000 {
+        if self.stated_ram == 0x4000 {
             PRG_RAM_BANK
         } else {
-            self.prg_ram.len()
+            self.stated_ram
         }
     }
 
@@ -1536,30 +1533,42 @@ impl Mapper for Mmc5 {
         &mut self.prg_ram[..n]
     }
 
-    fn accepts_save_len(&self, len: usize) -> bool {
-        len == self.save_data().len() || self.longer_save_len() == Some(len)
+    /// [`Mapper::sram`], or all of the RAM if the save that was loaded had it. `sram` itself
+    /// stays what it is, for the memory maps and searches that go by it.
+    fn save_data(&self) -> &[u8] {
+        if self.saves_all {
+            &self.prg_ram
+        } else {
+            self.sram()
+        }
     }
-    fn longer_save_len(&self) -> Option<usize> {
-        self.ram_unstated.then_some(PRG_RAM_SUPERSET)
+    fn save_data_mut(&mut self) -> &mut [u8] {
+        if self.saves_all {
+            &mut self.prg_ram
+        } else {
+            self.sram_mut()
+        }
     }
 
-    /// All of a file of 64 KiB goes into the RAM, though the next save is 8 KiB again. A host
-    /// keeps the file beside it.
+    fn accepts_save_len(&self, len: usize) -> bool {
+        len == self.battery_len() || (self.ram_unstated && len == self.prg_ram.len())
+    }
+
+    /// The length of the file decides how long the save is from then on.
     fn load_save_data(&mut self, bytes: &[u8]) -> bool {
-        if self.longer_save_len() != Some(bytes.len()) {
-            return crate::mapper::load_save_data_exact(self, bytes);
+        if !self.accepts_save_len(bytes.len()) {
+            return false;
         }
-        let (stated, extra) = bytes.split_at(self.prg_ram.len());
-        self.prg_ram.copy_from_slice(stated);
-        self.prg_ram_extra.copy_from_slice(extra);
+        self.prg_ram[..bytes.len()].copy_from_slice(bytes);
+        self.saves_all = bytes.len() != self.battery_len();
         true
     }
 
-    /// The pages behind the saved ones too, which a file of 64 KiB may have filled: a movie
-    /// starts from a console without a save.
+    /// The pages behind the saved ones too, and the length is the usual one again: a movie
+    /// starts from a console without a save, whatever the player's is.
     fn clear_save_data(&mut self) {
         self.prg_ram.fill(0);
-        self.prg_ram_extra.fill(0);
+        self.saves_all = false;
     }
     // v2.8.0 Phase 4 — MMC5: CPU-cycle hook + IRQ (+ expansion audio under
     // `mapper-audio`). v3.7.4 (AO-1): no frame-event hook any more; the audio
@@ -2420,7 +2429,7 @@ impl Mapper for Mmc5 {
 
     fn save_state(&self) -> Vec<u8> {
         let mut out = Vec::with_capacity(
-            64 + self.prg_ram.len() + self.vram.len() + self.exram.len() + self.chr.len(),
+            128 + self.prg_ram.len() + self.vram.len() + self.exram.len() + self.chr.len(),
         );
         out.push(SAVE_STATE_VERSION);
         out.push(self.prg_mode);
@@ -2477,7 +2486,7 @@ impl Mapper for Mmc5 {
         out.push(self.mul_a);
         out.push(self.mul_b);
         out.push(self.current_mirroring_summary as u8);
-        out.extend_from_slice(&self.prg_ram);
+        out.extend_from_slice(&self.prg_ram[..self.stated_ram]);
         out.extend_from_slice(&self.vram);
         out.extend_from_slice(&self.exram);
         if self.chr_is_ram {
@@ -2487,7 +2496,7 @@ impl Mapper for Mmc5 {
         out.push(u8::from(self.audio_apu_phase));
         self.audio.write_tail(&mut out);
         // v5 tail (v2.7.2): the superset's extra PRG-RAM pages.
-        out.extend_from_slice(&self.prg_ram_extra);
+        out.extend_from_slice(&self.prg_ram[self.stated_ram..]);
         // v7 tail (v3.5.0): the scanline detector, DETECTOR_TAIL_LEN bytes.
         out.extend_from_slice(&self.det_last_addr.to_le_bytes());
         out.push(self.det_match_count);
@@ -2524,7 +2533,7 @@ impl Mapper for Mmc5 {
         let scalar_len: usize =
             1 + 9 + 4 + 8 + 16 + 1 + 1 + 2 + 1 + 2 + 7 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1;
         let core_expected =
-            scalar_len + self.prg_ram.len() + self.vram.len() + self.exram.len() + chr_part;
+            scalar_len + self.stated_ram + self.vram.len() + self.exram.len() + chr_part;
         // Only the current version is read (v2.9.8, ADR 0042): v3 (no audio
         // tail) and v4 (no superset pages) used to load with those parts at
         // their defaults. v5 (v2.9.8, no `$2000` / `$2001` snoop) is refused
@@ -2545,7 +2554,7 @@ impl Mapper for Mmc5 {
         let expected = core_expected
             + 1
             + Mmc5Audio::TAIL_LEN
-            + self.prg_ram_extra.len()
+            + (self.prg_ram.len() - self.stated_ram)
             + DETECTOR_TAIL_LEN
             + v8_tail
             + v9_tail;
@@ -2732,9 +2741,9 @@ impl Mapper for Mmc5 {
         cur += 1;
         self.current_mirroring_summary = mirroring;
         cur += 1;
-        let prg_ram_len = self.prg_ram.len();
-        self.prg_ram.copy_from_slice(&data[cur..cur + prg_ram_len]);
-        cur += prg_ram_len;
+        let stated = self.stated_ram;
+        self.prg_ram[..stated].copy_from_slice(&data[cur..cur + stated]);
+        cur += stated;
         let vram_len = self.vram.len();
         self.vram.copy_from_slice(&data[cur..cur + vram_len]);
         cur += vram_len;
@@ -2753,8 +2762,8 @@ impl Mapper for Mmc5 {
             .read_tail(&data[cur..cur + Mmc5Audio::TAIL_LEN])?;
         cur += Mmc5Audio::TAIL_LEN;
         // v5 tail: the superset pages.
-        let n = self.prg_ram_extra.len();
-        self.prg_ram_extra.copy_from_slice(&data[cur..cur + n]);
+        let n = self.prg_ram.len() - stated;
+        self.prg_ram[stated..].copy_from_slice(&data[cur..cur + n]);
         cur += n;
         // v7 tail: the scanline detector, validated above.
         debug_assert_eq!(cur, det_at, "detector offset");
@@ -4676,7 +4685,7 @@ mod tests {
         // tail and the v4 audio tail and rewriting the version byte.
         let m = fresh(8, 8);
         let mut blob = m.save_state();
-        let tail_len = m.prg_ram_extra.len() + 1 + Mmc5Audio::TAIL_LEN;
+        let tail_len = (m.prg_ram.len() - m.stated_ram) + 1 + Mmc5Audio::TAIL_LEN;
         blob.truncate(blob.len() - tail_len);
         blob[0] = 3;
         let mut other = fresh(8, 8);
@@ -4995,43 +5004,92 @@ mod tests {
         assert_eq!(with_ram(0x1_0000).sram().len(), 0x1_0000);
     }
 
-    /// An iNES 1.0 header does not say how much RAM there is. The save of all of it, bank 0
-    /// first, loads then (the `MiSTer` core writes that); where NES 2.0 says 8 KiB it does not.
-    #[test]
-    fn a_save_of_all_the_ram_loads_where_the_header_does_not_say() {
-        let image = |nes2: bool| {
-            let mut v = vec![0u8; 16 + 0x8000 + 0x2000];
-            v[..8].copy_from_slice(&[b'N', b'E', b'S', 0x1A, 2, 1, 0x52, 0]);
-            if nes2 {
-                (v[7], v[10]) = (0x08, 0x70);
-            }
-            crate::parse(&v).expect("an MMC5").1
-        };
-        let all: Vec<u8> = (0..0x1_0000usize).map(|i| (i >> 13) as u8 | 0xA0).collect();
-        let banks = |m: &mut dyn Mapper| {
-            core::array::from_fn::<u8, 8, _>(|bank| {
-                m.cpu_write(0x5113, bank as u8);
-                m.cpu_read(0x7FFF)
-            })
-        };
-        let mut m = image(false);
-        assert_eq!(m.longer_save_len(), Some(all.len()));
-        assert!(m.accepts_save_len(all.len()) && m.load_save_data(&all));
-        assert_eq!(
-            banks(&mut *m),
-            [0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5, 0xA6, 0xA7]
-        );
-        // What is saved keeps its length, and a movie starts with none of the file left.
-        assert_eq!(m.save_data(), &all[..0x2000]);
-        m.clear_save_data();
-        assert_eq!(banks(&mut *m), [0; 8]);
-        assert!(m.load_save_data(&all[..0x2000]) && !m.load_save_data(&all[..0x4000]));
-        assert_eq!(banks(&mut *m), [0xA0, 0, 0, 0, 0, 0, 0, 0]);
+    /// An MMC5 of 32 KiB of PRG-ROM with a battery: iNES 1.0, or NES 2.0 with 8 KiB stated.
+    fn battery_board(nes2: bool) -> Box<dyn Mapper> {
+        let mut v = vec![0u8; 16 + 0x8000 + 0x2000];
+        v[..8].copy_from_slice(&[b'N', b'E', b'S', 0x1A, 2, 1, 0x52, 0]);
+        if nes2 {
+            (v[7], v[10]) = (0x08, 0x70);
+        }
+        let mut m = crate::parse(&v).expect("an MMC5").1;
+        m.cpu_write(0x5102, 0x02); // unlock the protect pair
+        m.cpu_write(0x5103, 0x01);
+        m
+    }
 
-        let mut m = image(true);
-        assert_eq!(m.longer_save_len(), None);
+    /// The first byte of each of the eight banks.
+    fn banks(m: &mut dyn Mapper) -> [u8; 8] {
+        core::array::from_fn(|bank| {
+            m.cpu_write(0x5113, bank as u8);
+            m.cpu_read(0x6000)
+        })
+    }
+
+    /// An iNES 1.0 header does not say how much RAM there is. The save of all of it, bank 0
+    /// first, loads then (the `MiSTer` core writes that), and is that long from then on; one of
+    /// 8 KiB stays 8 KiB. Where NES 2.0 says 8 KiB there is no other.
+    #[test]
+    fn a_save_of_all_the_ram_stays_one() {
+        let all: Vec<u8> = (0..0x1_0000usize).map(|i| (i >> 13) as u8 | 0xA0).collect();
+        let whole = core::array::from_fn(|bank| bank as u8 | 0xA0);
+        let mut m = battery_board(false);
+        assert_eq!(m.save_data().len(), 0x2000, "without a save");
+        assert!(m.accepts_save_len(all.len()) && m.load_save_data(&all));
+        assert_eq!(banks(&mut *m), whole);
+        assert_eq!(m.save_data(), all);
+        assert_eq!(m.longer_save_len(), None, "nothing of it is lost");
+        // What the memory maps show is as long as ever.
+        assert_eq!(
+            (m.sram().len(), m.sram_cpu_window()),
+            (0x2000, (0x6000, 0x2000))
+        );
+        // A write in any bank is in the save.
+        m.cpu_write(0x5113, 3);
+        m.cpu_write(0x6123, 0x33);
+        assert_eq!(m.save_data()[3 * 0x2000 + 0x123], 0x33);
+
+        // 8 KiB, as ever, also behind the other.
+        for mut m in [battery_board(false), m] {
+            assert!(m.load_save_data(&all[..0x2000]) && !m.load_save_data(&all[..0x4000]));
+            assert_eq!(m.save_data(), &all[..0x2000]);
+        }
+        let mut m = battery_board(true);
         assert!(!m.accepts_save_len(all.len()) && !m.load_save_data(&all));
-        assert!(m.load_save_data(&all[..0x2000]));
+        assert!(m.load_save_data(&all[..0x2000]) && m.save_data().len() == 0x2000);
+    }
+
+    /// A save state holds all of the RAM, and says nothing about the file: that is as long
+    /// after a load as it was before.
+    #[test]
+    fn a_state_does_not_change_how_long_the_save_is() {
+        let all = vec![0x64u8; 0x1_0000];
+        let (mut long, mut short) = (battery_board(false), battery_board(false));
+        assert!(long.load_save_data(&all) && short.load_save_data(&[0x08; 0x2000]));
+        let (of_long, of_short) = (long.save_state(), short.save_state());
+        assert_eq!(of_long.len(), of_short.len(), "one layout");
+        long.load_state(&of_short).unwrap();
+        assert_eq!(long.save_data().len(), 0x1_0000);
+        assert_eq!(banks(&mut *long), [8, 0, 0, 0, 0, 0, 0, 0], "the state's");
+        assert!(long.save_data()[0x2000..].iter().all(|&b| b == 0));
+        short.load_state(&of_long).unwrap();
+        assert_eq!(short.save_data(), [0x64; 0x2000]);
+        assert_eq!(banks(&mut *short), [0x64; 8]);
+    }
+
+    /// A start without the save is the same for every player, whatever save each has.
+    #[test]
+    fn a_cleared_save_leaves_nothing_of_either_length() {
+        let fresh = battery_board(false).save_state();
+        for len in [0x1_0000, 0x2000] {
+            let mut m = battery_board(false);
+            assert!(m.load_save_data(&vec![0x5A; len]));
+            m.cpu_write(0x5113, 5);
+            m.cpu_write(0x6000, 1);
+            m.cpu_write(0x5113, 0);
+            m.clear_save_data();
+            assert_eq!(m.save_state(), fresh);
+            assert_eq!(m.save_data(), [0; 0x2000]);
+        }
     }
 
     #[test]
@@ -5048,7 +5106,7 @@ mod tests {
         // A v4 blob (no superset tail) is refused since v2.9.8 (ADR 0042); it
         // used to load with those pages zeroed.
         let mut v4 = blob.clone();
-        v4.truncate(blob.len() - n.prg_ram_extra.len());
+        v4.truncate(blob.len() - (n.prg_ram.len() - n.stated_ram));
         v4[0] = 4;
         let mut o = with_ram(0x2000);
         assert!(matches!(

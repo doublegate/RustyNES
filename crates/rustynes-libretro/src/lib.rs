@@ -94,6 +94,7 @@ mod notices;
 mod options;
 mod shared_unit;
 mod two_chips;
+mod unstated_ram;
 
 /// Test-only switch: the next `retro_run` panics inside the frame, so the
 /// C-ABI harness can drive a real panic through [`RustyNesLibretro::contained`].
@@ -493,6 +494,9 @@ pub struct RustyNesLibretro {
     /// What the frontend is shown of a board with two RAM chips ([`two_chips`]); `None` for
     /// every other one.
     chips: Option<two_chips::Shown>,
+    /// The same of a board whose header does not say how much RAM there is
+    /// ([`unstated_ram`]).
+    unstated: Option<unstated_ram::Shown>,
 
     /// Frames left before a dirty FDS disk is written (see
     /// [`Self::tick_fds_flush`]); 0 while the disk is clean.
@@ -565,6 +569,7 @@ impl Default for RustyNesLibretro {
             shared_unit: None,
             message: None,
             chips: None,
+            unstated: None,
             fds_flush_countdown: 0,
             fds_filed: Vec::new(),
             fds_restored: false,
@@ -1577,6 +1582,7 @@ impl RustyNesLibretro {
             .as_ref()
             .and_then(|nes| shared_unit::SharedUnit::new(cart_save_dir.as_deref(), nes));
         self.chips = self.nes.as_ref().and_then(two_chips::Shown::new);
+        self.unstated = self.nes.as_ref().and_then(unstated_ram::Shown::new);
         self.watch_fds_file();
         self.vs_panel = VsPanel::default();
         let vs_table: Option<&'static [retro_input_descriptor]> = if self.dual.is_some() {
@@ -1975,19 +1981,29 @@ impl RustyNesLibretro {
         }
     }
 
-    /// Show the frontend the save as it is now, of a board with two RAM chips.
-    fn show_chips(&mut self) {
-        if let (Some(chips), Some(nes)) = (self.chips.as_mut(), self.nes.as_ref()) {
+    /// Show the frontend the save as it is now, of a board whose save has a buffer of the
+    /// core's own.
+    fn show_save(&mut self) {
+        let Some(nes) = self.nes.as_ref() else {
+            return;
+        };
+        if let Some(chips) = self.chips.as_mut() {
             chips.show(nes);
+        }
+        if let Some(shown) = self.unstated.as_mut() {
+            shown.show(nes);
         }
     }
 
     /// Before a game first runs, or takes or gives a state: a Datach game finds what the adapter
-    /// holds ([`shared_unit`]), and a board with two RAM chips gets its save out of what the
-    /// frontend loaded ([`two_chips`]).
+    /// holds ([`shared_unit`]), and a board whose save has a buffer of the core's own gets it
+    /// out of what the frontend loaded ([`two_chips`], [`unstated_ram`]).
     fn put_save_together(&mut self) {
         if let (Some(chips), Some(nes)) = (self.chips.as_mut(), self.nes.as_mut()) {
             chips.take(nes);
+        }
+        if let (Some(shown), Some(nes)) = (self.unstated.as_mut(), self.nes.as_mut()) {
+            shown.take(nes);
         }
         let (Some(unit), Some(nes)) = (self.shared_unit.as_mut(), self.nes.as_mut()) else {
             return;
@@ -3323,7 +3339,7 @@ impl Core for RustyNesLibretro {
             } else if core.nes.is_some() {
                 core.put_save_together();
                 core.run_single(ctx);
-                core.show_chips();
+                core.show_save();
             }
             if let Some(message) = core.message.take() {
                 let generic_ctx: GenericContext = (&*ctx).into();
@@ -3483,6 +3499,7 @@ impl Core for RustyNesLibretro {
         self.leave_shared_unit();
         self.fds_filed.clear();
         self.chips = None;
+        self.unstated = None;
         self.nes = None;
         self.dual = None;
         self.genie_cheats.clear();
@@ -3507,6 +3524,11 @@ impl Core for RustyNesLibretro {
             && let Some(chips) = self.chips.as_mut()
         {
             return chips.bytes_mut().as_mut_ptr().cast();
+        }
+        if id == RETRO_MEMORY_SAVE_RAM
+            && let Some(shown) = self.unstated.as_mut()
+        {
+            return shown.bytes_mut().as_mut_ptr().cast();
         }
         // Expose zero-cost direct memory maps for RetroAchievements and cheat engines.
         // Memory boundary enforcement remains safe within the `rustynes_core` design.
@@ -3537,7 +3559,8 @@ impl Core for RustyNesLibretro {
                 // v2.9.6: `save_data`, which is the flash image on a
                 // self-flashable board (GTROM, UNROM 512); the `$6000` RAM
                 // the memory map describes stays `sram()`. An MMC1 board with
-                // two RAM chips has a buffer of its own (`two_chips`), returned above.
+                // two RAM chips has a buffer of its own (`two_chips`), and so has an MMC5
+                // with an iNES 1.0 header (`unstated_ram`), both returned above.
                 let sram = nes.save_data_mut();
                 if sram.is_empty() {
                     std::ptr::null_mut()
@@ -3564,7 +3587,8 @@ impl Core for RustyNesLibretro {
             // Battery-backed RAM only; see `get_memory_data`. Without a
             // battery this falls through to the `_ => 0` arm.
             RETRO_MEMORY_SAVE_RAM if nes.has_battery() => {
-                let shown = self.chips.as_ref().map(two_chips::Shown::len);
+                let chips = self.chips.as_ref().map(two_chips::Shown::len);
+                let shown = chips.or_else(|| Some(self.unstated.as_ref()?.len(nes)));
                 shown.unwrap_or_else(|| nes.save_data().len())
             }
             RETRO_MEMORY_SYSTEM_RAM => nes.wram().len(),
@@ -3634,7 +3658,7 @@ impl Core for RustyNesLibretro {
     fn on_unserialize(&mut self, slice: &mut [u8], _ctx: &mut UnserializeContext) -> bool {
         self.contained("retro_unserialize", false, |core| {
             let loaded = core.unserialize(slice);
-            core.show_chips();
+            core.show_save();
             if loaded
                 && let (Some(unit), Some(nes)) = (core.shared_unit.as_mut(), core.nes.as_ref())
             {
@@ -3795,6 +3819,7 @@ retro_core!(RustyNesLibretro {
     shared_unit: None,
     message: None,
     chips: None,
+    unstated: None,
     fds_flush_countdown: 0,
     fds_filed: Vec::new(),
     fds_restored: false,

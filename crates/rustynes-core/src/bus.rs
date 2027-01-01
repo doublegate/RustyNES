@@ -1485,13 +1485,11 @@ impl SystemBus {
                 self.mapper = mapper;
                 self.fit_vs_ram();
                 if let Some(saved) = battery_ram.as_deref() {
-                    let fresh = self.save_data_mut();
-                    // Same ROM, same board: the sizes match. Guarded anyway,
-                    // since a mismatch would mean the rebuild is not the board
-                    // the RAM came from, and copying into it would be wrong.
-                    if fresh.len() == saved.len() {
-                        fresh.copy_from_slice(saved);
-                    }
+                    // Same ROM, same board, so it takes what it saved, and is as long as it
+                    // was (v3.8.4: an MMC5 that had loaded a save of all its RAM was built
+                    // again for 8 KiB, and got nothing back).
+                    let taken = self.load_save_data(saved);
+                    debug_assert!(taken, "a board takes its own save");
                 }
                 // v2.8.0 Phase 4 — re-cache the capability flags for the
                 // fresh mapper instance (same type, same flags, but keep

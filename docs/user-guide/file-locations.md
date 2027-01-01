@@ -142,8 +142,11 @@ beside them are new in v3.8.3:
   share.
 - `<rom_sha256>.sav.before-v3.8.3`: the 16 KiB save of a cartridge with two RAM chips, as an older
   version wrote it. RustyNES saves only the chip with the battery now, 8 KiB. To go back to
-  v3.8.2, give it this copy under the save's own name. Since v3.8.4 the 64 KiB save that the
-  MiSTer core writes for an MMC5 game with an iNES 1.0 header is kept under the same name.
+  v3.8.2, give it this copy under the save's own name.
+
+A save has the size its cartridge has. One kind of game has two: for an MMC5 cartridge with an
+iNES 1.0 header, RustyNES saves 8 KiB and the MiSTer core 64 KiB. Since v3.8.4 RustyNES takes both, and
+writes back the size it found, so such a file can go from one to the other and back.
 
 ### Ghost racing files (v3.8.0, desktop only)
 

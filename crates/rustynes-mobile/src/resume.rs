@@ -209,6 +209,55 @@ mod tests {
         assert_eq!(now[AT], 0xB2, "the newer save is still there");
     }
 
+    /// A save of all the RAM of an MMC5 whose iNES 1.0 header cannot say how much there is, and
+    /// one of 8 KiB: the phone stores what it loaded, as long as it was, also after a movie, a
+    /// power cycle and a state of either kind (v3.8.4).
+    #[test]
+    fn an_mmc5_save_keeps_the_length_it_came_with() {
+        const BANK: usize = 0x2000;
+        let mut rom = battery_nrom(true);
+        rom[6] = 0x52;
+        let open = |file: &[u8]| {
+            let ctrl = NesController::new(rom.clone(), DEFAULT_SAMPLE_RATE).expect("load");
+            assert!(ctrl.accepts_battery_ram_len(file.len() as u64));
+            ctrl.load_battery_ram(file.to_vec()).expect("the file");
+            ctrl
+        };
+        let of_other_length =
+            |len: usize| open(&vec![0x77; if len == BANK { 8 * BANK } else { BANK }]);
+        for len in [8 * BANK, BANK] {
+            let mut file = vec![0x31u8; len];
+            let ctrl = open(&file);
+            assert!(ctrl.battery_ram() == file, "{len}");
+            // A change in the last bank alone.
+            *ctrl.lock().nes.save_data_mut().last_mut().unwrap() = 0x99;
+            *file.last_mut().unwrap() = 0x99;
+            assert!(ctrl.battery_ram() == file, "{len}");
+            let auto = ctrl.auto_state().expect("a state");
+            assert!(auto.battery == file);
+
+            ctrl.movie_record_from_power_on();
+            ctrl.step_frame();
+            assert!(ctrl.battery_ram() == file, "held");
+            ctrl.movie_stop();
+            ctrl.power_cycle();
+            assert!(ctrl.battery_ram() == file, "and back");
+
+            // Opened again: the state of this save is taken, and that of another is not.
+            let again = open(&file);
+            let outcome = again.resume_auto_state(auto.state, true).unwrap();
+            assert_eq!(outcome, ResumeOutcome::Resumed);
+            assert!(again.battery_ram() == file);
+            let other = of_other_length(len).auto_state().expect("a state");
+            let outcome = again.resume_auto_state(other.state.clone(), true).unwrap();
+            assert_eq!(outcome, ResumeOutcome::SaveIsNewer);
+            assert!(again.battery_ram() == file);
+            // One that the player loads brings its bytes, and no other length.
+            again.load_state(other.state).expect("loads");
+            assert_eq!(again.battery_ram().len(), len);
+        }
+    }
+
     /// A disk that a state brought is another save, and is said to be still to store:
     /// the file would otherwise keep the one from before, and win at the next start.
     #[test]
