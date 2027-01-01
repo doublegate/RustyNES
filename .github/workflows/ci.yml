@@ -1529,7 +1529,7 @@ jobs:
           toolchain: nightly
           apt: "false"
           cache-key: fuzz
-      - uses: taiki-e/install-action@v2.91.12
+      - uses: taiki-e/install-action@v2.91.14
         with:
           tool: cargo-fuzz
       - name: Build and run every fuzz target
@@ -1600,7 +1600,7 @@ jobs:
         with:
           components: llvm-tools-preview
           cache-key: coverage
-      - uses: taiki-e/install-action@v2.91.12
+      - uses: taiki-e/install-action@v2.91.14
         with:
           tool: cargo-llvm-cov
       - run: bash scripts/ci/isolated-home.sh python3 -B scripts/ci/coverage.py --fail-under-lines 70
@@ -1631,8 +1631,6 @@ jobs:
     timeout-minutes: 30
     env:
       CC65_COMMIT: 568b49d4794efd9e65b376452a2ea2883dde4363
-      LLVM_MOS_SDK_TAG: v23.5.0
-      LLVM_MOS_SDK_SHA256: f007595758e421a73fe605c1e7783e9e0597f3e28ef2e722d17c82cef76de0f6
     steps:
       - uses: actions/checkout@v7
         with:
@@ -1649,9 +1647,12 @@ jobs:
           make -C "$RUNNER_TEMP/cc65" -j"$(nproc)" >/dev/null
           echo "CC65_HOME=$RUNNER_TEMP/cc65" >> "$GITHUB_ENV"
       - name: Install the llvm-mos SDK at the pinned release
+        env:
+          LLVM_MOS_SDK_VERSION: "23.5.0"
+          LLVM_MOS_SDK_SHA256: "f007595758e421a73fe605c1e7783e9e0597f3e28ef2e722d17c82cef76de0f6"
         run: |
           curl -fsSL -o "$RUNNER_TEMP/llvm-mos.tar.xz" \
-            "https://github.com/llvm-mos/llvm-mos-sdk/releases/download/$LLVM_MOS_SDK_TAG/llvm-mos-linux.tar.xz"
+            "https://github.com/llvm-mos/llvm-mos-sdk/releases/download/v${LLVM_MOS_SDK_VERSION}/llvm-mos-linux.tar.xz"
           echo "$LLVM_MOS_SDK_SHA256  $RUNNER_TEMP/llvm-mos.tar.xz" | sha256sum -c -
           tar -xJf "$RUNNER_TEMP/llvm-mos.tar.xz" -C "$RUNNER_TEMP"
           echo "LLVM_MOS=$RUNNER_TEMP/llvm-mos" >> "$GITHUB_ENV"
@@ -1672,6 +1673,10 @@ jobs:
       - name: The EPSM test ROMs match their generator
         if: ${{ !cancelled() && env.CC65_HOME != '' }}
         run: python3 tests/roms/epsm/build.py --check
+      # v3.8.4: the same for the Vs. System's ROMs (tests/roms/vs/).
+      - name: The Vs. System test ROMs match their generator
+        if: ${{ !cancelled() && env.CC65_HOME != '' }}
+        run: python3 tests/roms/vs/build.py --check
 
   # v3.8.1 (`T-DOCS-MERMAID-IMAGES`): every Mermaid diagram is a `.mmd`
   # source under docs/images/ with a committed light and dark SVG, embedded with
@@ -1777,7 +1782,7 @@ jobs:
       - uses: ./.github/actions/rust-setup
         with:
           cache: "false"
-      - uses: taiki-e/install-action@v2.91.12
+      - uses: taiki-e/install-action@v2.91.14
         with:
           tool: cargo-semver-checks@0.52.0
       - run: python3 -B scripts/ci/api_compat.py

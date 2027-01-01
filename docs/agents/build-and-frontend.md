@@ -20,12 +20,13 @@ Toolchain is **Rust 1.101.0** pinned in `rust-toolchain.toml` (1.86 until v1.3.0
 **Every toolchain bump re-checks the x86-64 release code alignment (v3.7.5).**
 The release workflow passes two LLVM internal options through `-C llvm-args`
 (`-align-all-functions=6`, `-align-all-nofallthru-blocks=5`) as
-`CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS`, in two files:
+`CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS`, in three files:
 `release.yml`'s `Build release binary` step (the Linux asset only; Windows
-stays plain) and `pgo.yml`'s `pgo` job. They are deliberately not in
-`.cargo/config.toml`, so local and CI builds do not get them. CI's `lint` job
+stays plain), `pgo.yml`'s `pgo` job and, since v3.8.2, `ci.yml`'s relative
+frame-time A/B, which has to time the code as it ships. They are deliberately not in
+`.cargo/config.toml`, so local builds and the other builds of CI do not get them. CI's `lint` job
 runs `.github/scripts/check-release-align.sh`, which fails if the values
-differ, if either workflow mentions a `RUSTFLAGS` variable outside a comment
+differ, if one of the three mentions a `RUSTFLAGS` variable outside a comment
 (it would override them), if `pgo.yml` moves off cargo-pgo 0.3.0, or if the
 pinned rustc rejects them, so a bump whose LLVM dropped an option fails on its
 own PR. A changed *effect* is silent, so on a bump also measure: build

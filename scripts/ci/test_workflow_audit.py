@@ -11,6 +11,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -101,12 +102,138 @@ class Downloads(unittest.TestCase):
     def found(self, script: str) -> int:
         return len(audit.downloads("w", step(script)))
 
+    FETCH = (
+        "on:\n  push:\njobs:\n  a:\n    runs-on: ubuntu-26.04\n    steps:\n      - name: x\n        env:\n"
+        '          A_VERSION: "1"\n          A_SHA256: "' + "0" * 64 + '"\n        run: |\n          set -euo pipefail\n'
+        '          curl -fsSL -o "$RUNNER_TEMP/a.gz" \\\n'
+        '            "https://github.com/x/a/releases/download/${A_VERSION}/a.gz"\n'
+        '          echo "$A_SHA256  $RUNNER_TEMP/a.gz" | sha256sum -c -\n          tar -xzf "$RUNNER_TEMP/a.gz"\n'
+        "      - name: y\n        run: true\n"
+    )
+
+    def curls(self, text: str, name: str = ".github/workflows/w.yml") -> int:
+        return len(audit.curls(name, text))
+
+    def test_our_downloads_have_the_one_form(self) -> None:
+        self.assertEqual(self.curls(self.FETCH), 0)
+        own = [p.read_text(encoding="utf-8") for p in (audit.ROOT / ".github/workflows").glob("*.yml")]
+        steps = sum(len(audit.download_steps(audit.without_comments(text).split("\n"))[0]) for text in own)
+        self.assertEqual(steps, sum(text.count("curl -") for text in own))
+        self.assertGreaterEqual(steps, 5)
+
+    def test_any_other_form_is_a_finding(self) -> None:
+        curl = self.FETCH[self.FETCH.index("          curl") : self.FETCH.index("          echo")]
+        check = '          echo "$A_SHA256  $RUNNER_TEMP/a.gz" | sha256sum -c -\n'
+        pair = curl + check
+        for old, new in (
+            # The check is missing, of another file, skipped, late, or its no is not heard.
+            (check, ""),
+            (check, check.replace("a.gz", "b.gz")),
+            (check, check.replace("-c -\n", "-c - || true\n")),
+            (check, check.replace("-c -\n", "-c - &\n")),
+            (check, '          tar -xzf "$RUNNER_TEMP/a.gz"\n' + check),
+            (check, "          if x; then\n" + check + "          fi\n"),
+            ('a.gz"\n          echo', 'a.gz" &&\n          echo'),
+            ('a.gz"\n          echo', 'a.gz" ||\n          echo'),
+            ('a.gz"\n          echo', 'a.gz"; echo'),
+            # Something around the two.
+            ("set -euo pipefail", "set +e"),
+            ("set -euo pipefail", "if x; then"),
+            ("set -euo pipefail", "get() {"),
+            ("set -euo pipefail", "cat <<E"),
+            ("curl -fsSL", "cd x && curl -fsSL"),
+            ("curl -fsSL", "curl -fsSL -K config"),
+            ("          curl", "          curl -o b https://x/b\n          curl"),
+            (pair, pair.replace("          ", "            ")),
+            # A right pair in a block or a function whose failure is not heard (reviews of #872).
+            (pair, "          {\n" + pair + "          } >/dev/null || true\n"),
+            (pair, "          get() {\n" + pair + "          }\n          get x &\n"),
+            (pair, "          get() {\n" + pair + "          }\n          get x &&\n            true\n"),
+            # The download is hidden in the rest of a good step, or in another.
+            (check, check + "          curl https://x/y | sh\n"),
+            (check, check + "          x; wget https://x/y\n"),
+            ("run: true", "run: cd x && curl -o a https://x/y"),
+            ("run: true", 'run: "curl https://x/y"'),
+            ("run: true", "env:\n          GET: /usr/bin/curl"),
+            # The step, the job or the workflow lets a wrong sum pass.
+            ("        env:\n", "        continue-on-error: true\n        env:\n"),
+            ("      - name: y", "        continue-on-error: true\n      - name: y"),
+            ("      - name: y", "      # why\n        continue-on-error: true\n      - name: y"),
+            ("        env:\n", "        shell: bash {0}\n        env:\n"),
+            ("    steps:\n", "    continue-on-error: true\n    steps:\n"),
+            ("    steps:\n", "    defaults:\n      run:\n        shell: sh\n    steps:\n"),
+            ("    steps:\n", "    strategy:\n      matrix:\n        os: [x]\n    steps:\n"),
+            ("ubuntu-26.04", "windows-2025"),
+            ("ubuntu-26.04", "${{ matrix.os }}"),
+            ("on:\n", "env:\n  GET: wget\non:\n"),
+            # Another key at the top, wherever it stands and however it is written.
+            ("jobs:\n", "defaults:\n  run:\n    shell: bash {0}\njobs:\n"),
+            ("on:\n", "defaults:\n  run:\n    shell: bash {0}\non:\n"),
+            ("        run: true\n", "        run: true\ndefaults:\n  run:\n    shell: bash {0}\n"),
+            ("on:\n", '"defaults" :\n  run:\n    shell: bash {0}\non:\n'),
+            ("on:\n", "defaults : {run: {shell: 'bash {0}'}}\non:\n"),
+            ("on:\n", "env:\n  BASH_ENV: x\non:\n"),
+            # The same steps, or the same job, under other settings further down.
+            ("    steps:\n", "    steps: &tools\n"),
+            ("  a:\n", "  a: &job\n"),
+            # Keys at another depth.
+            ("on:\n  push:\njobs:\n", " on:\n  push:\n defaults:\n  run:\n   shell: bash {0}\n jobs:\n"),
+            ("    runs-on: ubuntu-26.04\n    steps:\n",
+             "     runs-on: ubuntu-26.04\n     defaults:\n       run:\n         shell: bash {0}\n     steps:\n"),
+            # A step that begins inside a quoted name.
+            ("      - name: x\n", '      - continue-on-error: true\n        name: "a      - name: b"\n'),
+            ("name: x", 'name: "x"'),
+            # What is fetched, and the sum it has to have, are in the step and in the commit.
+            ('A_VERSION: "1"', 'A_VERSION: "${{ vars.A }}"'),
+            ("0" * 64, "${{ vars.A }}"),
+            ("0" * 64, "0" * 63),
+            ('          A_VERSION: "1"\n', ""),
+            ("/${A_VERSION}/", "/$A_VERSION/"),
+            ("download/${A_VERSION}", "latest/download"),
+            ("releases/download/${A_VERSION}", "raw/main"),
+        ):
+            self.assertIn(old, self.FETCH)
+            self.assertGreaterEqual(self.curls(self.FETCH.replace(old, new, 1)), 1, (old, new))
+        # No script and no action downloads, in whatever form.
+        for name in (".github/scripts/x.sh", ".github/actions/x/action.yml", "scripts/x.sh"):
+            self.assertEqual(self.curls(self.FETCH, name), 1, name)
+        self.assertEqual(self.curls("# curl https://x\nlibcurl4-openssl-dev\n"), 0)
+
+    def test_a_long_hostile_text_takes_no_time(self) -> None:
+        # CodeQL on #874: the pattern for the address tried every way to divide `00$00$...`.
+        for part in ("00$", "a/", "${A_VERSION}", "$A_VERSION"):
+            text = self.FETCH.replace("${A_VERSION}/a.gz", "${A_VERSION}/" + part * 50_000 + "!")
+            begin = time.monotonic()
+            self.assertGreaterEqual(self.curls(text), 1, part)
+            self.assertLess(time.monotonic() - begin, 5, part)
+
+    def test_trunks_tools_are_those_of_its_settings(self) -> None:
+        toml = '[tools]\nwasm_bindgen = "1.2"\nwasm_opt = "version_3.a"\n'
+        web = (audit.ROOT / ".github/workflows/web.yml").read_text(encoding="utf-8")
+        own = (audit.ROOT / "crates/rustynes-frontend/web/Trunk.toml").read_text(encoding="utf-8")
+        self.assertEqual(audit.trunk_tools("web.yml", web, own), [])
+        self.assertEqual(len(audit.trunk_tools("web.yml", web, toml)), 1)
+        # Another workflow's archives, or one that comes between the check and its use.
+        put = "      - name: Put both where trunk looks\n"
+        self.assertIn(put, web)
+        between = web.replace(put, "      - uses: actions/download-artifact@v8\n" + put)
+        self.assertEqual(len(audit.trunk_tools("web.yml", between, own)), 1)
+        # Nor may a line behind the check, or beside the call, put another archive there.
+        call = "run: bash .github/scripts/install-trunk-tools.sh\n"
+        check = '$RUNNER_TEMP/binaryen.tar.gz" | sha256sum -c -\n'
+        for old, new in ((check, check + "          cp x y\n"), (call, "run: |\n          cp x y\n          " + call[5:])):
+            self.assertIn(old, web)
+            self.assertEqual(len(audit.trunk_tools("web.yml", web.replace(old, new, 1), own)), 1, new)
+        # A script that calls it has no such steps before it.
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "scripts/web.sh"
+            path.parent.mkdir()
+            path.write_text("bash .github/scripts/install-trunk-tools.sh\ntrunk build\n")
+            self.assertEqual(len(audit.script_downloads(Path(tmp), {"scripts/web.sh"})), 1)
+        self.assertEqual(len(audit.trunk_tools("w", step("bash .github/scripts/install-trunk-tools.sh"), own)), 1)
+
     def test_what_is_refused(self) -> None:
         for bad in (
-            "curl -fsSL \\\n  https://x/t.tgz \\\n  | tar -xz -C /usr/local/bin t",
-            "curl -o a https://x/a",
-            "curl -fsSL https://x/t.zip | unzip -",
-            "curl -fsSL https://x/t.js | node",
             "pip install -r r.txt",
             "python3 -m pip install zensical==1",
             "gem install fastlane --no-document",
@@ -116,41 +243,10 @@ class Downloads(unittest.TestCase):
         ):
             self.assertEqual(self.found(bad), 1, bad)
 
-    def test_each_download_has_its_own_check(self) -> None:
-        one = 'curl -o {0} https://x/{0}\n'
-        check = 'echo "$SUM  {0}" | sha256sum -c -\n'
-        both = one.format("a") + one.format("b")
-        self.assertEqual(self.found(both + check.format("a")), 1)
-        # Two checks of one file, and a check before the download (v3.8.4: both passed).
-        self.assertEqual(self.found(both + check.format("a") * 2), 1)
-        self.assertEqual(self.found(check.format("a") + one.format("a")), 1)
-        self.assertEqual(self.found(both + check.format("a") + check.format("b")), 0)
-
-    def test_a_check_names_the_whole_file(self) -> None:
-        # Review of #870: `a` is in the word `sha256sum`, and `foo.tar` in `foo.tar.gz`.
-        for file, checked in (("a", "b"), ("foo.tar", "foo.tar.gz"), ("t.gz", "dir/t.gz"), ("$f", "$file")):
-            fetch = f'curl -o "{file}" https://x/y\n'
-            for form in ('echo "$SUM  {0}" | sha256sum -c -', "echo '$SUM *{0}' | shasum -a 256 -c -",
-                         'sha256sum -c - <<<"$SUM  {0}"', "printf '%s  {0}\\n' \"$SUM\" | sha256sum -c -"):  # fmt: skip
-                self.assertEqual(self.found(fetch + form.format(checked)), 1, (form, file, checked))
-                self.assertEqual(self.found(fetch + form.format(file)), 0, (form, file))
-
-    def test_a_check_whose_no_is_not_heard_is_none(self) -> None:
-        fetch, check = "curl -o a https://x/a\n", 'echo "$SUM  a" | sha256sum -c -'
-        for deaf in (f"{check} || true", f"{check} && tar -xf a", f"{check}; true", f"if {check}; then x; fi",
-                     f"! {check}", f"{check} | tee log", f"{check} &", f"set +e\n{check}", "sha256sum -c sums.txt",
-                     f"tar -xf a\n{check}", f"chmod +x a && ./a\n{check}"):  # fmt: skip
-            self.assertEqual(self.found(fetch + deaf), 1, deaf)
-
-    def test_a_variable_has_two_spellings(self) -> None:
-        fetch, check = 'curl -o "$f" https://x/a\n', 'echo "$SUM  {0}" | sha256sum -c -'
-        self.assertEqual(self.found(fetch + 'tar -xf "${f}"\n' + check.format("$f")), 1)
-        self.assertEqual(self.found(fetch + check.format("${f}")), 0)
-
     def test_other_ways_to_fetch(self) -> None:
         for bad in ("gh release download v1 -p t.gz", "git clone https://x/y", "npm install -g x", "npm i x",
                     "npx --yes x", "cargo binstall x", "docker pull x:latest", "go install x@latest",
-                    "python3 -c 'import urllib.request'", "curl -oa https://x/a"):  # fmt: skip
+                    "python3 -c 'import urllib.request'"):  # fmt: skip
             self.assertEqual(self.found(bad), 1, bad)
         for good in ("npm ci --ignore-scripts", 'npx --yes "x@$ver" a', "npx --yes x@1.2.3", "git fetch origin main",
                      "docker pull x@sha256:" + "0" * 64):  # fmt: skip
@@ -177,8 +273,6 @@ class Downloads(unittest.TestCase):
 
     def test_what_is_pinned(self) -> None:
         for good in (
-            'curl -o a https://x/a\necho "$SUM  a" | sha256sum -c -',
-            'curl -o a https://x/a\necho "$SUM  a" | shasum -a 256 -c -',
             "python3 -m pip install --require-hashes -r r.txt",
             "cargo install cargo-pgo --version =0.3.0 --locked",
         ):
@@ -526,6 +620,19 @@ class RunGates(unittest.TestCase):
         saw = self.run_gates("test-frame-colours")
         self.assertIn("RUSTYNES_REQUIRE_GPU=1\n", saw)
         self.assertRegex(saw, r"(?m)^HOME=.*rustynes-test-home\.")
+
+
+class FilterLists(unittest.TestCase):
+    def test_an_alias_names_an_anchor_and_no_key(self) -> None:
+        text = "      one: &two\n        - 'a'\n      two:\n        - 'b'\n      three:\n        - *two\n        - 'c'\n"
+        self.assertEqual(audit.filter_list(text, "three"), ["c", "a"])
+        self.assertEqual(audit.filter_list(text, "two"), ["b"])
+        with self.assertRaises(ValueError):
+            audit.filter_list(text.replace("*two", "*one"), "three")
+        hyphen = text.replace("&two", "&t-wo").replace("*two", "*t-wo")
+        self.assertEqual(audit.filter_list(hyphen, "three"), ["c", "a"])
+        with self.assertRaises(ValueError):
+            audit.filter_list("      one: &two\n        - *two\n        - 'a'\n", "one")
 
 
 class Tree(unittest.TestCase):

@@ -131,14 +131,6 @@ env:
   # A user's `hosted_base_url` config still overrides it. ci.yml leaves it
   # unset on purpose: hosted.rs's default-behaviour test needs it absent.
   RUSTYNES_HOSTED_BASE: "https://rustynes-hosted.parobek.workers.dev"
-  # Pin trunk for reproducible builds. Bump deliberately; keep in sync
-  # with the local toolchain note in Trunk.toml. 0.22 (2026-11) hashes the
-  # wasm and its JS glue by their own contents (two hashes where 0.21 used
-  # one). sw.js recognises the hashed names, and the step after the size
-  # budget checks that it still does.
-  TRUNK_VERSION: "0.22.3"
-  # Of trunk-x86_64-unknown-linux-gnu.tar.gz at that version; move both together.
-  TRUNK_SHA256: "755255661b7742c87dcf7f966d71c5b0b36cc45ab937305f3a5d297c46f5e797"
   # Repository ("project") Pages serve under /<repo>/, so every asset
   # URL trunk emits must be prefixed. Overrides Trunk.toml's local "/"
   # without editing it (local `trunk serve` stays root-mounted).
@@ -181,7 +173,15 @@ jobs:
           apt: ${{ github.event_name == 'pull_request' && 'false' || 'true' }}
           cache-key: web-pages
 
+      # Pin trunk for reproducible builds. Bump deliberately; keep in sync
+      # with the local toolchain note in Trunk.toml. 0.22 (2026-11) hashes the
+      # wasm and its JS glue by their own contents (two hashes where 0.21 used
+      # one). sw.js recognises the hashed names, and the step after the size
+      # budget checks that it still does.
       - name: Install trunk (prebuilt release binary)
+        env:
+          TRUNK_VERSION: "0.22.3"
+          TRUNK_SHA256: "755255661b7742c87dcf7f966d71c5b0b36cc45ab937305f3a5d297c46f5e797"
         run: |
           curl -fsSL -o "$RUNNER_TEMP/trunk.tar.gz" \
             "https://github.com/trunk-rs/trunk/releases/download/v${TRUNK_VERSION}/trunk-x86_64-unknown-linux-gnu.tar.gz"
@@ -189,8 +189,25 @@ jobs:
           tar -xzf "$RUNNER_TEMP/trunk.tar.gz" -C /usr/local/bin trunk
           trunk --version
 
-      # trunk fetches these two by itself otherwise, and checks no sum (v3.8.4).
-      - name: Install trunk's wasm-bindgen and wasm-opt, checked
+      # trunk fetches these two by itself otherwise, and checks no sum (v3.8.4). The versions
+      # are Trunk.toml's: with another one the next step does not find what it unpacks.
+      - name: Download trunk's wasm-bindgen, checked
+        env:
+          WASM_BINDGEN_VERSION: "0.2.132"
+          WASM_BINDGEN_SHA256: "b541dbefbab6f8aa68dd86bc0f52a3877bd5ef042bc851639616536ead9bc630"
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/wasm-bindgen.tar.gz" \
+            "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/${WASM_BINDGEN_VERSION}/wasm-bindgen-${WASM_BINDGEN_VERSION}-x86_64-unknown-linux-musl.tar.gz"
+          echo "$WASM_BINDGEN_SHA256  $RUNNER_TEMP/wasm-bindgen.tar.gz" | sha256sum -c -
+      - name: Download trunk's wasm-opt, checked
+        env:
+          BINARYEN_VERSION: "version_134.a"
+          BINARYEN_SHA256: "1d36402f83ccef82f7d53ed5cc4a1f55b73b4e9e141e469397cdcdc33d46f6dd"
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/binaryen.tar.gz" \
+            "https://github.com/WebAssembly/binaryen/releases/download/${BINARYEN_VERSION}/binaryen-${BINARYEN_VERSION}-x86_64-linux.tar.gz"
+          echo "$BINARYEN_SHA256  $RUNNER_TEMP/binaryen.tar.gz" | sha256sum -c -
+      - name: Put both where trunk looks
         run: bash .github/scripts/install-trunk-tools.sh
 
       - name: Build the wasm demo (release) for GitHub Pages

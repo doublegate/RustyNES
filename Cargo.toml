@@ -258,11 +258,11 @@ directories = "6"
 # `docs/audit/v1.3-sprint-1.1-wasm32-research-2026-05-24.md` for
 # the full ecosystem-state-2026 research that informed the
 # version pins.
-wasm-bindgen = "0.2.131"
-wasm-bindgen-futures = "0.4.81"
+wasm-bindgen = "0.2.132"
+wasm-bindgen-futures = "0.4.82"
 console_error_panic_hook = "0.1.7"
-js-sys = "0.3.108"
-web-sys = "0.3.108"
+js-sys = "0.3.109"
+web-sys = "0.3.109"
 # `web_time::Instant` is a drop-in for `std::time::Instant` that
 # routes to `Performance.now()` on wasm32 (where `std::time::Instant`
 # panics) and to the std impl on native. winit itself depends on

@@ -68,16 +68,25 @@ final class AppModel: ObservableObject {
         get { shownError }
         set {
             guard let message = newValue else {
+                guard shownError != nil else { return }
                 shownError = nil
-                showWaitingError()
+                showWaitingAlert()
                 return
             }
-            if shownError == nil, !alertIsGoing {
+            if alertIsFree {
                 shownError = message
             } else if shownError != message, !waitingErrors.contains(message), waitingErrors.count < 8 {
                 waitingErrors.append(message)
             }
         }
+    }
+
+    /// v3.8.4: whether nothing has the app's one alert, and none is on its way out. Whatever
+    /// comes while it is not free waits, errors before warnings; what has the alert is never
+    /// replaced, because SwiftUI would not show the other. Everything that can have the alert
+    /// is asked for here, and only here.
+    private var alertIsFree: Bool {
+        shownError == nil && shownWarning == nil && !alertIsGoing
     }
 
     /// v3.8.3: tells of the running session's saves that could not be written, and when they are.
@@ -93,7 +102,7 @@ final class AppModel: ObservableObject {
                 MainActor.assumeIsolated {
                     guard let self else { return }
                     // "It is saved now" would be shown after the next failure, when it is not.
-                    if self.warningMessage == self.savedAgain { self.warningMessage = nil }
+                    self.takeBack(self.savedAgain)
                     self.savedAgain = failed ? nil : text
                     if failed { self.errorMessage = text } else { self.warningMessage = text }
                 }
@@ -103,14 +112,19 @@ final class AppModel: ObservableObject {
 
     /// The next one, when the alert of the last is gone: SwiftUI shows no alert anew whose
     /// condition was never false. What comes in between waits behind the others.
-    private func showWaitingError() {
+    private func showWaitingAlert() {
         guard !alertIsGoing else { return }
         alertIsGoing = true
         Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: 500_000_000)
             guard let self else { return }
             self.alertIsGoing = false
-            if !self.waitingErrors.isEmpty { self.shownError = self.waitingErrors.removeFirst() }
+            guard self.alertIsFree else { return }
+            if !self.waitingErrors.isEmpty {
+                self.shownError = self.waitingErrors.removeFirst()
+            } else if !self.waitingWarnings.isEmpty {
+                self.shownWarning = self.waitingWarnings.removeFirst()
+            }
         }
     }
 
@@ -123,7 +137,37 @@ final class AppModel: ObservableObject {
     /// `errorMessage` (an operation succeeded, but the host wants to caveat it).
     /// v2.0.5 "Landfall": carries the drained `HostWarning` text (e.g. a pre-Timebase
     /// `.rnm` load), the iOS analogue of the Android warning toast.
-    @Published var warningMessage: String?
+    /// v3.8.4: one that comes while an alert is shown waits for it, as an error does; until
+    /// then it took the place of another that nobody had read.
+    var warningMessage: String? {
+        get { shownWarning }
+        set {
+            guard let message = newValue else {
+                guard shownWarning != nil else { return }
+                shownWarning = nil
+                showWaitingAlert()
+                return
+            }
+            if alertIsFree {
+                shownWarning = message
+            } else if shownWarning != message, !waitingWarnings.contains(message), waitingWarnings.count < 8 {
+                waitingWarnings.append(message)
+            }
+        }
+    }
+    @Published private var shownWarning: String?
+    private var waitingWarnings: [String] = []
+
+    /// Take `warning` away, shown or waiting: what it told of is over. No other is touched.
+    private func takeBack(_ warning: String?) {
+        guard let warning else { return }
+        waitingWarnings.removeAll { $0 == warning }
+        if shownWarning == warning { warningMessage = nil }
+    }
+
+    /// What the running game was opened with ([`EmulatorCore/openingNotice`]), so that the
+    /// next game does not show it.
+    private var openingNotice: String?
 
     // Settings (persisted lightly via UserDefaults + mirrored to iCloud, v1.9.5).
     @Published var filter: VideoFilter = .none {
@@ -463,6 +507,10 @@ final class AppModel: ObservableObject {
             emulator = core
             startWarningPoll()
             for notice in [batteryNotice, diskNotice].compactMap({ $0 }) { errorMessage = notice }
+            // The last game's goes with it, read or not.
+            takeBack(openingNotice)
+            openingNotice = core.openingNotice
+            if let openingNotice { warningMessage = openingNotice }
             currentEntry = entry
             // After `emulator` and `currentEntry` name the new game, so the
             // first tick keys and reads its disk (v3.6.0).
@@ -591,6 +639,8 @@ final class AppModel: ObservableObject {
         fdsTimer = nil
         emulator?.shutdown()
         emulator = nil
+        takeBack(openingNotice)
+        openingNotice = nil
         currentEntry = nil
         fourScreens = nil
         ExternalDisplayHub.shared.frameSource = nil

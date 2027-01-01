@@ -15,7 +15,7 @@
 //!
 //! | `Nes` setter | recorded as |
 //! | --- | --- |
-//! | `set_expansion_device`, `set_zapper`, `set_paddle`, `set_power_pad`, `set_family_trainer`, `set_snes_mouse`, `set_family_keyboard`, `set_subor_keyboard`, `set_konami_hyper_shot`, `set_bandai_hyper_shot` | [`ExtraInput::devices`] (per port, [`DeviceInput`]) |
+//! | `set_expansion_device`, `set_zapper`, `set_vs_zapper` and `set_light_gun` (v3.8.4), `set_paddle`, `set_power_pad`, `set_family_trainer`, `set_snes_mouse`, `set_family_keyboard`, `set_subor_keyboard`, `set_konami_hyper_shot`, `set_bandai_hyper_shot` | [`ExtraInput::devices`] (per port, [`DeviceInput`]) |
 //! | `set_microphone` | [`ExtraInput::microphone`] |
 //! | `insert_coin`, `clear_coin` | [`ExtraInput::vs_coin`] |
 //! | `set_vs_service` | [`ExtraInput::vs_service`] |
@@ -139,6 +139,16 @@ pub enum DeviceInput {
     /// v3.7.4 — Famicom Network Controller: the 24-bit held mask in read
     /// order ([`Nes::set_network_controller`]).
     NetworkController(u32),
+    /// v3.8.4 — the Vs. System's light gun ([`Nes::set_vs_zapper`]): the fields of
+    /// [`Self::Zapper`].
+    VsZapper {
+        /// Aim X, 0..256 (out of range = aimed off-screen).
+        x: u16,
+        /// Aim Y, 0..240 (out of range = aimed off-screen).
+        y: u16,
+        /// Trigger pulled.
+        trigger: bool,
+    },
 }
 
 /// The largest [`DeviceInput`] payload, in bytes (a keyboard's 9 rows).
@@ -150,6 +160,11 @@ impl DeviceInput {
     pub const fn capture(device: &Option<InputDevice>) -> Self {
         match device {
             None => Self::None,
+            Some(InputDevice::Zapper(z)) if z.is_vs() => Self::VsZapper {
+                x: z.x,
+                y: z.y,
+                trigger: z.trigger,
+            },
             Some(InputDevice::Zapper(z)) => Self::Zapper {
                 x: z.x,
                 y: z.y,
@@ -201,6 +216,7 @@ impl DeviceInput {
                 }
             }
             Self::Zapper { x, y, trigger } => nes.set_zapper(port, x, y, trigger),
+            Self::VsZapper { x, y, trigger } => nes.set_vs_zapper(port, x, y, trigger),
             Self::Vaus { position, fire } => nes.set_paddle(port, position, fire),
             Self::PowerPad(b) => nes.set_power_pad(port, b),
             Self::FamilyTrainer(b) => nes.set_family_trainer(port, b),
@@ -241,6 +257,7 @@ impl DeviceInput {
             Self::BandaiHyperShot(_) => 9,
             Self::HoriTrack { .. } => 10,
             Self::NetworkController(_) => 11,
+            Self::VsZapper { .. } => 12,
         }
     }
 
@@ -248,7 +265,7 @@ impl DeviceInput {
     fn payload(self, out: &mut [u8; DEVICE_PAYLOAD_MAX]) -> usize {
         match self {
             Self::None => 0,
-            Self::Zapper { x, y, trigger } => {
+            Self::Zapper { x, y, trigger } | Self::VsZapper { x, y, trigger } => {
                 out[..2].copy_from_slice(&x.to_le_bytes());
                 out[2..4].copy_from_slice(&y.to_le_bytes());
                 out[4] = u8::from(trigger);
@@ -411,6 +428,11 @@ impl DeviceInput {
                 }
                 Self::NetworkController(mask)
             }
+            12 => Self::VsZapper {
+                x: r.u16().map_err(|_| EOF)?,
+                y: r.u16().map_err(|_| EOF)?,
+                trigger: read_flag(r)?,
+            },
             _ => return Err("an expansion device tag this build does not know"),
         };
         Ok(dev)

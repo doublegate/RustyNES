@@ -98,6 +98,35 @@ and names the address; ``--listing FILE`` then takes the titles from a file
 (``load_listings`` gives its form) and requests no ``Special:`` page. ``nesdev_wiki/REFRESHED.md`` records the
 date, the counts and each page's last edit.
 
+Comparing what the copy already holds (added 2027-01-01, v3.8.4)
+================================================================
+
+``--changed-since`` learns what changed from the wiki's listings. A page no
+listing names is never compared, and with a saved listing that was most of
+the Talk, User and File pages. ``--compare-held`` needs no listing: it takes
+the titles from the pages of the copy themselves (their canonical links),
+fetches each one and compares revision ids::
+
+    python3 scripts/download_missing_nesdev_pages.py \\
+        --compare-held Talk User "User talk" File \\
+        --backup-dir salvaged/nesdev-wiki-pre-refresh-2027-01-01
+
+* Without a namespace it takes all of them (``Article`` is the main one).
+* ``REFRESHED.md`` says for every page when it was last compared. Pages
+  never compared are taken, and with ``--compared-before DATE`` those
+  compared before DATE too. So the next run finds what an earlier one left.
+* A page with the same revision is left as it is. One without a revision id
+  is taken from the wiki once, and has one then. A page the wiki no longer
+  has stays, as "gone".
+* No page is added: a page the copy lacks has no title here.
+* An interrupted run is continued like one of ``--changed-since``.
+
+Both modes keep what ``REFRESHED.md`` said of pages they did not look at.
+
+A palette (``File:... .pal``) is an upload, so its own address is one this
+script may not ask for. Its page may hold the same 512 colours as a table;
+then the file is written from that table, and the record says so.
+
 What the site allows
 ====================
 
@@ -249,7 +278,7 @@ class NotAllowed(ValueError):
 
 
 def check_allowed(url: str) -> None:
-    """Raise ``ValueError`` for an address `robots.txt` does not allow.
+    """Raise ``NotAllowed`` for an address `robots.txt` does not allow.
 
     Only page addresses are ever needed, so this is an allowlist: https,
     one of the known wikis, and a path under ``/wiki/``.
@@ -355,6 +384,12 @@ def page_config(text: str, key: str) -> object:
     return json.loads(m.group(1)) if m else None
 
 
+# What the wiki says with HTTP 200 of an account that has no user page.
+NO_PAGE_TEXT = "There is currently no text in this page"
+NO_PAGE_RE = re.compile(rf"{NO_PAGE_TEXT}|is not registered")
+NO_SUCH_PAGE = "HTTP 200, no such page"
+
+
 def page_problem(status: int, body: bytes) -> str | None:
     """Why this answer must not replace a page, or None if it is a page.
 
@@ -369,6 +404,8 @@ def page_problem(status: int, body: bytes) -> str | None:
     text = body.decode("utf-8", errors="replace")
     if not text.rstrip().endswith("</html>"):
         return "HTTP 200, cut off"
+    if page_config(text, "wgArticleId") == 0 and NO_PAGE_RE.search(text):
+        return NO_SUCH_PAGE
     if page_config(text, "wgIsArticle") is not True or not page_config(text, "wgArticleId"):
         return "HTTP 200, not a wiki page"
     if 'id="mw-content-text"' not in text:
@@ -1000,8 +1037,9 @@ def refresh_pages(target: Path, args: argparse.Namespace) -> int:
 
 # Files of the mirror that are no page of the wiki's.
 OWN_FILES = {"Special_AllPages.xhtml"}
+# What the files of another wiki's pages begin with.
+_INTERWIKI_FILES = tuple(f"{p}_" for p in INTERWIKI_PREFIXES)
 STUB_RE = re.compile(r'<div class="article">\s*See <a href="([^"#]+)[^"]*">[^<]*</a>\.</div></body>')
-NO_PAGE_TEXT = "There is currently no text in this page"
 # One failed request is a page's problem; this many in a row are the site's.
 MAX_FAILURES_IN_A_ROW = 5
 
@@ -1120,7 +1158,7 @@ def stage_pages(stage: Path, wanted: dict[str, str], names: dict[str, str]) -> l
         if why:
             failed.append(f"{name} ({why}) from {url}")
             print(f"  FAIL {name}  ({why})")
-            in_a_row = 0 if status == 404 else in_a_row + 1
+            in_a_row = 0 if status == 404 or why == NO_SUCH_PAGE else in_a_row + 1
             if in_a_row >= MAX_FAILURES_IN_A_ROW:
                 raise StopFetching(f"{in_a_row} failures in a row, the last from {url}")
             continue
@@ -1182,6 +1220,269 @@ def update_index(target: Path, names: dict[str, str], titles: dict[str, bool]) -
 
 def _md(text: str) -> str:
     return text.replace("|", "\\|")
+
+
+# --- the record, `REFRESHED.md` ----------------------------------------------
+
+RECORD = "REFRESHED.md"
+TABLE = "## Every page"
+
+
+def read_record(target: Path) -> tuple[str, dict[str, tuple[str, str, str, str]]]:
+    """The last run's record: its text before the table, and the table's rows as
+    {file: (title, last edit, result, day of the comparison)}.
+
+    Before v3.8.4 the rows had no day: then it is the day the record names.
+    That record also called a page "unchanged" whose fetch had failed or whose
+    namespace no list covered. Such a row is left out: the page was not compared.
+    """
+    path = target / RECORD
+    if not path.is_file():
+        return "", {}
+    head, _, rest = path.read_text(encoding="utf-8").partition(f"{TABLE}\n")
+    first = re.search(r"^(\d{4}-\d\d-\d\d), by ", head, re.M)
+    day = first.group(1) if first else ""
+    failed = set(re.findall(r"^- (\S+\.xhtml) \(", head.partition("\n## Failed")[2].partition("\n## ")[0], re.M))
+    covered_not = re.search(r"^- Not covered: (.*) \(too many pages", head, re.M)
+    uncovered = set(covered_not.group(1).split(", ")) if covered_not else set()
+    rows = {}
+    for line in rest.splitlines():
+        cells = [c.strip().replace("\\|", "|") for c in re.split(r"(?<!\\)\|", line)[1:-1]]
+        if len(cells) in (4, 5) and re.fullmatch(r"`[^`]+\.xhtml`", cells[1]):
+            name = cells[1].strip("`")
+            if len(cells) == 4 and (name in failed or NAMESPACES[namespace_of(cells[0])] in uncovered):
+                continue
+            rows[name] = (cells[0], cells[2], cells[3], cells[4] if len(cells) == 5 else day)
+    return head, rows
+
+
+def write_record(
+    target: Path,
+    lines: list[str],
+    sections: list[tuple[str, list[str]]],
+    rows: dict[str, tuple[str, str, str, str]],
+) -> int:
+    """Write the record of a run; returns how many pages were never compared.
+
+    Rows of pages this run did not look at stay as they were, and so does the
+    text of the last record (its own "earlier" part is in its backup).
+    """
+    old_head, old_rows = read_record(target)
+    local = {p.name for p in target.glob("*.xhtml")}
+    rows = {n: r for n, r in {**old_rows, **rows}.items() if n in local or n in rows}
+    for heading, entries in sections:
+        if entries:
+            lines += [f"## {heading} ({len(entries)})", "", *entries, ""]
+    earlier = old_head.partition("\n## The refresh before this one")[0].strip()
+    if earlier:
+        body = earlier.removeprefix("# When this copy was refreshed").strip()
+        lines += ["## The refresh before this one", "", re.sub(r"^#", "##", body, flags=re.M), ""]
+    lines += [TABLE, "", "| Page | File | Last edit | Result | Compared |", "|---|---|---|---|---|"]
+    for name, (title, edited, result, day) in sorted(
+        rows.items(), key=lambda kv: (kv[1][0].casefold(), kv[0])
+    ):
+        lines.append(f"| {_md(title)} | `{name}` | {edited} | {result} | {day} |")
+    unnamed = sorted(
+        n for n in local - set(rows) - OWN_FILES if not n.startswith(_INTERWIKI_FILES)
+    )
+    if unnamed:
+        lines += ["", f"## Not compared with the wiki ({len(unnamed)})", ""]
+        lines += [f"- `{n}`" for n in unnamed]
+    atomic_write(target / RECORD, ("\n".join(lines) + "\n").encode())
+    return len(unnamed)
+
+
+# --- palettes ----------------------------------------------------------------
+
+# The three emphasis bits times 64 colours, and how the pages write one.
+PALETTE_COLOURS = 512
+SWATCH_RE = re.compile(r"background-color:\s*#([0-9A-Fa-f]{6})[^>]*>\s*\$([0-9A-Fa-f]{2})")
+
+
+def palette_of(text: str) -> bytes | None:
+    """The .pal file a page's colour table stands for, or None if it holds no
+    whole table: 512 colours, labelled $00 to $3F eight times over."""
+    swatches = SWATCH_RE.findall(text)
+    if [int(label, 16) for _, label in swatches] != [i % 64 for i in range(PALETTE_COLOURS)]:
+        return None
+    return bytes.fromhex("".join(colour for colour, _ in swatches))
+
+
+def rebuild_palettes(target: Path, backup_dir: Path) -> tuple[list[str], list[str]]:
+    """Write every .pal that is missing or differs from the table in its page.
+
+    Returns what was written and what failed: the pages are in place by now, so
+    nothing here may end the run before its record is written.
+    """
+    written, failed = [], []
+    for page in sorted(target.glob("File_*_pal.xhtml")):
+        text = page.read_text(encoding="utf-8", errors="replace")
+        title = held_title(page.name, text)
+        data = palette_of(text)
+        if data is None or title is None or not re.fullmatch(r"File:[^/]+\.pal", title):
+            continue
+        name = title.removeprefix("File:").replace(" ", "_")
+        dest = target / name
+        state = "added"
+        try:
+            if dest.exists():
+                old = dest.read_bytes()
+                if old == data:
+                    continue
+                backup = backup_dir / name
+                if not (backup.is_file() and backup.read_bytes() == old):
+                    exclusive_write(backup, old)
+                state = "replaced"
+            atomic_write(dest, data)
+        except OSError as exc:
+            failed.append(f"{name} ({exc})")
+            continue
+        written.append(f"- {name} ({state}, {len(data)} bytes)")
+    return written, failed
+
+
+# --- --compare-held ----------------------------------------------------------
+
+
+def held_title(name: str, text: str) -> str | None:
+    """The title of a page of the copy, from its canonical link, or None if it
+    has none of this wiki's or one that would not be stored under ``name``."""
+    m = re.search(r'<link rel="canonical" href="([^"]*)"', text) or re.search(
+        r'<meta property="og:url" content="([^"]*)"', text
+    )
+    base = f"{NESDEV_BASE}/wiki/"
+    url = html.unescape(m.group(1)) if m else ""
+    title = urllib.parse.unquote(url.removeprefix(base)).replace("_", " ")
+    if not url.startswith(base) or title_to_local_filename(title) != name:
+        return None
+    return title
+
+
+def held_revision(text: str) -> int | None:
+    """The revision a page of the copy shows, in any of its three formats."""
+    revision = page_config(text, "wgRevisionId")
+    if isinstance(revision, int) and not isinstance(revision, bool) and revision:
+        return revision
+    m = re.search(r'<p class="lastmod">Last edited on [^<]*\(revision id (\d+)\)', text) or re.search(
+        r"<!-- Saved in (?:(?!-->).)*? revision id (\d+)", text, re.S
+    )
+    return int(m.group(1)) if m else None
+
+
+def same_page(old: str, new: str) -> bool:
+    """Is the page of the copy the page the wiki sent? By revision id alone.
+
+    The crawler left the id out of a few pages. Such a page is taken from the
+    wiki once and has one from then on. Comparing words instead needs to know
+    which words around the article are the wiki's own, and a page that only
+    grew would pass for the same.
+    """
+    revision = held_revision(old)
+    return revision is not None and revision == page_config(new, "wgRevisionId")
+
+
+def compare_held(target: Path, args: argparse.Namespace) -> int:
+    """``--compare-held`` mode; see the module docstring."""
+    known = {name or "Article": n for n, name in NAMESPACES.items()}
+    asked = {a.replace("_", " ") for a in args.compare_held} or set(known)
+    if asked - set(known):
+        print(f"error: no namespace {sorted(asked - set(known))[0]!r}; there are "
+              f"{', '.join(known)}", file=sys.stderr)  # fmt: skip
+        return 2
+    backup_dir = usable_backup_dir(target, args.backup_dir)
+    if backup_dir is None:
+        return 2
+    _, rows = read_record(target)
+    before = args.compared_before
+    names: dict[str, str] = {}
+    untitled: list[str] = []
+    for page in sorted(target.glob("*.xhtml")):
+        if page.name in OWN_FILES or page.name.startswith(_INTERWIKI_FILES):
+            continue
+        day = rows[page.name][3] if page.name in rows else ""
+        if day and not (before and day < before.isoformat()):
+            continue
+        title = held_title(page.name, page.read_text(encoding="utf-8", errors="replace"))
+        if title is None:
+            untitled.append(page.name)
+        elif (NAMESPACES[namespace_of(title)] or "Article") in asked:
+            names[page.name] = title
+    count = Counter(NAMESPACES[namespace_of(t)] or "Article" for t in names.values())
+    print(f"{len(names)} pages to compare:")
+    for namespace, n in count.most_common():
+        print(f"  {n:>5}  {namespace}")
+    if untitled:
+        print(f"  {len(untitled):>5}  without a title of this wiki, left out")
+    if args.dry_run:
+        for name, title in names.items():
+            print(f"  [dry] {name:<45} <- {page_url(title)}")
+        return 0
+    if not names:
+        print("Nothing to compare; nothing was changed.")
+        return 0
+    stage, failed = fetch_to_stage(backup_dir, dict.fromkeys(names, "compared"), names)
+    if stage is None:
+        return 3
+
+    gone_marks = ("(HTTP 404)", f"({NO_SUCH_PAGE})")
+    gone = {f.partition(" ")[0] for f in failed if any(m in f for m in gone_marks)}
+    failed = [f for f in failed if f.partition(" ")[0] not in gone]
+    today = datetime.datetime.now(datetime.timezone.utc).date().isoformat()
+    done: dict[str, tuple[str, str, str, str]] = {}
+    for name, title in names.items():
+        if name in gone:
+            done[name] = (title, rows[name][1] if name in rows else "not known", "gone", today)
+            continue
+        if not (stage / name).exists():
+            continue
+        raw = (stage / name).read_bytes()
+        text = raw.decode("utf-8", errors="replace")
+        redirect = redirect_stub(title, raw)
+        edited = "redirect" if redirect else last_edited(text) or "not known"
+        if redirect is None and same_page((target / name).read_text("utf-8", "replace"), text):
+            result = "unchanged"
+        else:
+            try:
+                result = apply_page(target, backup_dir, name, title, raw)
+            except OSError as exc:
+                failed.append(f"{name} ({exc})")
+                continue
+            result = "unchanged" if result == "already" else result
+        done[name] = (title, edited, result, today)
+    keep_record(target, backup_dir)
+    palettes, not_written = rebuild_palettes(target, backup_dir) if "File" in asked else ([], [])
+    failed += not_written
+    results = Counter(row[2] for row in done.values())
+    totals = (
+        f"{results['unchanged']} unchanged, {results['refreshed']} refreshed, "
+        f"{results['gone']} gone, {len(failed)} failed"
+    )
+    lines = [
+        "# When this copy was refreshed",
+        "",
+        f"{today}, by `scripts/download_missing_nesdev_pages.py --compare-held`.",
+        "",
+        f"- Pages of the copy compared with the wiki: {len(names)} ("
+        + ", ".join(f"{n} {namespace}" for namespace, n in count.most_common())
+        + ").",
+        f"- {totals}.",
+        "- This mode adds no page, and images are not fetched.",
+        "",
+    ]
+    sections = [
+        ("Failed", [f"- {f}" for f in failed]),
+        ("No longer on the wiki; kept", [f"- `{n}`" for n in sorted(gone)]),
+        ("Palettes written from the table in their page", palettes),
+        ("Without a title of this wiki, left out", [f"- `{n}`" for n in untitled]),
+    ]
+    left = write_record(target, lines, sections, done)
+    print(f"\nPages: {totals}")
+    for line in [*failed, *palettes]:
+        print(f"  {line}")
+    print(f"Never compared: {left}")
+    print(f"Old copies: {backup_dir}  Raw pages: {stage}")
+    print("Now run process_raw_nesdev_pages.py, then restore_nesdev_wiki_image_links.py --verify")
+    return 0 if not failed else 1
 
 
 def read_listings(since: datetime.date) -> dict:
@@ -1262,6 +1563,49 @@ def load_listings(path: Path) -> dict:
     }
 
 
+def usable_backup_dir(target: Path, given: str) -> Path | None:
+    """The backup directory, or None (said on stderr) if it cannot be one."""
+    backup_dir = Path(given).resolve()
+    if backup_dir.is_relative_to(target.resolve()):
+        print("error: --backup-dir must be outside the mirror", file=sys.stderr)
+        return None
+    if backup_dir.exists() and not backup_dir.is_dir():
+        print(f"error: --backup-dir {backup_dir} is not a directory", file=sys.stderr)
+        return None
+    return backup_dir
+
+
+def keep_record(target: Path, backup_dir: Path) -> None:
+    """Copy the last record beside the old pages (the first one of this directory stays)."""
+    record = target / RECORD
+    if record.is_file() and not (backup_dir / RECORD).exists():
+        exclusive_write(backup_dir / RECORD, record.read_bytes())
+
+
+def fetch_to_stage(
+    backup_dir: Path, wanted: dict[str, str], names: dict[str, str], listings: dict | None = None
+) -> tuple[Path | None, list[str]]:
+    """Fetch the wanted pages into ``<backup-dir>/staged``: (that directory, the
+    failures), or None for the directory if the run has to end here."""
+    stage = backup_dir / "staged"
+    try:
+        stage.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        print(f"error: cannot create {stage}: {exc}", file=sys.stderr)
+        return None, []
+    if listings is not None:
+        save_listings(backup_dir / "listing.json", listings)
+    try:
+        return stage, stage_pages(stage, wanted, names)
+    except StopFetching as exc:
+        print(f"error: stopped: {exc}", file=sys.stderr)
+        if exc.evidence:
+            (backup_dir / "refused.txt").write_text(exc.evidence, encoding="utf-8")
+            print(f"The answer is in {backup_dir / 'refused.txt'}", file=sys.stderr)
+        print("Nothing in the mirror was changed; the same command goes on from here.")
+        return None, []
+
+
 def refresh_changed(target: Path, args: argparse.Namespace) -> int:
     """``--changed-since`` mode; see the module docstring."""
     since: datetime.date = args.changed_since
@@ -1269,12 +1613,8 @@ def refresh_changed(target: Path, args: argparse.Namespace) -> int:
     if since > today:
         print(f"error: {since} is in the future", file=sys.stderr)
         return 2
-    backup_dir = Path(args.backup_dir).resolve()
-    if backup_dir.is_relative_to(target.resolve()):
-        print("error: --backup-dir must be outside the mirror", file=sys.stderr)
-        return 2
-    if backup_dir.exists() and not backup_dir.is_dir():
-        print(f"error: --backup-dir {backup_dir} is not a directory", file=sys.stderr)
+    backup_dir = usable_backup_dir(target, args.backup_dir)
+    if backup_dir is None:
         return 2
 
     if args.listing:
@@ -1311,7 +1651,7 @@ def refresh_changed(target: Path, args: argparse.Namespace) -> int:
     kept = sorted(
         n
         for n in (local - set(names) - OWN_FILES if complete else ())
-        if not n.startswith(tuple(f"{p}_" for p in INTERWIKI_PREFIXES))
+        if not n.startswith(_INTERWIKI_FILES)
     )
     files = {p.name.casefold() for p in target.iterdir() if p.is_file()}
     held = {t: t.replace(" ", "_").casefold() in files for t in uploads}
@@ -1334,22 +1674,10 @@ def refresh_changed(target: Path, args: argparse.Namespace) -> int:
             print(f"  [dry] {name:<45} <- {page_url(names[name])} ({wanted[name]})")
         return 0
 
-    stage = backup_dir / "staged"
-    try:
-        stage.mkdir(parents=True, exist_ok=True)
-    except OSError as exc:
-        print(f"error: cannot create {stage}: {exc}", file=sys.stderr)
-        return 2
-    if not args.listing:
-        save_listings(backup_dir / "listing.json", listings)
-    try:
-        failed = stage_pages(stage, wanted, names)
-    except StopFetching as exc:
-        print(f"error: stopped: {exc}", file=sys.stderr)
-        if exc.evidence:
-            (backup_dir / "refused.txt").write_text(exc.evidence, encoding="utf-8")
-            print(f"The answer is in {backup_dir / 'refused.txt'}", file=sys.stderr)
-        print("Nothing in the mirror was changed; the same command goes on from here.")
+    stage, failed = fetch_to_stage(
+        backup_dir, wanted, names, None if args.listing else listings
+    )
+    if stage is None:
         return 3
 
     outcome: dict[str, str] = {}
@@ -1369,6 +1697,11 @@ def refresh_changed(target: Path, args: argparse.Namespace) -> int:
             if edited:
                 dates[title] = edited
     indexed = update_index(target, names, titles)
+    keep_record(target, backup_dir)
+    palettes, not_written = rebuild_palettes(target, backup_dir)
+    failed += not_written
+    files = {p.name.casefold() for p in target.iterdir() if p.is_file()}
+    new_images = [t for t in new_images if t.replace(" ", "_").casefold() not in files]
 
     count = Counter(outcome.values())
     totals = (
@@ -1406,23 +1739,27 @@ def refresh_changed(target: Path, args: argparse.Namespace) -> int:
         ),
         ("Images the copy lacks", [f"- {t} ({uploads[t].date()})" for t in new_images]),
         ("Images uploaded again since", [f"- {t} ({uploads[t].date()})" for t in old_images]),
+        ("Palettes written from the table in their page", palettes),
     ]
-    for heading, rows in sections:
-        if rows:
-            lines += [f"## {heading} ({len(rows)})", "", *rows, ""]
-    lines += ["## Every page", "", "| Page | File | Last edit | This refresh |", "|---|---|---|---|"]
-    for name, title in sorted(names.items(), key=lambda kv: kv[1].casefold()):
-        edited = "redirect" if titles[title] else dates.get(title, "not known")
-        lines.append(f"| {_md(title)} | `{name}` | {edited} | {outcome.get(name, 'unchanged')} |")
-    if not complete:
-        unnamed = sorted(local - set(names) - OWN_FILES)
-        lines += ["", f"## Not compared with the wiki ({len(unnamed)})", ""]
-        lines += [f"- `{n}`" for n in unnamed]
-    atomic_write(target / "REFRESHED.md", ("\n".join(lines) + "\n").encode())
+    rows = {}
+    _, old_rows = read_record(target)
+    for name, title in names.items():
+        if name in wanted and name not in outcome:
+            # Asked for and not got. What an earlier run found stays, else it is not compared.
+            continue
+        if name not in wanted and namespace_of(title) in uncovered:
+            continue  # nothing said whether it changed
+        edited = "redirect" if titles[title] else dates.get(title)
+        if edited is None:
+            edited = old_rows[name][1] if name in old_rows else "not known"
+        rows[name] = (title, edited, outcome.get(name, "unchanged"), today.isoformat())
+    left = write_record(target, lines, sections, rows)
 
     print(f"\nPages: {totals}")
     for f in failed:
         print(f"  - {f}")
+    if left:
+        print(f"Never compared: {left}. `--compare-held` takes them, without a listing.")
     print(f"Old copies: {backup_dir}  Raw pages: {stage}")
     print("Now run process_raw_nesdev_pages.py, then restore_nesdev_wiki_image_links.py --verify")
     return 0 if not failed else 1
@@ -1460,7 +1797,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument(
         "--backup-dir",
-        help="With --pages or --changed-since: copy each existing local page "
+        help="With --pages, --changed-since or --compare-held: copy each existing local page "
         "here before replacing it. Required by --changed-since, and by "
         "--pages when any named page already exists.",
     )
@@ -1470,6 +1807,20 @@ def main(argv: list[str] | None = None) -> int:
         metavar="DATE",
         help="Refresh every page edited on or after DATE (YYYY-MM-DD) and add "
         "every page the mirror lacks (see 'Refreshing everything that changed').",
+    )
+    parser.add_argument(
+        "--compare-held",
+        nargs="*",
+        metavar="NAMESPACE",
+        help="Compare the pages the mirror holds and the record does not call "
+        "compared with the wiki, without a listing; in these namespaces, or in "
+        "all (see 'Comparing what the copy already holds').",
+    )
+    parser.add_argument(
+        "--compared-before",
+        type=datetime.date.fromisoformat,
+        metavar="DATE",
+        help="With --compare-held: also take pages last compared before DATE.",
     )
     parser.add_argument(
         "--listing",
@@ -1495,21 +1846,26 @@ def main(argv: list[str] | None = None) -> int:
         print(f"error: {target} not a directory", file=sys.stderr)
         return 2
 
-    if args.pages and args.changed_since:
-        parser.error("--pages and --changed-since exclude each other")
-    if args.backup_dir and not (args.pages or args.changed_since):
-        parser.error("--backup-dir is only meaningful with --pages or --changed-since")
-    if args.changed_since and not args.backup_dir:
-        parser.error("--changed-since needs --backup-dir")
+    held = args.compare_held is not None
+    if sum((bool(args.pages), bool(args.changed_since), held)) > 1:
+        parser.error("--pages, --changed-since and --compare-held exclude each other")
+    if args.backup_dir and not (args.pages or args.changed_since or held):
+        parser.error("--backup-dir is only meaningful with --pages, --changed-since or --compare-held")
+    if (args.changed_since or held) and not args.backup_dir:
+        parser.error("--changed-since and --compare-held need --backup-dir")
+    if args.compared_before and not held:
+        parser.error("--compared-before is only meaningful with --compare-held")
     if args.listing and not args.changed_since:
         parser.error("--listing is only meaningful with --changed-since")
-    if args.changed_since and args.report:
-        parser.error("--changed-since writes REFRESHED.md; --report is not used")
+    if (args.changed_since or held) and args.report:
+        parser.error("--changed-since and --compare-held write REFRESHED.md; --report is not used")
     global _interval
     _interval = max(MIN_INTERVAL, args.delay_ms / 1000.0)
     try:
         if args.changed_since:
             return refresh_changed(target, args)
+        if held:
+            return compare_held(target, args)
         if args.pages:
             return refresh_pages(target, args)
         return fill_missing(target, args)

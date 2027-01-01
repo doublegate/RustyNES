@@ -120,6 +120,8 @@ pub struct SharedInput {
     /// v1.1.0 beta.1 (T-110-B2) — turbo/autofire mask (`Buttons` bits) + period.
     turbo_mask: AtomicU8,
     turbo_period: AtomicU32,
+    /// v3.8.4 — whether the player allows opposite directions.
+    opposing_directions: AtomicBool,
     /// v1.1.0 beta.1 (T-110-B1) — Power Pad mat button mask.
     power_pad: AtomicU16,
     /// v1.2.0 Workstream D — SNES-mouse motion `(dx, dy)` that no frame has had yet.
@@ -188,6 +190,8 @@ impl SharedInput {
             .store(inputs.turbo_mask.bits(), Ordering::Relaxed);
         self.turbo_period
             .store(inputs.turbo_period, Ordering::Relaxed);
+        self.opposing_directions
+            .store(inputs.opposing_directions, Ordering::Relaxed);
         self.power_pad.store(inputs.power_pad, Ordering::Relaxed);
         // v1.2.0 Workstream D — SNES mouse + Family BASIC keyboard.
         let moved: [i16; 2] = inputs.mouse_delta.into();
@@ -264,6 +268,7 @@ impl SharedInput {
             mouse_pressed: self.mouse_pressed.load(Ordering::Relaxed),
             turbo_mask: Buttons::from_bits_truncate(self.turbo_mask.load(Ordering::Relaxed)),
             turbo_period: self.turbo_period.load(Ordering::Relaxed),
+            opposing_directions: self.opposing_directions.load(Ordering::Relaxed),
             power_pad: self.power_pad.load(Ordering::Relaxed),
             mouse_delta: (0, 0),
             mouse_right: self.mouse_right.load(Ordering::Relaxed),
@@ -1848,6 +1853,7 @@ mod tests {
             mouse_pressed: true,
             turbo_mask: Buttons::A | Buttons::B,
             turbo_period: 3,
+            opposing_directions: true,
             power_pad: 0b1010_0101_1100,
             mouse_delta: (-9, 42),
             mouse_right: true,
@@ -1870,6 +1876,7 @@ mod tests {
         assert!(got.mouse_pressed);
         assert_eq!(got.turbo_mask, Buttons::A | Buttons::B);
         assert_eq!(got.turbo_period, 3);
+        assert!(got.opposing_directions);
         assert_eq!(got.power_pad, 0b1010_0101_1100);
         assert_eq!(got.mouse_delta, (-9, 42));
         assert!(got.mouse_right);
@@ -1898,6 +1905,7 @@ mod tests {
             mouse_pressed: false,
             turbo_mask: Buttons::empty(),
             turbo_period: 2,
+            opposing_directions: false,
             power_pad: 0,
             mouse_delta: (0, 0),
             mouse_right: false,

@@ -75,12 +75,11 @@ impl StatusMessage {
     /// Create a success message (green text, 3 seconds).
     #[must_use]
     pub fn success(text: impl Into<String>) -> Self {
-        Self::new(
-            text,
-            egui::Color32::from_rgb(100, 200, 100),
-            Duration::from_secs(3),
-        )
+        Self::new(text, Self::SUCCESS, Duration::from_secs(3))
     }
+
+    /// The colour of a success.
+    const SUCCESS: egui::Color32 = egui::Color32::from_rgb(100, 200, 100);
 
     /// Create an error message (red text, 5 seconds). v1.4.0 D1.
     #[must_use]
@@ -505,6 +504,39 @@ impl UiShell {
                 old.duration + message.duration,
             ),
             _ => message,
+        });
+    }
+
+    /// v3.8.4 — add `text`, if there is any, to whatever the line says, which stays
+    /// longer. An error or a warning keeps its colour; the green of a success would not suit a
+    /// sentence that may be a warning.
+    pub fn also_say(&mut self, text: Option<String>) {
+        let Some(text) = text.filter(|text| !text.is_empty()) else {
+            return;
+        };
+        let old = self
+            .status_message
+            .take()
+            .filter(|m| !m.is_expired() && !m.text.is_empty());
+        self.status_message = Some(match old {
+            Some(old) => {
+                let stop = if old.text.ends_with(['.', '!', '?']) {
+                    ""
+                } else {
+                    "."
+                };
+                let more = StatusMessage::info(text);
+                StatusMessage::new(
+                    format!("{}{stop} {}", old.text, more.text),
+                    if old.color == StatusMessage::SUCCESS {
+                        more.color
+                    } else {
+                        old.color
+                    },
+                    old.duration + more.duration,
+                )
+            }
+            None => StatusMessage::info(text),
         });
     }
 
@@ -3409,6 +3441,27 @@ mod tests {
         shell.set_status(StatusMessage::info("something else"));
         shell.add_status(StatusMessage::info("no drums"));
         assert_eq!(shell.status_message.expect("said").text, "no drums");
+    }
+
+    /// v3.8.4 (seventh review on #871) — what is added to the line leaves a warning its
+    /// colour, as it does an error. Only the green of a success goes.
+    #[test]
+    fn a_sentence_added_to_a_warning_leaves_it_one() {
+        let amber = egui::Color32::from_rgb(230, 180, 90);
+        let time = Duration::from_secs(3);
+        let info = StatusMessage::info("first");
+        for (old, color) in [
+            (StatusMessage::new("first", amber, time), amber),
+            (StatusMessage::error("first"), StatusMessage::ERROR),
+            (StatusMessage::success("first"), info.color),
+            (info.clone(), info.color),
+        ] {
+            let mut shell = UiShell::new(&Config::default());
+            shell.set_status(old);
+            shell.also_say(Some("second".to_owned()));
+            let shown = shell.status_message.expect("said");
+            assert_eq!((shown.text.as_str(), shown.color), ("first. second", color));
+        }
     }
 
     /// v3.8.2 (S4.12) — no Run-Ahead in the menu of a build that cannot.

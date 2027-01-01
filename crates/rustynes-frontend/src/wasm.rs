@@ -27,7 +27,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use rustynes_core::{Buttons, Nes};
+use rustynes_core::{Buttons, DeviceInput, Nes};
 use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::*;
 use web_sys::{
@@ -313,6 +313,14 @@ fn load_rom_bytes(bytes: Vec<u8>) {
                 }
                 None => None,
             };
+            // v3.8.4: this embed has no mouse input, so a gun game cannot be played.
+            if let Some(notice) = crate::app::vs_notice(
+                &nes,
+                crate::config::ExpansionDevice::None,
+                cabinet.is_some(),
+            ) {
+                log(&notice);
+            }
             let dual_mode = cabinet.is_some();
             // NOT `EmuCore::set_nes`: this is the canvas embed's own
             // `Emu`, which holds no mapper-name cache to refresh, so
@@ -545,6 +553,8 @@ fn start_raf_loop(canvas: &HtmlCanvasElement) -> Result<(), JsValue> {
                     if let Some(p) = ports.get_mut(touch_port) {
                         *p |= touch_buttons;
                     }
+                    // Two consoles have pads alone here; a state may have brought more (v3.8.4).
+                    dual.hold_devices([DeviceInput::None; 4]);
                     let (img, w, h) = emu.cabinet.step(dual, ports);
                     if later == 0
                         && let Ok(image) = ImageData::new_with_u8_clamped_array_and_sh(
@@ -571,8 +581,17 @@ fn start_raf_loop(canvas: &HtmlCanvasElement) -> Result<(), JsValue> {
                         // embed maps the keyboard solely to player 1).
                         nes.set_buttons(touch_port, touch_buttons);
                     }
-                    if power_pad_active {
-                        nes.set_power_pad(1, power_pad);
+                    // The devices of live play: this embed has the Power Pad, and whatever
+                    // else a state or a movie left goes (v3.8.4). A movie that plays has its
+                    // own.
+                    let mat = if power_pad_active {
+                        DeviceInput::PowerPad(power_pad)
+                    } else {
+                        DeviceInput::None
+                    };
+                    let live = |nes: &mut Nes| nes.hold_devices([DeviceInput::None, mat]);
+                    if !emu.movie.is_playing() {
+                        live(nes);
                     }
                     // v1.4.0 E1 — fold in the TAS movie hook at the SAME
                     // single-latch site (after `set_buttons`, before `run_frame`),
@@ -584,6 +603,7 @@ fn start_raf_loop(canvas: &HtmlCanvasElement) -> Result<(), JsValue> {
                     if !emu.movie.before_frame(nes) {
                         emu.movie.stop_playback(Some(nes));
                         log("movie playback finished");
+                        live(nes); // the frame that runs now is the player's
                     }
                     nes.run_frame();
                     // The framebuffer is RGBA8 256x240 — byte-identical

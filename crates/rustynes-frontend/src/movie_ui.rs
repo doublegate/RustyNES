@@ -61,7 +61,7 @@ pub struct ReplayInfo {
     /// the elapsed-time readout. Display-only approximation of the precise
     /// 60.0988 / 50.007 Hz; clearly a wall-clock estimate, not a timing source.
     pub region_hz: u32,
-    /// Player-1 device label (always the standard pad today).
+    /// Player-1 device label (the standard pad, a Network Controller, or a Vs. System's light gun).
     pub port1: &'static str,
     /// Player-2 / expansion device label (standard pad, or the attached
     /// expansion peripheral — Zapper, Vaus, SNES mouse, Power Pad, keyboard...).
@@ -376,6 +376,11 @@ impl MovieUi {
             // machine, so this cannot fail.
             let restored = pb.player_options.restore_after_playback(nes);
             debug_assert!(restored.is_ok(), "player options re-apply");
+            // v3.8.4: the movie's devices go with it; the player's are connected as the
+            // next frame is latched.
+            for port in 0..2 {
+                nes.set_expansion_device(port, None);
+            }
         }
     }
 

@@ -74,6 +74,7 @@ const fn inputs(p1: Buttons, run_ahead: u32) -> FrameInputs {
         mouse_pressed: false,
         turbo_mask: none,
         turbo_period: 1,
+        opposing_directions: false,
         power_pad: 0,
         mouse_delta: (0, 0),
         mouse_right: false,

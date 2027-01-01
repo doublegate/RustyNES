@@ -52,7 +52,7 @@ use std::net::{SocketAddr, ToSocketAddrs, UdpSocket};
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 
-use rustynes_core::{Buttons, Emu, GenieCode, Nes, Region, VsDualSystem};
+use rustynes_core::{Buttons, DeviceInput, Emu, GenieCode, Nes, Region, VsDualSystem};
 use rustynes_gamedb::shared_save::{self, MainUnit};
 // v3.5.0 (`FE-06`) — the shared warning codes, declared to UniFFI below as a remote enum.
 pub use rustynes_core::HostWarning;
@@ -1078,6 +1078,7 @@ fn run_cabinet_frame(masks: &[AtomicU8; 4], g: &mut Inner) {
         for (p, m) in masks.iter().enumerate() {
             cab.set_buttons(p, Buttons::from_bits_truncate(m.load(Ordering::Acquire)));
         }
+        cab.hold_devices([DeviceInput::None; 4]); // as in `NesController::latch_input`
         if clear_coin {
             cab.clear_coin();
         }
@@ -1436,6 +1437,11 @@ impl NesController {
         for (p, m) in self.masks.iter().enumerate() {
             g.nes
                 .set_buttons(p, Buttons::from_bits_truncate(m.load(Ordering::Acquire)));
+        }
+        // v3.8.4: the apps have no device beside the pads, but a state or a movie may bring
+        // one, and it covers the pad on its port.
+        if g.playback.is_none() {
+            g.nes.hold_devices([DeviceInput::None; 2]);
         }
     }
 
@@ -2307,6 +2313,21 @@ impl NesController {
     }
 
     // --- Vs. DualSystem cabinet (v2.9.7 "Tandem", plan item 7) ----------
+
+    /// v3.8.4 — what the player is told when a Vs. System game opens, in English: that
+    /// its copy protection is missing, and that it is played with a light gun, which the
+    /// phone apps do not have. `None` for every other game.
+    pub fn opening_notice(&self) -> Option<String> {
+        let g = self.lock();
+        let gun = g
+            .nes
+            .wants_vs_zapper()
+            .then_some("This game is played with a light gun, which this app does not have.");
+        match (g.nes.vs_protection_notice(), gun) {
+            (Some(a), Some(b)) => Some(format!("{a} {b}")),
+            (a, b) => a.or(b).map(str::to_owned),
+        }
+    }
 
     /// v2.9.7 — whether the loaded ROM is a Vs. `DualSystem` cabinet: two
     /// consoles, two screens. A host that sees `true` shows
@@ -5527,6 +5548,162 @@ mod tests {
                 "a refusal queues no warning"
             );
         }
+    }
+
+    /// v3.8.4 (fifth review on #871): nor does any other device, on either port: the apps
+    /// have pads alone. On a home console, a Vs. System and both consoles of a cabinet.
+    #[test]
+    fn no_device_of_a_state_stays() {
+        use rustynes_core::ExtraInput;
+        let gun = include_bytes!("../../../tests/roms/vs/gun.nes");
+        let mut two = gun.to_vec();
+        two[13] |= 5 << 4;
+        let home = include_bytes!("../../../tests/roms/nestest/nestest.nes");
+        for rom in [&home[..], &gun[..], &two[..]] {
+            let ctrl = NesController::new(rom.to_vec(), 48_000).unwrap();
+            for left in [
+                DeviceInput::Vaus {
+                    position: 9,
+                    fire: true,
+                },
+                DeviceInput::PowerPad(0x0F0),
+                DeviceInput::NetworkController(7),
+                DeviceInput::Zapper {
+                    x: 1,
+                    y: 2,
+                    trigger: true,
+                },
+            ] {
+                let plug = |nes: &mut Nes| {
+                    left.apply(nes, 0);
+                    left.apply(nes, 1);
+                };
+                let held = |nes: &Nes| ExtraInput::capture(nes).devices;
+                let both = |change: bool| {
+                    let two = with_cabinet(&mut ctrl.lock(), |cab| {
+                        if change {
+                            plug(cab.main_mut());
+                            plug(cab.sub_mut());
+                        }
+                        [held(cab.main()), held(cab.sub())]
+                    });
+                    two.unwrap_or_else(|| {
+                        if change {
+                            plug(&mut ctrl.lock().nes);
+                        }
+                        [held(&ctrl.lock().nes); 2]
+                    })
+                };
+                assert_ne!(both(true), [[DeviceInput::None; 2]; 2]);
+                ctrl.run_frame();
+                assert_eq!(both(false), [[DeviceInput::None; 2]; 2], "{left:?}");
+            }
+        }
+    }
+
+    /// v3.8.4 (third review on #871): the same for both consoles of a cabinet, whose frames
+    /// do not come past the single console's input.
+    #[test]
+    fn a_light_gun_from_elsewhere_does_not_stay_in_a_cabinet() {
+        let mut rom = include_bytes!("../../../tests/roms/vs/gun.nes").to_vec();
+        rom[13] |= 5 << 4;
+        let ctrl = NesController::new(rom, 48_000).unwrap();
+        assert!(ctrl.is_dual_system());
+        let guns = || {
+            with_cabinet(&mut ctrl.lock(), |cab| {
+                [cab.main(), cab.sub()].map(|nes| nes.expansion_device(0).is_some())
+            })
+            .unwrap()
+        };
+        with_cabinet(&mut ctrl.lock(), |cab| {
+            cab.main_mut().set_light_gun(1, 2, true);
+            cab.sub_mut().set_light_gun(1, 2, true);
+        });
+        assert_eq!(guns(), [true; 2]);
+        ctrl.run_frame();
+        assert_eq!(guns(), [false; 2]);
+    }
+
+    /// v3.8.4 (second review on #871): a state or a movie from another host may bring the
+    /// Vs. System's gun, which stands where player 1's pad is read. The apps have none: it
+    /// goes with the next frame that is the player's; a movie begins without it.
+    #[test]
+    fn a_light_gun_from_elsewhere_does_not_stay() {
+        use rustynes_core::{ExtraInput, FrameInput, MovieRecorder, Nes};
+        let rom = include_bytes!("../../../tests/roms/vs/gun.nes");
+        let mut nes = Nes::from_rom(rom).unwrap();
+        let pads = {
+            let mut movie = MovieRecorder::power_on(&nes).finish();
+            movie.frames = vec![FrameInput::new(Buttons::A, Buttons::empty()); 3];
+            movie
+        };
+        nes.set_light_gun(128, 112, false);
+        let state = nes.snapshot();
+        let mut with_gun = pads.clone();
+        for frame in &mut with_gun.frames {
+            frame.extra = Some(ExtraInput::capture(&nes));
+        }
+        let ctrl = NesController::new(rom.to_vec(), 48_000).unwrap();
+        let gun = || ctrl.lock().nes.expansion_device(0).is_some();
+        let load = || {
+            ctrl.load_state(state.clone()).expect("the state");
+            assert!(gun(), "the state brings it");
+        };
+        load();
+        ctrl.run_frame();
+        assert!(!gun(), "the pad is back");
+        load();
+        ctrl.movie_play(pads.serialize()).expect("pads");
+        ctrl.run_frame();
+        assert!(!gun(), "a movie of pads plays with pads");
+        ctrl.movie_stop();
+        ctrl.movie_play(with_gun.serialize()).expect("the gun");
+        ctrl.run_frame();
+        assert!(gun(), "a movie with the gun has it");
+        let whole = || format!("{:?}", ctrl.lock().nes.expansion_device(0));
+        let before = whole();
+        ctrl.latch_input(&mut ctrl.lock());
+        assert_eq!(whole(), before, "and the app does not touch it");
+        // To its end: its last frame is still its own, and the one after it the player's.
+        ctrl.set_buttons(0, Buttons::B.bits()).unwrap();
+        while ctrl.movie_is_playing() {
+            ctrl.run_frame();
+        }
+        assert!(gun(), "the last frame was the movie's");
+        ctrl.run_frame();
+        assert!(!gun(), "it goes with the movie");
+        assert_eq!(FrameInput::held_on(&ctrl.lock().nes).p1, Buttons::B);
+        // And stopped on the way.
+        ctrl.movie_play(with_gun.serialize()).expect("the gun");
+        ctrl.run_frame();
+        ctrl.movie_stop();
+        ctrl.run_frame();
+        assert!(!gun(), "and takes it along");
+    }
+
+    /// v3.8.4: what a Vs. System game's player is told when it opens.
+    #[test]
+    fn a_vs_games_opening_notice_names_the_gun_and_the_protection() {
+        let said = |hardware: u8| {
+            let mut rom = include_bytes!("../../../tests/roms/vs/gun.nes").to_vec();
+            rom[13] |= hardware << 4;
+            let ctrl = NesController::new(rom, 48_000).expect("the ROM loads");
+            ctrl.opening_notice().expect("said")
+        };
+        assert!(said(0).contains("light gun") && !said(0).contains("protection"));
+        for hardware in [4, 6] {
+            let said = said(hardware);
+            assert!(
+                said.contains("light gun") && said.contains("protection"),
+                "{said}"
+            );
+        }
+        let ctrl = NesController::new(
+            include_bytes!("../../../tests/roms/nestest/nestest.nes").to_vec(),
+            48_000,
+        )
+        .unwrap();
+        assert_eq!(ctrl.opening_notice(), None);
     }
 
     // v2.0.3 host-i18n (PR #235 follow-up): the machine-readable `HostWarning` code

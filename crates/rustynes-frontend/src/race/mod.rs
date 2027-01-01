@@ -1253,6 +1253,7 @@ mod tests {
             mouse_pressed: false,
             turbo_mask: Buttons::empty(),
             turbo_period: 1,
+            opposing_directions: false,
             power_pad: 0,
             mouse_delta: (0, 0),
             mouse_right: false,

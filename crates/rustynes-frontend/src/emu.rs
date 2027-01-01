@@ -21,7 +21,7 @@
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
-use rustynes_core::{Buttons, Nes};
+use rustynes_core::{Buttons, DeviceInput, Nes};
 use web_time::Instant;
 
 use crate::cheats::RawCheat;
@@ -604,6 +604,9 @@ pub struct FrameInputs {
     pub turbo_mask: Buttons,
     /// Frames the turbo buttons hold each on/off state (clamped to >= 1).
     pub turbo_period: u32,
+    /// v3.8.4 — `[input] allow_opposing_directions`. Each pad above is clean already; this is
+    /// for the one place that joins two of them (`hold_live_input`).
+    pub opposing_directions: bool,
     /// v1.1.0 beta.1 (T-110-B1) — Power Pad mat button mask (bit `i` = mat
     /// button `i+1`). Consumed only when the player-2 expansion device is a
     /// Power Pad.
@@ -650,48 +653,71 @@ pub struct FrameInputs {
     pub network_keys: u16,
 }
 
-/// v3.7.4 (review on #739) — the Network Controller is the one device on
-/// port 1. Leaving it, a stale one is unplugged from port 1; choosing it,
-/// whatever is on port 2 is unplugged. Every other device is set on port 2
-/// by the caller, so with no Network Controller anywhere this is a no-op.
 #[cfg(not(target_arch = "wasm32"))]
-fn settle_network_controller_port(nes: &mut Nes, expansion: ExpansionDevice) {
-    let to_network = matches!(expansion, ExpansionDevice::NetworkController);
-    if !to_network
-        && matches!(
-            nes.expansion_device(0),
-            Some(rustynes_core::InputDevice::NetworkController(_))
-        )
-    {
-        nes.set_expansion_device(0, None);
-    }
-    if to_network && nes.expansion_device(1).is_some() {
-        nes.set_expansion_device(1, None);
+impl FrameInputs {
+    /// Nothing pressed and nothing moved, with the device `expansion`: what a console that
+    /// was just opened is given before the player's first input (v3.8.4).
+    pub(crate) const fn at_rest(expansion: ExpansionDevice) -> Self {
+        Self {
+            buttons: [Buttons::empty(); 4],
+            four_score: false,
+            microphone: false,
+            rewind_held: false,
+            hardcore_blocked: false,
+            run_ahead: 0,
+            expansion,
+            mouse_nes: (u16::MAX, u16::MAX),
+            mouse_pressed: false,
+            turbo_mask: Buttons::empty(),
+            turbo_period: 1,
+            opposing_directions: false,
+            power_pad: 0,
+            mouse_delta: (0, 0),
+            mouse_right: false,
+            mouse_sensitivity: 0,
+            family_keyboard: [0; 9],
+            konami_hyper_shot: 0,
+            bandai_hyper_shot: 0,
+            network_keys: 0,
+        }
     }
 }
 
-/// Drive an attached SNES mouse from the host's.
+/// v3.8.4 — the device a game gets when the player chose `chosen`.
+///
+/// That is `chosen`, but for a player who chose nothing and a Vs. System game whose header
+/// says it is played with the light gun: such a game cannot be played without it.
 #[cfg(not(target_arch = "wasm32"))]
-fn drive_snes_mouse(nes: &mut Nes, inputs: &FrameInputs) {
+#[must_use]
+pub fn device_for(chosen: ExpansionDevice, nes: &Nes) -> ExpansionDevice {
+    if chosen == ExpansionDevice::None && nes.wants_vs_zapper() {
+        ExpansionDevice::Zapper
+    } else {
+        chosen
+    }
+}
+
+/// The SNES mouse as the host's is moved.
+#[cfg(not(target_arch = "wasm32"))]
+fn held_snes_mouse(inputs: &FrameInputs) -> DeviceInput {
     let (dx, dy) = inputs.mouse_delta;
-    // v1.5.0 D4 — reported sensitivity is now configurable (was hardcoded 0);
-    // default 0 keeps the report byte-identical.
-    nes.set_snes_mouse(
-        1,
+    DeviceInput::SnesMouse {
         dx,
         dy,
-        inputs.mouse_pressed,
-        inputs.mouse_right,
-        inputs.mouse_sensitivity.min(2),
-    );
+        left: inputs.mouse_pressed,
+        right: inputs.mouse_right,
+        // v1.5.0 D4 — reported sensitivity is now configurable (was hardcoded 0);
+        // default 0 keeps the report byte-identical.
+        sensitivity: inputs.mouse_sensitivity.min(2),
+    }
 }
 
-/// v3.7.4 (IN-2) — drive an attached Hori Track from the host: the axes from
+/// v3.7.4 (IN-2) — the Hori Track from the host: the axes from
 /// the mouse motion (4 host pixels a step, the signed 4-bit range), rotation
 /// switch at R (axis 1 points left, axis 2 down), its embedded pad from the
 /// P1 bindings and the mouse buttons (A, B).
 #[cfg(not(target_arch = "wasm32"))]
-fn drive_hori_track(nes: &mut Nes, inputs: &FrameInputs) {
+fn held_hori_track(inputs: &FrameInputs) -> DeviceInput {
     let (dx, dy) = inputs.mouse_delta;
     #[allow(clippy::cast_possible_truncation)] // clamped
     let axis = |v: i16| (v / 4).clamp(-8, 7) as i8;
@@ -702,8 +728,124 @@ fn drive_hori_track(nes: &mut Nes, inputs: &FrameInputs) {
     if inputs.mouse_right {
         pad |= Buttons::B.bits();
     }
-    nes.set_hori_track(1, pad, axis(dx.saturating_neg()), axis(dy), false, false);
+    DeviceInput::HoriTrack {
+        buttons: pad,
+        axis1: axis(dx.saturating_neg()),
+        axis2: axis(dy),
+        speed_lo: false,
+        rotation_l: false,
+    }
 }
+
+/// What the player holds on the two ports beside or instead of the pads, for
+/// [`Nes::hold_devices`]. The one place where the setting becomes devices (v3.8.4): the
+/// Network Controller is on port 1 (`$4016`), every other on port 2; the core puts a light
+/// gun where the console takes it.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn held_devices(nes: &Nes, inputs: &FrameInputs) -> [DeviceInput; 2] {
+    let (x, y) = inputs.mouse_nes;
+    let fire = inputs.mouse_pressed;
+    let on_port_2 = match device_for(inputs.expansion, nes) {
+        ExpansionDevice::None => DeviceInput::None,
+        ExpansionDevice::Zapper => DeviceInput::Zapper {
+            x,
+            y,
+            trigger: fire,
+        },
+        ExpansionDevice::Vaus => {
+            #[allow(clippy::cast_possible_truncation)]
+            let position = if x == u16::MAX {
+                0x80
+            } else {
+                x.min(255) as u8
+            };
+            DeviceInput::Vaus { position, fire }
+        }
+        ExpansionDevice::PowerPad => DeviceInput::PowerPad(inputs.power_pad),
+        ExpansionDevice::SnesMouse => held_snes_mouse(inputs),
+        ExpansionDevice::FamilyKeyboard => DeviceInput::FamilyKeyboard(inputs.family_keyboard),
+        ExpansionDevice::FamilyTrainer => DeviceInput::FamilyTrainer(inputs.power_pad),
+        ExpansionDevice::SuborKeyboard => DeviceInput::SuborKeyboard(inputs.family_keyboard),
+        ExpansionDevice::KonamiHyperShot => DeviceInput::KonamiHyperShot(inputs.konami_hyper_shot),
+        ExpansionDevice::BandaiHyperShot => DeviceInput::BandaiHyperShot(inputs.bandai_hyper_shot),
+        ExpansionDevice::HoriTrack => held_hori_track(inputs),
+        // v3.7.4 (IN-4): beside the P1 pad, whose buttons are in its report.
+        ExpansionDevice::NetworkController => {
+            let report =
+                u32::from(inputs.buttons[0].bits()) | (u32::from(inputs.network_keys) << 8);
+            return [DeviceInput::NetworkController(report), DeviceInput::None];
+        }
+    };
+    [DeviceInput::None, on_port_2]
+}
+
+/// The same in the browser, which has the Power Pad of the touch overlay and nothing else
+/// (v1.2.0 Workstream F2).
+#[cfg(target_arch = "wasm32")]
+pub(crate) const fn held_devices(_nes: &Nes, inputs: &FrameInputs) -> [DeviceInput; 2] {
+    let mat = if inputs.power_pad_active {
+        DeviceInput::PowerPad(inputs.power_pad)
+    } else {
+        DeviceInput::None
+    };
+    [DeviceInput::None, mat]
+}
+
+/// The buttons and the microphone that are held now, for a frame of live play.
+///
+/// v1.1.0 beta.1 (T-110-B2) — turbo/autofire is gated here, keyed on the emulated frame, so
+/// the strobe is reproducible under rollback / TAS and the latched bits are exactly what a
+/// real turbo pad would emit.
+fn latch_pads(nes: &mut Nes, inputs: &FrameInputs) {
+    let frame = nes.frame();
+    let turbo = |b| apply_turbo(b, frame, inputs.turbo_mask, inputs.turbo_period);
+    nes.set_buttons(0, turbo(inputs.buttons[0]));
+    nes.set_buttons(1, turbo(inputs.buttons[1]));
+    if inputs.four_score {
+        nes.set_buttons(2, turbo(inputs.buttons[2]));
+        nes.set_buttons(3, turbo(inputs.buttons[3]));
+    }
+    // v2.2.0 "Capstone" — Famicom microphone ($4016 bit 2). Latched at the SAME point as
+    // the buttons; byte-identical when released.
+    nes.set_microphone(inputs.microphone);
+}
+
+/// All that the player holds, for a frame of live play: the pads, what a script put in their
+/// place, and the devices on both ports. One way in for every such frame, the first after a
+/// movie among them (v3.8.4).
+fn hold_live_input(nes: &mut Nes, inputs: &FrameInputs, script: ScriptInput) {
+    latch_pads(nes, inputs);
+    // v1.2.0 (T-110-E2) — Lua setInput override: replace ports 0/1 AFTER
+    // the keyboard/turbo latch, so the script's recorded bitmask wins for
+    // this frame. Applied at the late-latch point, so a session that
+    // replays this exact input stream stays bit-identical. Gated to never
+    // set under lock (see `pump_scripts`), so never while a movie plays.
+    for (port, bits) in script.into_iter().enumerate() {
+        if let Some(bits) = bits {
+            nes.set_buttons(port, Buttons::from_bits_truncate(bits));
+        }
+    }
+    nes.hold_devices(held_devices(nes, inputs));
+    // v3.8.4: the cabinet's gun is in the place of the right stick, so the buttons are the
+    // left one's, on `$4017`. Player 1's pad has nothing to do there and presses them too,
+    // as in RetroArch: one player has the gun and the buttons. Two sticks can be held against
+    // each other, one cannot, so the two are cleaned once more, unless the player allows that
+    // or a script put its own in.
+    if matches!(
+        DeviceInput::capture(nes.expansion_device(0)),
+        DeviceInput::VsZapper { .. }
+    ) {
+        let held = rustynes_core::FrameInput::held_on(nes);
+        let mut both = held.p1 | held.p2;
+        if script == [None; 2] && !inputs.opposing_directions {
+            both = crate::input::socd_neutral(both);
+        }
+        nes.set_buttons(1, both);
+    }
+}
+
+/// What a script's `setInput` put in the place of the pads of ports 1 and 2.
+type ScriptInput = [Option<u8>; 2];
 
 /// v1.1.0 beta.1 (T-110-B2) — apply turbo/autofire to one port's buttons.
 ///
@@ -1987,8 +2129,6 @@ impl EmuCore {
         // deterministic late-latch. It is only ever SET (in `pump_scripts`) when
         // the script write-gate is clear, so under netplay / TAS replay /
         // RA-hardcore it stays `None` and this whole block is a no-op.
-        #[cfg(any(feature = "scripting", feature = "script-wasm"))]
-        let script_override = core::mem::take(&mut self.script_input_override);
         // v2.1.2 F2.1 — Vs. `DualSystem` cabinet: P1/P2 drive the main console's
         // ports, P3/P4 the sub console's (`VsDualSystem::set_buttons` splits them).
         // The four-score flag does not apply — a cabinet always wires both
@@ -2000,93 +2140,20 @@ impl EmuCore {
             for (port, &b) in inputs.buttons.iter().enumerate() {
                 dual.set_buttons(port, turbo(b));
             }
+            // v3.8.4: no device is driven here, so neither console keeps one.
+            dual.hold_devices([DeviceInput::None; 4]);
             return;
         }
         if let Some(nes) = self.nes.as_mut() {
-            // v1.1.0 beta.1 (T-110-B2) — gate turbo/autofire here, keyed on the
-            // emulated frame, so the strobe is reproducible under rollback / TAS
-            // and the latched bits are exactly what a real turbo pad would emit.
-            let frame = nes.frame();
-            let turbo = |b| apply_turbo(b, frame, inputs.turbo_mask, inputs.turbo_period);
-            nes.set_buttons(0, turbo(inputs.buttons[0]));
-            nes.set_buttons(1, turbo(inputs.buttons[1]));
-            if inputs.four_score {
-                nes.set_buttons(2, turbo(inputs.buttons[2]));
-                nes.set_buttons(3, turbo(inputs.buttons[3]));
-            }
-            // v2.2.0 "Capstone" — Famicom microphone ($4016 bit 2). Latched at
-            // the SAME point as the buttons; byte-identical when released.
-            nes.set_microphone(inputs.microphone);
-            // v1.2.0 (T-110-E2) — Lua setInput override: replace ports 0/1 AFTER
-            // the keyboard/turbo latch, so the script's recorded bitmask wins for
-            // this frame. Applied at the late-latch point, so a session that
-            // replays this exact input stream stays bit-identical. Gated to never
-            // set under lock (see the `take` above + `pump_scripts`).
-            #[cfg(any(feature = "scripting", feature = "script-wasm"))]
-            for (port, ov) in script_override.iter().enumerate() {
-                if let Some(bits) = ov {
-                    nes.set_buttons(port, Buttons::from_bits_truncate(*bits));
-                }
-            }
-            // v2.1.0 — feed the mouse into any attached non-standard device
-            // on the player-2 port ($4017). Native-only (mouse input source).
-            #[cfg(not(target_arch = "wasm32"))]
-            {
-                let (nx, ny) = inputs.mouse_nes;
-                settle_network_controller_port(nes, inputs.expansion);
-                match inputs.expansion {
-                    ExpansionDevice::None => {}
-                    ExpansionDevice::Zapper => {
-                        nes.set_zapper(1, nx, ny, inputs.mouse_pressed);
-                    }
-                    ExpansionDevice::Vaus => {
-                        #[allow(clippy::cast_possible_truncation)]
-                        let pos = if nx == u16::MAX {
-                            0x80
-                        } else {
-                            nx.min(255) as u8
-                        };
-                        nes.set_paddle(1, pos, inputs.mouse_pressed);
-                    }
-                    ExpansionDevice::PowerPad => {
-                        nes.set_power_pad(1, inputs.power_pad);
-                    }
-                    ExpansionDevice::SnesMouse => drive_snes_mouse(nes, inputs),
-                    ExpansionDevice::FamilyKeyboard => {
-                        nes.set_family_keyboard(1, inputs.family_keyboard);
-                    }
-                    ExpansionDevice::FamilyTrainer => {
-                        nes.set_family_trainer(1, inputs.power_pad);
-                    }
-                    ExpansionDevice::SuborKeyboard => {
-                        nes.set_subor_keyboard(1, inputs.family_keyboard);
-                    }
-                    ExpansionDevice::KonamiHyperShot => {
-                        nes.set_konami_hyper_shot(1, inputs.konami_hyper_shot);
-                    }
-                    ExpansionDevice::BandaiHyperShot => {
-                        nes.set_bandai_hyper_shot(1, inputs.bandai_hyper_shot);
-                    }
-                    ExpansionDevice::HoriTrack => drive_hori_track(nes, inputs),
-                    // v3.7.4 (IN-4): port 1 ($4016), beside the P1 pad.
-                    ExpansionDevice::NetworkController => {
-                        let report = u32::from(inputs.buttons[0].bits())
-                            | (u32::from(inputs.network_keys) << 8);
-                        nes.set_network_controller(0, report);
-                    }
-                }
-            }
-            // v1.2.0 Workstream F2 — Power Pad on wasm. The native expansion
-            // block above is gated out on wasm (it needs the cursor / mouse
-            // fields, which don't exist there); the Power Pad only needs the
-            // non-gated `power_pad` u16 mask, so feed it here at the SAME
-            // late-latch point. `set_power_pad` self-attaches the mat on port
-            // 1; the `power_pad_active` gate keeps the no-Power-Pad path
-            // byte-identical (the arm is a no-op when the touch UI has not
-            // selected the device).
-            #[cfg(target_arch = "wasm32")]
-            if inputs.power_pad_active {
-                nes.set_power_pad(1, inputs.power_pad);
+            // v3.8.4: while a movie plays, what is held is the movie's, which puts it in
+            // before the frame (`MovieUi::before_frame`). If that was its last, the frame is
+            // live after all and comes back here (`Self::produce_one_frame`).
+            if !self.movie.is_playing() {
+                #[cfg(any(feature = "scripting", feature = "script-wasm"))]
+                let script = core::mem::take(&mut self.script_input_override);
+                #[cfg(not(any(feature = "scripting", feature = "script-wasm")))]
+                let script = ScriptInput::default();
+                hold_live_input(nes, inputs, script);
             }
         }
     }
@@ -2095,17 +2162,15 @@ impl EmuCore {
     /// catches up: for the others the mouse lies still. It used to move as far in each.
     #[cfg(not(target_arch = "wasm32"))]
     fn still_pointer(&mut self, inputs: &FrameInputs) {
-        if inputs.mouse_delta == (0, 0) {
+        if inputs.mouse_delta == (0, 0) || self.movie.is_playing() {
             return;
         }
         let still = FrameInputs {
             mouse_delta: (0, 0),
             ..*inputs
         };
-        match (inputs.expansion, self.nes.as_mut()) {
-            (ExpansionDevice::SnesMouse, Some(nes)) => drive_snes_mouse(nes, &still),
-            (ExpansionDevice::HoriTrack, Some(nes)) => drive_hori_track(nes, &still),
-            _ => {}
+        if let Some(nes) = self.nes.as_mut() {
+            nes.hold_devices(held_devices(nes, &still));
         }
     }
 
@@ -2757,11 +2822,14 @@ impl EmuCore {
         //
         // The raw RAM cheats and the debugger pokes are refused after the
         // frame below, and rewind just after this block.
-        if crate::session_policy::hardcore::refuses(
-            crate::session_policy::hardcore::Feature::MoviePlayback,
-            hardcore_blocked,
-        ) && self.movie.is_playing()
-        {
+        // v3.8.4: a movie that ends in here leaves this frame to the player, whose input was
+        // not latched while it played.
+        let mut movie_over = self.movie.is_playing()
+            && crate::session_policy::hardcore::refuses(
+                crate::session_policy::hardcore::Feature::MoviePlayback,
+                hardcore_blocked,
+            );
+        if movie_over {
             self.movie.stop_playback(Some(nes));
         }
         // v3.8.0 — a ghost is a recording being played beside the game, and a
@@ -2889,7 +2957,15 @@ impl EmuCore {
                 self.movie.hold_options(nes);
             } else if !self.movie.before_frame(nes) {
                 self.movie.stop_playback(Some(nes));
+                movie_over = true;
                 eprintln!("rustynes: movie playback finished");
+            }
+            if movie_over {
+                #[cfg(any(feature = "scripting", feature = "script-wasm"))]
+                let script = core::mem::take(&mut self.script_input_override);
+                #[cfg(not(any(feature = "scripting", feature = "script-wasm")))]
+                let script = ScriptInput::default();
+                hold_live_input(nes, inputs, script);
             }
             // v3.4.0 (`T-RA-HARDCORE`) — hardcore runs the frame without Game
             // Genie codes, whatever put them in the core: a cheat file, a
@@ -3497,7 +3573,9 @@ impl EmuCore {
         while target <= now && produced < MAX_CATCHUP_FRAMES {
             let t0 = Instant::now();
             #[cfg(not(target_arch = "wasm32"))]
-            if produced == 1 {
+            if produced > 0 {
+                // Before each and not the second alone: a movie that ends in between puts
+                // in what is held, motion and all (v3.8.4).
                 self.still_pointer(inputs);
             }
             fx.merge(self.produce_one_frame(inputs, sinks));
@@ -4373,28 +4451,6 @@ fn apply_player_options(nes: &mut Nes, cpu: u8, sprites_unlimited: bool, correct
 pub(crate) mod tests {
     use super::*;
 
-    /// v3.7.4 (review on #739) — switching to the Network Controller
-    /// unplugs port 2's device; switching away unplugs it from port 1; and
-    /// with no Network Controller involved nothing is touched.
-    #[cfg(not(target_arch = "wasm32"))]
-    #[test]
-    fn the_network_controller_port_is_settled_both_ways() {
-        let mut nes = Nes::from_rom(&synth_nrom()).unwrap();
-        nes.set_zapper(1, 0, 0, false);
-        settle_network_controller_port(&mut nes, ExpansionDevice::Zapper);
-        assert!(
-            nes.expansion_device(1).is_some(),
-            "no Network Controller: untouched"
-        );
-        settle_network_controller_port(&mut nes, ExpansionDevice::NetworkController);
-        assert!(nes.expansion_device(1).is_none(), "port 2 freed");
-        nes.set_network_controller(0, 0);
-        settle_network_controller_port(&mut nes, ExpansionDevice::NetworkController);
-        assert!(nes.expansion_device(0).is_some(), "kept while chosen");
-        settle_network_controller_port(&mut nes, ExpansionDevice::HoriTrack);
-        assert!(nes.expansion_device(0).is_none(), "port 1 freed on leaving");
-    }
-
     /// v3.2.0: `try_lock` is `None` only while another thread holds the core;
     /// a poisoned lock is recovered as `lock` recovers it. Treating poison as
     /// "held" made the netplay tick skip every frame forever after one panic.
@@ -4809,31 +4865,410 @@ pub(crate) mod tests {
         rom
     }
 
+    /// What can be left on a port: nothing, and each device.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn every_device() -> Vec<Option<rustynes_core::InputDevice>> {
+        use rustynes_core::{InputDevice, ZapperState};
+        let set: [fn(&mut Nes); 10] = [
+            |nes| nes.set_paddle(1, 7, true),
+            |nes| nes.set_power_pad(1, 0x0F0),
+            |nes| nes.set_family_trainer(1, 0x0F0),
+            |nes| nes.set_snes_mouse(1, 3, 4, true, true, 1),
+            |nes| nes.set_family_keyboard(1, [1; 9]),
+            |nes| nes.set_subor_keyboard(1, [1; 9]),
+            |nes| nes.set_konami_hyper_shot(1, 5),
+            |nes| nes.set_bandai_hyper_shot(1, 5),
+            |nes| nes.set_hori_track(1, 5, 3, -3, true, true),
+            |nes| nes.set_network_controller(1, 0x0012_3456),
+        ];
+        let guns = [ZapperState::new(), ZapperState::new_vs()].map(|mut gun| {
+            gun.set(5, 6, true);
+            Some(InputDevice::Zapper(gun))
+        });
+        let mut all = vec![None];
+        all.extend(guns);
+        let mut nes = Nes::from_rom(&synth_nrom()).unwrap();
+        for set in set {
+            set(&mut nes);
+            all.push(*nes.expansion_device(1));
+        }
+        all
+    }
+
+    /// Where each setting has its device, said and not reckoned: the table below compares the
+    /// first live frame with a console that was just opened, both by this function.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn each_setting_has_its_device_on_its_port() {
+        use ExpansionDevice as Set;
+        let mut inputs = quiet_inputs();
+        inputs.buttons[0] = Buttons::A;
+        inputs.mouse_nes = (200, 100);
+        inputs.mouse_pressed = true;
+        inputs.mouse_delta = (8, -4);
+        inputs.mouse_right = true;
+        inputs.mouse_sensitivity = 1;
+        inputs.power_pad = 0x0F0;
+        inputs.family_keyboard = [3; 9];
+        inputs.konami_hyper_shot = 5;
+        inputs.bandai_hyper_shot = 6;
+        inputs.network_keys = 0x1234;
+        let none = DeviceInput::None;
+        let gun = DeviceInput::Zapper {
+            x: 200,
+            y: 100,
+            trigger: true,
+        };
+        let vaus = DeviceInput::Vaus {
+            position: 200,
+            fire: true,
+        };
+        let mouse = DeviceInput::SnesMouse {
+            dx: 8,
+            dy: -4,
+            left: true,
+            right: true,
+            sensitivity: 1,
+        };
+        // A and B by the mouse's buttons, and the left axis points left.
+        let track = DeviceInput::HoriTrack {
+            buttons: (Buttons::A | Buttons::B).bits(),
+            axis1: -2,
+            axis2: -1,
+            speed_lo: false,
+            rotation_l: false,
+        };
+        let keys = u32::from(Buttons::A.bits()) | 0x1234 << 8;
+        let nes = Nes::from_rom(&synth_nrom()).unwrap();
+        for (setting, held) in [
+            (Set::None, [none, none]),
+            (Set::Zapper, [none, gun]),
+            (Set::Vaus, [none, vaus]),
+            (Set::PowerPad, [none, DeviceInput::PowerPad(0x0F0)]),
+            (Set::SnesMouse, [none, mouse]),
+            (
+                Set::FamilyKeyboard,
+                [none, DeviceInput::FamilyKeyboard([3; 9])],
+            ),
+            (
+                Set::FamilyTrainer,
+                [none, DeviceInput::FamilyTrainer(0x0F0)],
+            ),
+            (
+                Set::SuborKeyboard,
+                [none, DeviceInput::SuborKeyboard([3; 9])],
+            ),
+            (
+                Set::KonamiHyperShot,
+                [none, DeviceInput::KonamiHyperShot(5)],
+            ),
+            (
+                Set::BandaiHyperShot,
+                [none, DeviceInput::BandaiHyperShot(6)],
+            ),
+            (Set::HoriTrack, [none, track]),
+            (
+                Set::NetworkController,
+                [DeviceInput::NetworkController(keys), none],
+            ),
+        ] {
+            inputs.expansion = setting;
+            assert_eq!(held_devices(&nes, &inputs), held, "{setting:?}");
+        }
+    }
+
+    /// A script's `setInput` stands in the place of the pads for one frame, and it is the
+    /// same way in after a movie.
+    #[cfg(feature = "scripting")]
+    #[test]
+    fn a_scripts_buttons_are_held_for_one_live_frame() {
+        let mut core = EmuCore::new();
+        core.set_nes(Nes::from_rom(&synth_nrom()).unwrap());
+        let mut inputs = quiet_inputs();
+        inputs.buttons = [Buttons::A, Buttons::A, Buttons::empty(), Buttons::empty()];
+        let held = |core: &EmuCore| {
+            let input = rustynes_core::FrameInput::held_on(core.nes.as_ref().unwrap());
+            (input.p1, input.p2)
+        };
+        core.script_input_override = [Some(Buttons::B.bits()), None];
+        core.latch(&inputs);
+        assert_eq!(held(&core), (Buttons::B, Buttons::A));
+        core.latch(&inputs);
+        assert_eq!(held(&core), (Buttons::A, Buttons::A));
+        // A movie of no frames: the first is live at once.
+        let EmuCore { nes, movie, .. } = &mut core;
+        let nes = nes.as_mut().unwrap();
+        let empty = rustynes_core::MovieRecorder::power_on(nes).finish();
+        movie.start_playback(nes, empty).unwrap();
+        core.script_input_override = [None, Some(Buttons::B.bits())];
+        core.latch(&inputs);
+        core.produce_one_frame(&inputs, &mut no_sinks());
+        assert!(!core.movie.is_playing());
+        assert_eq!(held(&core), (Buttons::A, Buttons::B));
+    }
+
+    /// With the cabinet's gun in the place of the right stick the buttons are on `$4017`, and
+    /// player 1's pad presses them as well as player 2's: one player has both. What is
+    /// recorded is what the console read, so the movie plays the same without this rule.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn one_player_has_the_cabinets_buttons_beside_the_gun() {
+        let rom = include_bytes!("../../../tests/roms/vs/gun.nes");
+        let held =
+            |core: &EmuCore| rustynes_core::FrameInput::held_on(core.nes.as_ref().unwrap()).p2;
+        let mut inputs = quiet_inputs();
+        inputs.buttons[0] = Buttons::A;
+        inputs.buttons[1] = Buttons::START;
+        for (asks, both) in [(7, Buttons::A | Buttons::START), (0, Buttons::START)] {
+            let mut rom = rom.to_vec();
+            rom[15] = asks;
+            let mut core = EmuCore::new();
+            core.set_nes(Nes::from_rom(&rom).unwrap());
+            core.latch(&inputs);
+            assert_eq!(held(&core), both, "device {asks}");
+            let EmuCore { nes, movie, .. } = &mut core;
+            movie.start_recording_power_on(nes.as_mut().unwrap(), false);
+            for _ in 0..12 {
+                core.latch(&inputs);
+                core.produce_one_frame(&inputs, &mut no_sinks());
+            }
+            // `$600F` is the button A that the ROM read on `$4017`.
+            let read = core.nes.as_mut().unwrap().cpu_bus_peek(0x600F);
+            assert_eq!(read, u8::from(asks == 7));
+            let movie = core.movie.finish_recording().unwrap();
+            assert_eq!(movie.frames.last().unwrap().p2, both);
+            let mut alone = Nes::from_rom(&rom).unwrap();
+            movie.seek_to_start(&mut alone).unwrap();
+            let mut player = rustynes_core::MoviePlayer::new(&movie);
+            while player.apply_next(&mut alone) {
+                alone.run_frame();
+            }
+            assert_eq!(alone.cpu_bus_peek(0x600F), read, "replayed");
+        }
+    }
+
+    /// The pads are cleaned of opposite directions one by one, and two clean ones joined can
+    /// hold them again (seventh review on #871). The option that allows them does so here too,
+    /// and a script's buttons are its own.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn the_two_pads_beside_the_gun_cannot_hold_opposite_directions() {
+        let rom = include_bytes!("../../../tests/roms/vs/gun.nes");
+        let mut nes = Nes::from_rom(rom).unwrap();
+        let (up, down) = (Buttons::UP | Buttons::A, Buttons::DOWN | Buttons::LEFT);
+        let (all, clean) = (up | down, Buttons::A | Buttons::LEFT);
+        let mut inputs = quiet_inputs();
+        for (pads, allowed, script, read) in [
+            ([up, down], false, [None; 2], clean),
+            ([up, down], true, [None; 2], all),
+            ([up, Buttons::empty()], false, [None; 2], up),
+            ([down, up], false, [Some(up.bits()), Some(down.bits())], all),
+            ([up, up], false, [None, Some(down.bits())], all),
+        ] {
+            inputs.buttons[..2].copy_from_slice(&pads);
+            inputs.opposing_directions = allowed;
+            hold_live_input(&mut nes, &inputs, script);
+            let held = rustynes_core::FrameInput::held_on(&nes).p2;
+            assert_eq!(held, read, "{pads:?}, allowed {allowed}, {script:?}");
+        }
+    }
+
+    /// Hardcore ends a movie before the frame, which is the player's then: with the devices
+    /// of the setting, as after a movie that ends by itself (sixth review on #871).
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn the_frame_in_which_hardcore_ends_a_movie_is_the_players() {
+        let mut core = EmuCore::new();
+        core.set_nes(Nes::from_rom(&synth_nrom()).unwrap());
+        let EmuCore { nes, movie, .. } = &mut core;
+        let nes = nes.as_mut().unwrap();
+        let mut playing = rustynes_core::MovieRecorder::power_on(nes).finish();
+        playing.frames = vec![rustynes_core::FrameInput::new(Buttons::B, Buttons::B); 9];
+        movie.start_playback(nes, playing).unwrap();
+        let mut inputs = quiet_inputs();
+        inputs.expansion = ExpansionDevice::Vaus;
+        inputs.buttons[0] = Buttons::A;
+        inputs.hardcore_blocked = true;
+        core.latch(&inputs);
+        core.produce_one_frame(&inputs, &mut no_sinks());
+        assert!(!core.movie.is_playing());
+        let nes = core.nes.as_ref().unwrap();
+        assert!(matches!(
+            DeviceInput::capture(nes.expansion_device(1)),
+            DeviceInput::Vaus { .. }
+        ));
+        let held = rustynes_core::FrameInput::held_on(nes);
+        assert_eq!((held.p1, held.p2), (Buttons::A, Buttons::empty()));
+    }
+
+    /// The one rule of what is plugged in (fifth review on #871): on the first live frame
+    /// after a state, a movie's end, a reset or a change of the setting, both ports of every
+    /// console hold what the setting gives a console that was just opened. Whole: every
+    /// device that can be left over, on either port or both, under every setting, on a home
+    /// console, a Vs. System with and without a gun in its header, and two consoles.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[allow(clippy::too_many_lines)] // one table, with what makes its cells
+    #[test]
+    fn the_first_live_frame_has_what_the_setting_says() {
+        use ExpansionDevice as Set;
+        use rustynes_core::{ExtraInput, FrameInput, InputDevice, MovieRecorder, VsDualSystem};
+        type Ports = [Option<InputDevice>; 2];
+        let settings = [
+            Set::None,
+            Set::Zapper,
+            Set::Vaus,
+            Set::PowerPad,
+            Set::SnesMouse,
+            Set::FamilyKeyboard,
+            Set::FamilyTrainer,
+            Set::SuborKeyboard,
+            Set::KonamiHyperShot,
+            Set::BandaiHyperShot,
+            Set::HoriTrack,
+            Set::NetworkController,
+        ];
+        let gun = include_bytes!("../../../tests/roms/vs/gun.nes");
+        let vs = |kind: u8, device: u8| {
+            let mut rom = gun.to_vec();
+            (rom[13], rom[15]) = (rom[13] | kind << 4, device);
+            rom
+        };
+        let consoles = [
+            ("home", synth_nrom()),
+            ("Vs.", vs(0, 0)),
+            ("Vs. with a gun", vs(0, 7)),
+            ("two consoles", vs(5, 7)),
+        ];
+        let plug = |nes: &mut Nes, ports: Ports| {
+            for (port, device) in ports.into_iter().enumerate() {
+                nes.set_expansion_device(port, device);
+            }
+        };
+        let open = |rom: &[u8], two: bool| {
+            let mut core = EmuCore::new();
+            if two {
+                core.set_dual(Box::new(VsDualSystem::from_rom(rom).unwrap()));
+            } else {
+                core.set_nes(Nes::from_rom(rom).unwrap());
+            }
+            core
+        };
+        // Both consoles' ports; of one console its own twice.
+        let held = |core: &EmuCore| match (&core.dual, &core.nes) {
+            (Some(dual), _) => [dual.main(), dual.sub()].map(|n| ExtraInput::capture(n).devices),
+            (_, Some(nes)) => [ExtraInput::capture(nes).devices; 2],
+            _ => unreachable!(),
+        };
+        let devices = every_device();
+        let mut wrong = std::collections::BTreeMap::<String, Vec<String>>::new();
+        let mut cells = 0;
+        for (console, rom) in &consoles {
+            let two = *console == "two consoles";
+            for setting in settings {
+                let mut inputs = quiet_inputs();
+                inputs.expansion = setting;
+                let mut fresh = open(rom, two);
+                fresh.latch(&inputs);
+                let wanted = held(&fresh);
+                let mut core = open(rom, two);
+                let bare = match (&core.dual, &core.nes) {
+                    (Some(dual), _) => dual.snapshot(),
+                    (_, Some(nes)) => nes.snapshot(),
+                    _ => unreachable!(),
+                };
+                let movie =
+                    (!two).then(|| MovieRecorder::power_on(core.nes.as_ref().unwrap()).finish());
+                for first in &devices {
+                    for second in &devices {
+                        let left = [*first, *second];
+                        for event in ["state", "movie", "reset", "setting"] {
+                            if two && event == "movie" {
+                                continue; // a cabinet plays none
+                            }
+                            if let Some(dual) = core.dual.as_mut() {
+                                dual.restore(&bare).unwrap();
+                                plug(dual.main_mut(), left);
+                                plug(dual.sub_mut(), left);
+                                match event {
+                                    "state" => {
+                                        let state = dual.snapshot();
+                                        plug(dual.main_mut(), [None; 2]);
+                                        plug(dual.sub_mut(), [None; 2]);
+                                        dual.restore(&state).unwrap();
+                                    }
+                                    "reset" => {
+                                        dual.main_mut().reset();
+                                        dual.sub_mut().reset();
+                                    }
+                                    _ => {}
+                                }
+                                core.latch(&inputs);
+                            } else {
+                                let EmuCore { nes, movie: ui, .. } = &mut core;
+                                let nes = nes.as_mut().unwrap();
+                                nes.restore(&bare).unwrap();
+                                plug(nes, left);
+                                match event {
+                                    "state" => {
+                                        let state = nes.snapshot();
+                                        plug(nes, [None; 2]);
+                                        nes.restore(&state).unwrap();
+                                    }
+                                    "reset" => nes.reset(),
+                                    "movie" => {
+                                        let mut movie = movie.clone().unwrap();
+                                        let mut input = FrameInput::default();
+                                        input.extra = Some(ExtraInput::capture(nes));
+                                        movie.frames = vec![input];
+                                        ui.start_playback(nes, movie).unwrap();
+                                    }
+                                    _ => {}
+                                }
+                                core.latch(&inputs);
+                                if event == "movie" {
+                                    for _ in 0..2 {
+                                        core.produce_one_frame(&inputs, &mut no_sinks());
+                                    }
+                                    assert!(!core.movie.is_playing());
+                                }
+                            }
+                            cells += 1;
+                            if held(&core) != wanted {
+                                let name = |d: &Option<InputDevice>| {
+                                    let d = format!("{d:?}");
+                                    if d.contains("vs: Some") {
+                                        return "VsGun".to_owned();
+                                    }
+                                    let d = d.trim_start_matches("Some(");
+                                    d.split('(').next().unwrap().to_owned()
+                                };
+                                wrong
+                                    .entry(format!("{console} / {event} / {setting:?}"))
+                                    .or_default()
+                                    .push(format!("{}+{}", name(first), name(second)));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert_eq!(cells, 12 * 13 * 13 * (3 * 4 + 3), "the whole table");
+        let red: usize = wrong.values().map(Vec::len).sum();
+        for (row, left) in &wrong {
+            eprintln!(
+                "{row}: {} {}",
+                left.len(),
+                left.iter().take(4).cloned().collect::<Vec<_>>().join(" ")
+            );
+        }
+        assert_eq!(red, 0, "of {cells} cells");
+    }
+
     /// v1.7.0 "Forge" Workstream A1 — default-quiet [`FrameInputs`] for a
     /// produce-path test (no input, no rewind, not hardcore-blocked).
     #[cfg(not(target_arch = "wasm32"))]
-    fn quiet_inputs() -> FrameInputs {
-        FrameInputs {
-            buttons: [Buttons::empty(); 4],
-            four_score: false,
-            microphone: false,
-            rewind_held: false,
-            hardcore_blocked: false,
-            run_ahead: 0,
-            expansion: ExpansionDevice::None,
-            mouse_nes: (u16::MAX, u16::MAX),
-            mouse_pressed: false,
-            turbo_mask: Buttons::empty(),
-            turbo_period: 1,
-            power_pad: 0,
-            mouse_delta: (0, 0),
-            mouse_right: false,
-            mouse_sensitivity: 0,
-            family_keyboard: [0; 9],
-            konami_hyper_shot: 0,
-            bandai_hyper_shot: 0,
-            network_keys: 0,
-        }
+    const fn quiet_inputs() -> FrameInputs {
+        FrameInputs::at_rest(ExpansionDevice::None)
     }
 
     /// v3.8.2 (S4.2) — a frame the debugger stops is never the base of hidden
@@ -5207,6 +5642,40 @@ pub(crate) mod tests {
                 false
             });
             assert_eq!(seen, 6);
+        }
+    }
+
+    /// The same when a movie ends in the middle of the turn: its own frames do not move the
+    /// mouse, the player's first does, and the rest do not (sixth review on #871).
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn the_mouse_moves_once_after_a_movie_in_a_turn_that_catches_up() {
+        for frames in 1..=3_u32 {
+            let mut core = EmuCore::new();
+            core.set_nes(Nes::from_rom(&synth_nrom()).unwrap());
+            let EmuCore { nes, movie, .. } = &mut core;
+            let nes = nes.as_mut().unwrap();
+            let mut playing = rustynes_core::MovieRecorder::power_on(nes).finish();
+            playing.frames = vec![rustynes_core::FrameInput::default()];
+            movie.start_playback(nes, playing).unwrap();
+            let mut inputs = quiet_inputs();
+            inputs.expansion = ExpansionDevice::SnesMouse;
+            inputs.mouse_delta = (9, -4);
+            core.latch(&inputs);
+            let next = Instant::now();
+            let now = next + core.frame_duration * (frames - 1);
+            core.produce_due_frames(now, next, &inputs, &mut no_sinks());
+            let device = DeviceInput::capture(core.nes.as_ref().unwrap().expansion_device(1));
+            let moved = match device {
+                DeviceInput::None => None,
+                DeviceInput::SnesMouse { dx, .. } => Some(dx),
+                other => panic!("{other:?}"),
+            };
+            assert_eq!(
+                moved,
+                [None, Some(9), Some(0)][frames as usize - 1],
+                "{frames}"
+            );
         }
     }
 
