@@ -176,6 +176,17 @@ measures the size at load is taken into the buffer `retro_serialize` reuses,
 with that headroom reserved for a single console, so no serialize reallocates it (v2.9.2 audit
 AUD-17; `no_serialize_reallocates_the_buffer_sized_at_load`).
 
+**Room for a flash chip (v3.8.4).** GTROM (111), a flashable UNROM 512 (30)
+and 4MROM (595) save by rewriting their PRG flash, and their state has each 4 KiB sector that differs from
+the image. None does at load, so until v3.8.4 the size had room for none: once the game had saved, or a `.srm`
+with a save had been loaded, `retro_serialize` failed, and with it save states, rewind and run-ahead. The
+size has room for the whole chip now (`flash_room`), up to 512 KiB, zeros for the most part.
+`the_state_of_every_board_fits_whatever_was_written` changes all of the save on every board that the core
+builds. Older states are shorter. `retro_unserialize` is told how long the state is, and one of the old length
+loads; so does one that is filled up with zeros to the new size.
+What it costs run-ahead on a 512 KiB chip, measured on a release build through the C ABI (medians of 2,000
+calls, on a busy machine): 0.04 ms to make a state and 0.09 ms to load one, against 0.03 and 0.08 before.
+
 **The options record (v3.6.0, `T-LIBRETRO-EMU-OPTIONS`).** The last 16 bytes
 of every state the core writes record the options that change what the
 console does (`options::OptionValues::trailer`):
