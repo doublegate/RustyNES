@@ -199,7 +199,7 @@ fn a_cabinet_of_two_consoles_has_no_gun() {
     for chosen in [ExpansionDevice::None, ExpansionDevice::Zapper] {
         let (app, _dir) = opened(5, chosen);
         assert!(
-            said(&app).contains(crate::t!(StatusVsGunMissing)),
+            said(&app).contains(crate::t!(StatusVsGunTwoConsoles)),
             "{}",
             said(&app)
         );

@@ -2496,7 +2496,12 @@ impl Nes {
         trigger: bool,
         new: fn() -> crate::input_device::ZapperState,
     ) {
-        let gun = new();
+        let mut gun = new();
+        if let Some(register) = &mut gun.vs {
+            // It is the pad's register from here on, and the strobe may be high: then the
+            // gun's signals are taken as it falls.
+            register.strobe = self.bus.controllers[port].strobe;
+        }
         if !matches!(
             self.bus.expansion_device(port),
             Some(InputDevice::Zapper(z)) if z.is_vs() == gun.is_vs()
@@ -2530,7 +2535,8 @@ impl Nes {
     /// gets the values in `held` ([`DeviceInput::apply`]).
     ///
     /// A light gun is the one this console takes: in a Vs. System the cabinet's own, on
-    /// `$4016` whichever port holds it, in the place of the right stick, and only one. There
+    /// `$4016` whichever port holds it, in the place of the right stick and of whatever else
+    /// is held there, and only one. There
     /// [`DeviceInput::Zapper`] and [`DeviceInput::VsZapper`] mean the same, and elsewhere the
     /// NES Zapper on the port that holds it.
     ///

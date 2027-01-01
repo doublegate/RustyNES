@@ -3491,6 +3491,45 @@ fn a_vs_gun_game_is_played_through_the_frontends_light_gun() {
     unload();
 }
 
+/// v3.8.4 (sixth review on #871): a state that is loaded and taken again at once is the same
+/// bytes, with the gun aimed and its trigger pulled: run-ahead and netplay compare them. In a
+/// Vs. System and on a home console, with the gun on either port.
+#[test]
+fn a_state_taken_while_shooting_comes_back_as_it_was() {
+    static GUN: &[u8] = include_bytes!("../../../tests/roms/vs/gun.nes");
+    static HOME: &[u8] = include_bytes!("../../../tests/roms/nestest/nestest.nes");
+    let _frontend = frontend();
+    for rom in [GUN, HOME] {
+        for gun in 0..2 {
+            set_port(gun, RETRO_DEVICE_LIGHTGUN);
+            set_port(1 - gun, RETRO_DEVICE_JOYPAD);
+            assert!(load(rom, true));
+            TRIGGER.store(true, SeqCst);
+            for _ in 0..3 {
+                run_frame();
+            }
+            let mut taken = vec![0_u8; serialize_size()];
+            assert!(serialize(&mut taken));
+            TRIGGER.store(false, SeqCst);
+            run_frame();
+            let mut other = vec![0_u8; serialize_size()];
+            assert!(serialize(&mut other));
+            assert!(other != taken);
+            assert!(unserialize(&taken));
+            let mut again = vec![0_u8; serialize_size()];
+            assert!(serialize(&mut again));
+            assert!(again == taken, "gun on port {gun}");
+            // A port that has nothing to do with it does not touch it either.
+            set_port(3, RETRO_DEVICE_JOYPAD);
+            assert!(serialize(&mut again));
+            assert!(again == taken, "gun on port {gun}, port 4 set");
+            unload();
+        }
+        set_port(0, RETRO_DEVICE_JOYPAD);
+        set_port(1, RETRO_DEVICE_JOYPAD);
+    }
+}
+
 /// v3.8.4: a cabinet of two consoles says with its first frame that the game is played with a
 /// gun it does not have, whatever the ports are, and a game unloaded before it ran leaves
 /// nothing for the next one to say.

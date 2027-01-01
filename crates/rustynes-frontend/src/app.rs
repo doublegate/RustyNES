@@ -779,14 +779,15 @@ pub(crate) fn vs_notice(
         .vs_protection_notice()
         .map(|_| crate::t!(StatusVsProtectionMissing).to_owned());
     let gun = nes.wants_vs_zapper().then(|| {
+        if two_consoles {
+            return crate::t!(StatusVsGunTwoConsoles).to_owned();
+        }
         #[cfg(not(target_arch = "wasm32"))]
-        if !two_consoles
-            && crate::emu::device_for(chosen, nes) == crate::config::ExpansionDevice::Zapper
-        {
+        if crate::emu::device_for(chosen, nes) == crate::config::ExpansionDevice::Zapper {
             return crate::t!(StatusVsGunConnected).to_owned();
         }
         #[cfg(target_arch = "wasm32")]
-        let _ = (chosen, two_consoles);
+        let _ = chosen;
         crate::t!(StatusVsGunMissing).to_owned()
     });
     match (protection, gun) {

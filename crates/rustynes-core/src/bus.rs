@@ -8011,6 +8011,28 @@ mod vs_ram_tests {
         (old, body)
     }
 
+    /// v3.8.4 (sixth review on #871): a gun that is connected while the strobe is high takes
+    /// its signals as the strobe falls, as the pad it replaces does. One that is there
+    /// already keeps what it has.
+    #[test]
+    fn a_gun_connected_under_a_high_strobe_reports_as_it_falls() {
+        let rom = include_bytes!("../../../tests/roms/vs/gun.nes");
+        let mut nes = crate::Nes::from_rom(rom).unwrap();
+        nes.bus_mut().commit_controller_strobe(1);
+        nes.set_light_gun(u16::MAX, u16::MAX, true);
+        nes.bus_mut().commit_controller_strobe(0);
+        let report = |nes: &mut crate::Nes| {
+            let Some(crate::InputDevice::Zapper(gun)) = *nes.expansion_device(0) else {
+                panic!("the gun");
+            };
+            gun.vs.unwrap().shift
+        };
+        assert_eq!(report(&mut nes), 0b1001_0000, "cable and trigger, no light");
+        // The aim alone is new; the report goes on.
+        nes.set_light_gun(1, 1, false);
+        assert_eq!(report(&mut nes), 0b1001_0000);
+    }
+
     #[test]
     fn every_vs_image_has_two_kib_mirrored() {
         for mapper in VS_MAPPERS {

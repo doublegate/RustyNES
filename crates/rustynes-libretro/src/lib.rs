@@ -1304,20 +1304,32 @@ impl RustyNesLibretro {
     /// and pads on the others. Each frame does it with the guns' aim; this is for a port
     /// that changes and a state that is loaded, before the frontend can take the next state,
     /// for whose size a device more would count (v3.8.4). Two consoles have pads alone.
+    ///
+    /// A gun that is rightly there keeps its aim and its trigger, so that a state that is
+    /// loaded and taken again is the same bytes: run-ahead and netplay compare them.
     fn hold_ports(&mut self) {
         let guns = self.lightgun_ports();
         if let Some(nes) = self.nes.as_mut() {
-            nes.hold_devices([0, 1].map(|port| {
-                if guns[port] {
-                    DeviceInput::Zapper {
+            let aimed = |port: usize| {
+                // A cabinet's one gun is on port 1, whichever port holds it.
+                let at = if nes.is_vs_system() { 0 } else { port };
+                match DeviceInput::capture(nes.expansion_device(at)) {
+                    gun @ (DeviceInput::Zapper { .. } | DeviceInput::VsZapper { .. }) => gun,
+                    _ => DeviceInput::Zapper {
                         x: u16::MAX,
                         y: u16::MAX,
                         trigger: false,
-                    }
+                    },
+                }
+            };
+            let held = [0, 1].map(|port| {
+                if guns[port] {
+                    aimed(port)
                 } else {
                     DeviceInput::None
                 }
-            }));
+            });
+            nes.hold_devices(held);
         }
         if let Some(dual) = self.dual.as_mut() {
             dual.hold_devices([DeviceInput::None; 4]);

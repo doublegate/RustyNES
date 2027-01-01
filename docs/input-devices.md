@@ -229,6 +229,8 @@ NES Zapper on port 2 elsewhere. `Nes::wants_vs_zapper()` is true where the heade
   only one, elsewhere the NES Zapper on the port that holds it. While a movie plays, the devices
   are its own: one without any, as an imported one, plays with pads though the header asks for
   the gun. The player's come back with the first frame after it.
+- **The buttons** are on `$4017` while the gun is connected, so the pads of players 1 and 2 both
+  press them, on the desktop and in RetroArch. A movie records what the console read.
 - **Two consoles** (`DualSystem`) have pads alone on every host yet. Of a game whose header asks
   for the gun the player is told so.
 

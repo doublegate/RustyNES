@@ -513,6 +513,8 @@ fn start_raf_loop(canvas: &HtmlCanvasElement) -> Result<(), JsValue> {
                 if let Some(p) = ports.get_mut(touch_port) {
                     *p |= touch_buttons;
                 }
+                // Two consoles have pads alone here; a state may have brought more (v3.8.4).
+                dual.hold_devices([DeviceInput::None; 4]);
                 let (img, w, h) = emu.cabinet.step(dual, ports);
                 if let Ok(image) =
                     ImageData::new_with_u8_clamped_array_and_sh(wasm_bindgen::Clamped(img), w, h)

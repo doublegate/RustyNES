@@ -822,6 +822,16 @@ fn hold_live_input(nes: &mut Nes, inputs: &FrameInputs, script: ScriptInput) {
         }
     }
     nes.hold_devices(held_devices(nes, inputs));
+    // v3.8.4: the cabinet's gun is in the place of the right stick, so the buttons are the
+    // left one's, on `$4017`. Player 1's pad has nothing to do there and presses them too,
+    // as in RetroArch: one player has the gun and the buttons.
+    if matches!(
+        DeviceInput::capture(nes.expansion_device(0)),
+        DeviceInput::VsZapper { .. }
+    ) {
+        let held = rustynes_core::FrameInput::held_on(nes);
+        nes.set_buttons(1, held.p1 | held.p2);
+    }
 }
 
 /// What a script's `setInput` put in the place of the pads of ports 1 and 2.
@@ -2785,11 +2795,14 @@ impl EmuCore {
         //
         // The raw RAM cheats and the debugger pokes are refused after the
         // frame below, and rewind just after this block.
-        if crate::session_policy::hardcore::refuses(
-            crate::session_policy::hardcore::Feature::MoviePlayback,
-            hardcore_blocked,
-        ) && self.movie.is_playing()
-        {
+        // v3.8.4: a movie that ends in here leaves this frame to the player, whose input was
+        // not latched while it played.
+        let mut movie_over = self.movie.is_playing()
+            && crate::session_policy::hardcore::refuses(
+                crate::session_policy::hardcore::Feature::MoviePlayback,
+                hardcore_blocked,
+            );
+        if movie_over {
             self.movie.stop_playback(Some(nes));
         }
         // v3.8.0 — a ghost is a recording being played beside the game, and a
@@ -2917,14 +2930,15 @@ impl EmuCore {
                 self.movie.hold_options(nes);
             } else if !self.movie.before_frame(nes) {
                 self.movie.stop_playback(Some(nes));
-                // The frame that runs now is the player's. What was latched for this turn
-                // may be several frames old, and the movie's over it.
+                movie_over = true;
+                eprintln!("rustynes: movie playback finished");
+            }
+            if movie_over {
                 #[cfg(feature = "scripting")]
                 let script = core::mem::take(&mut self.script_input_override);
                 #[cfg(not(feature = "scripting"))]
                 let script = ScriptInput::default();
                 hold_live_input(nes, inputs, script);
-                eprintln!("rustynes: movie playback finished");
             }
             // v3.4.0 (`T-RA-HARDCORE`) — hardcore runs the frame without Game
             // Genie codes, whatever put them in the core: a cheat file, a
@@ -3532,7 +3546,9 @@ impl EmuCore {
         while target <= now && produced < MAX_CATCHUP_FRAMES {
             let t0 = Instant::now();
             #[cfg(not(target_arch = "wasm32"))]
-            if produced == 1 {
+            if produced > 0 {
+                // Before each and not the second alone: a movie that ends in between puts
+                // in what is held, motion and all (v3.8.4).
                 self.still_pointer(inputs);
             }
             fx.merge(self.produce_one_frame(inputs, sinks));
@@ -4947,6 +4963,73 @@ pub(crate) mod tests {
         assert_eq!(held(&core), (Buttons::A, Buttons::B));
     }
 
+    /// With the cabinet's gun in the place of the right stick the buttons are on `$4017`, and
+    /// player 1's pad presses them as well as player 2's: one player has both. What is
+    /// recorded is what the console read, so the movie plays the same without this rule.
+    #[test]
+    fn one_player_has_the_cabinets_buttons_beside_the_gun() {
+        let rom = include_bytes!("../../../tests/roms/vs/gun.nes");
+        let held =
+            |core: &EmuCore| rustynes_core::FrameInput::held_on(core.nes.as_ref().unwrap()).p2;
+        let mut inputs = quiet_inputs();
+        inputs.buttons[0] = Buttons::A;
+        inputs.buttons[1] = Buttons::START;
+        for (asks, both) in [(7, Buttons::A | Buttons::START), (0, Buttons::START)] {
+            let mut rom = rom.to_vec();
+            rom[15] = asks;
+            let mut core = EmuCore::new();
+            core.set_nes(Nes::from_rom(&rom).unwrap());
+            core.latch(&inputs);
+            assert_eq!(held(&core), both, "device {asks}");
+            let EmuCore { nes, movie, .. } = &mut core;
+            movie.start_recording_power_on(nes.as_mut().unwrap(), false);
+            for _ in 0..12 {
+                core.latch(&inputs);
+                core.produce_one_frame(&inputs, &mut no_sinks());
+            }
+            // `$600F` is the button A that the ROM read on `$4017`.
+            let read = core.nes.as_mut().unwrap().cpu_bus_peek(0x600F);
+            assert_eq!(read, u8::from(asks == 7));
+            let movie = core.movie.finish_recording().unwrap();
+            assert_eq!(movie.frames.last().unwrap().p2, both);
+            let mut alone = Nes::from_rom(&rom).unwrap();
+            movie.seek_to_start(&mut alone).unwrap();
+            let mut player = rustynes_core::MoviePlayer::new(&movie);
+            while player.apply_next(&mut alone) {
+                alone.run_frame();
+            }
+            assert_eq!(alone.cpu_bus_peek(0x600F), read, "replayed");
+        }
+    }
+
+    /// Hardcore ends a movie before the frame, which is the player's then: with the devices
+    /// of the setting, as after a movie that ends by itself (sixth review on #871).
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn the_frame_in_which_hardcore_ends_a_movie_is_the_players() {
+        let mut core = EmuCore::new();
+        core.set_nes(Nes::from_rom(&synth_nrom()).unwrap());
+        let EmuCore { nes, movie, .. } = &mut core;
+        let nes = nes.as_mut().unwrap();
+        let mut playing = rustynes_core::MovieRecorder::power_on(nes).finish();
+        playing.frames = vec![rustynes_core::FrameInput::new(Buttons::B, Buttons::B); 9];
+        movie.start_playback(nes, playing).unwrap();
+        let mut inputs = quiet_inputs();
+        inputs.expansion = ExpansionDevice::Vaus;
+        inputs.buttons[0] = Buttons::A;
+        inputs.hardcore_blocked = true;
+        core.latch(&inputs);
+        core.produce_one_frame(&inputs, &mut no_sinks());
+        assert!(!core.movie.is_playing());
+        let nes = core.nes.as_ref().unwrap();
+        assert!(matches!(
+            DeviceInput::capture(nes.expansion_device(1)),
+            DeviceInput::Vaus { .. }
+        ));
+        let held = rustynes_core::FrameInput::held_on(nes);
+        assert_eq!((held.p1, held.p2), (Buttons::A, Buttons::empty()));
+    }
+
     /// The one rule of what is plugged in (fifth review on #871): on the first live frame
     /// after a state, a movie's end, a reset or a change of the setting, both ports of every
     /// console hold what the setting gives a console that was just opened. Whole: every
@@ -5488,6 +5571,40 @@ pub(crate) mod tests {
                 false
             });
             assert_eq!(seen, 6);
+        }
+    }
+
+    /// The same when a movie ends in the middle of the turn: its own frames do not move the
+    /// mouse, the player's first does, and the rest do not (sixth review on #871).
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn the_mouse_moves_once_after_a_movie_in_a_turn_that_catches_up() {
+        for frames in 1..=3_u32 {
+            let mut core = EmuCore::new();
+            core.set_nes(Nes::from_rom(&synth_nrom()).unwrap());
+            let EmuCore { nes, movie, .. } = &mut core;
+            let nes = nes.as_mut().unwrap();
+            let mut playing = rustynes_core::MovieRecorder::power_on(nes).finish();
+            playing.frames = vec![rustynes_core::FrameInput::default()];
+            movie.start_playback(nes, playing).unwrap();
+            let mut inputs = quiet_inputs();
+            inputs.expansion = ExpansionDevice::SnesMouse;
+            inputs.mouse_delta = (9, -4);
+            core.latch(&inputs);
+            let next = Instant::now();
+            let now = next + core.frame_duration * (frames - 1);
+            core.produce_due_frames(now, next, &inputs, &mut no_sinks());
+            let device = DeviceInput::capture(core.nes.as_ref().unwrap().expansion_device(1));
+            let moved = match device {
+                DeviceInput::None => None,
+                DeviceInput::SnesMouse { dx, .. } => Some(dx),
+                other => panic!("{other:?}"),
+            };
+            assert_eq!(
+                moved,
+                [None, Some(9), Some(0)][frames as usize - 1],
+                "{frames}"
+            );
         }
     }
 
