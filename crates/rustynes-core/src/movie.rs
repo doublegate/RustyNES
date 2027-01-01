@@ -2444,7 +2444,7 @@ mod tests {
             // The PPU's clock over the dots of a picture; NTSC leaves half a dot out.
             let (hz, dots) = match region {
                 Region::Ntsc => (5_369_318.0, 89_341.5),
-                _ => (5_320_342.5, 106_392.0),
+                Region::Pal | Region::Dendy => (5_320_342.5, 106_392.0),
             };
             let hours = f64::from(u32::try_from(MAX_IMPORTED_FRAMES).unwrap()) * dots / hz / 3600.0;
             let said = alloc::format!("{hours:.0} hours");

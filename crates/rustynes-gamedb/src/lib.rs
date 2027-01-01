@@ -611,7 +611,6 @@ pub fn apply_header_overrides(bytes: &mut [u8], entry: &GameDbEntry) -> bool {
             .filter(|&s| names_a_board && s <= MAX_SUBMAPPER),
         ..entry.clone()
     };
-    let was_ines1 = (bytes[7] & 0x0C) != 0x08;
     let past_ines1 = entry.mapper.is_some_and(|m| m > 0xFF);
     let mut changed = past_ines1 && make_nes2(bytes);
     let mut is_nes2 = (bytes[7] & 0x0C) == 0x08;
@@ -741,13 +740,6 @@ pub fn apply_header_overrides(bytes: &mut [u8], entry: &GameDbEntry) -> bool {
                 changed = true;
             }
         }
-    }
-
-    // The RAM sizes of a header made here are nominal. The one board that wants to know gets
-    // told (v3.8.4): an MMC5 then goes on taking a save of all its RAM.
-    let is_mmc5 = (bytes[6] >> 4, bytes[7] & 0xF0, bytes[8] & 0x0F) == (5, 0, 0);
-    if was_ines1 && (bytes[7] & 0x0C) == 0x08 && is_mmc5 && bytes[6] & 0x02 != 0 {
-        bytes[14] = (bytes[14] & 0x03) | rustynes_core::rustynes_mappers::RAM_UNSTATED_MARK;
     }
 
     changed
@@ -1542,8 +1534,7 @@ mod tests {
         }
     }
 
-    /// An iNES 1.0 header does not say how much RAM an MMC5 has, and a correction that writes it
-    /// as NES 2.0 does not know it either: the save of all 64 KiB loads as before, also after a
+    /// A correction writes an MMC5's iNES 1.0 header as NES 2.0, with 8 KiB of RAM: the save of all 64 KiB loads as before, also after a
     /// power cycle, which reads the image again (v3.8.4).
     #[test]
     fn a_corrected_mmc5_still_takes_a_save_of_all_its_ram() {
@@ -1569,17 +1560,6 @@ mod tests {
             assert!(nes.save_data() == save);
             assert!(nes.load_save_data(&save[..0x2000]));
         }
-        // A header that was NES 2.0 states its RAM, and goes on doing so.
-        let mut rom = ines1_rom(5, 2, 1);
-        (rom[6], rom[7], rom[10]) = (0x52, 0x08, 0x70);
-        correct(&mut rom, &region_entry(Region::Pal));
-        let mut nes = rustynes_core::Nes::from_rom(&rom).expect("parses");
-        assert!(!nes.load_save_data(&vec![0; 0x1_0000]));
-        // And no other board's header has anything new in it.
-        let mut rom = ines1_rom(1, 8, 0);
-        rom[6] |= 0x02;
-        correct(&mut rom, &region_entry(Region::Pal));
-        assert_eq!(rom[13..16], [0; 3]);
     }
 
     /// v2.9.8 (`CodeRabbit` on the review slice #580) — a mapper correction of 16

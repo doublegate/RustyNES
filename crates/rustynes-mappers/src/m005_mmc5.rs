@@ -719,8 +719,6 @@ pub struct Mmc5 {
     /// lives and where older save states put it; the pages behind, which a header
     /// under-declared, are their v5 tail.
     stated_ram: usize,
-    /// The header does not say how much of the RAM there is ([`Self::with_unstated_ram`]).
-    ram_unstated: bool,
     /// The save that was loaded has all of the RAM, so what is saved has too. Not in a save
     /// state: it is about the file, which a state neither shortens nor lengthens.
     saves_all: bool,
@@ -956,7 +954,6 @@ impl Mmc5 {
             chr_is_ram,
             prg_ram: vec![0u8; prg_ram_size.max(PRG_RAM_SUPERSET)].into_boxed_slice(),
             stated_ram: prg_ram_size,
-            ram_unstated: false,
             saves_all: false,
             vram: vec![0u8; 2 * NAMETABLE_SIZE].into_boxed_slice(),
             exram: [0u8; EXRAM_SIZE],
@@ -1098,16 +1095,6 @@ impl Mmc5 {
     fn prg_ram_offset(&self, bank: u8, off_8k: usize) -> usize {
         let total = self.prg_ram.len();
         (usize::from(bank & 0x07) * PRG_RAM_BANK + (off_8k & (PRG_RAM_BANK - 1))) % total.max(1)
-    }
-
-    /// Of an iNES 1.0 header, whose 8 KiB are only nominal (v3.8.4), corrected or not. A save of that length is
-    /// loaded and written as ever. One of all 64 KiB, bank 0 first, loads too, and then all of
-    /// it is saved: this project's `MiSTer` core writes one where the header cannot say, and a
-    /// shorter one in its place would lose seven banks.
-    #[must_use]
-    pub(crate) const fn with_unstated_ram(mut self, unstated: bool) -> Self {
-        self.ram_unstated = unstated;
-        self
     }
 
     /// Read a byte of the 64 KiB PRG-RAM space.
@@ -1550,8 +1537,12 @@ impl Mapper for Mmc5 {
         }
     }
 
+    /// What the header says, or all of the RAM, bank 0 first (v3.8.4): this project's `MiSTer`
+    /// core writes that where an iNES 1.0 header cannot say, and a shorter save in its place
+    /// would lose seven banks. Under every header, since headers are wrong about this board's
+    /// RAM, and get corrected, while the save file goes by the ROM without its header.
     fn accepts_save_len(&self, len: usize) -> bool {
-        len == self.battery_len() || (self.ram_unstated && len == self.prg_ram.len())
+        len == self.battery_len() || len == self.prg_ram.len()
     }
 
     /// The length of the file decides how long the save is from then on.
@@ -5026,8 +5017,8 @@ mod tests {
     }
 
     /// An iNES 1.0 header does not say how much RAM there is. The save of all of it, bank 0
-    /// first, loads then (the `MiSTer` core writes that), and is that long from then on; one of
-    /// 8 KiB stays 8 KiB. Where NES 2.0 says 8 KiB there is no other.
+    /// first, loads (the `MiSTer` core writes that), and is that long from then on; one of
+    /// 8 KiB stays 8 KiB.
     #[test]
     fn a_save_of_all_the_ram_stays_one() {
         let all: Vec<u8> = (0..0x1_0000usize).map(|i| (i >> 13) as u8 | 0xA0).collect();
@@ -5053,8 +5044,10 @@ mod tests {
             assert!(m.load_save_data(&all[..0x2000]) && !m.load_save_data(&all[..0x4000]));
             assert_eq!(m.save_data(), &all[..0x2000]);
         }
+        // And under a header that states 8 KiB.
         let mut m = battery_board(true);
-        assert!(!m.accepts_save_len(all.len()) && !m.load_save_data(&all));
+        assert_eq!(m.save_data().len(), 0x2000, "without a save");
+        assert!(m.load_save_data(&all) && m.save_data() == all);
         assert!(m.load_save_data(&all[..0x2000]) && m.save_data().len() == 0x2000);
     }
 

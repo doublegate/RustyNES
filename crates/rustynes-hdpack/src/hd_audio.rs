@@ -189,46 +189,51 @@ pub fn decode_ogg_to_mono(bytes: &[u8], out_rate: u32) -> Option<Vec<f32>> {
     decode_ogg_capped(bytes, out_rate, u64::MAX, MAX_SOURCE_SAMPLES)
 }
 
-/// Whether the Ogg pages from the start of `bytes` on are whole, and each stream in them has a
-/// page marked as its last. A file cut short, or damaged in a page's head, does not have it.
+/// What the pages of an Ogg file say: `None` if it is damaged, and else whether each stream in it
+/// has a page marked as its last. A file cut short does not have that; nor does one whose encoder
+/// marks none.
 ///
-/// Files may be chained, one stream behind the other, or have several side by side: a page that
-/// begins a stream opens it, and every one has to end (v3.8.4). A page of a stream that has not begun, or has ended, is no
-/// whole file, and neither is a stream that begins twice.
-fn has_its_last_page(bytes: &[u8]) -> bool {
+/// It is damaged if a page is not whole, or if something stands between the pages or behind them
+/// that is no padding and no tag ([`is_padding_or_tag`]). Files may be chained, one stream behind
+/// the other, or have several side by side: a page that begins a stream opens it (v3.8.4). A page
+/// of a stream that has not begun, or has ended, is damage, and so is a stream that begins twice.
+/// (Before the first page something may stand, which the decoder skips.)
+fn all_streams_end(bytes: &[u8]) -> Option<bool> {
     const HEAD: usize = 27;
     const BEGINS_STREAM: u8 = 0x02;
     const ENDS_STREAM: u8 = 0x04;
-    let mut rest = bytes;
+    let start = bytes.windows(4).position(|w| w == b"OggS")?;
+    let mut rest = &bytes[start..];
     // The serial numbers of the streams that have begun and not ended.
     let mut begun = std::collections::BTreeSet::new();
-    let mut any = false;
     while let Some(head) = rest.get(..HEAD).filter(|head| head.starts_with(b"OggS")) {
-        let Some(lacing) = rest.get(HEAD..HEAD + usize::from(head[26])) else {
-            return false;
-        };
+        let lacing = rest.get(HEAD..HEAD + usize::from(head[26]))?;
         let body: usize = lacing.iter().copied().map(usize::from).sum();
-        let Some(next) = rest.get(HEAD + lacing.len() + body..) else {
-            return false;
-        };
+        let next = rest.get(HEAD + lacing.len() + body..)?;
         let serial = [head[14], head[15], head[16], head[17]];
         if head[5] & BEGINS_STREAM != 0 {
             if !begun.insert(serial) {
-                return false;
+                return None;
             }
-            any = true;
         } else if !begun.contains(&serial) {
-            return false;
+            return None;
         }
         if head[5] & ENDS_STREAM != 0 {
             begun.remove(&serial);
         }
         rest = next;
     }
-    // Behind the end something may stand, but not the head of another page, cut off, were it
-    // after its first letter.
-    let cut_off = rest.starts_with(b"OggS") || (!rest.is_empty() && b"OggS".starts_with(rest));
-    any && begun.is_empty() && !cut_off
+    is_padding_or_tag(rest).then_some(begun.is_empty())
+}
+
+/// Whether what stands behind the last page of an Ogg file is nothing, zeros, or a tag that some
+/// tools append. Anything else is more of the file, damaged (v3.8.4): the decoder goes looking
+/// for the next page in it, and a chained track whose second stream has a broken head would play
+/// its first stream for the whole.
+fn is_padding_or_tag(rest: &[u8]) -> bool {
+    const TAGS: [&[u8]; 4] = [b"TAG", b"ID3", b"APETAGEX", b"LYRICSBEGIN"];
+    let tag = TAGS.iter().any(|tag| rest.starts_with(tag));
+    rest.iter().all(|&byte| byte == 0) || (tag && !rest.windows(4).any(|w| w == b"OggS"))
 }
 
 /// [`decode_ogg_to_mono`] with a ceiling of `max_out_samples` OUTPUT samples
@@ -270,15 +275,16 @@ fn decode_ogg_capped(
             Ok(Some(pck)) => pck,
             // The end of the file at the end of a page. Whether that page was the last cannot be
             // held against the file: not every encoder marks it, and a recorded stream has no
-            // mark, so such tracks have always played.
-            Ok(None) => break,
+            // mark, so such tracks have always played. But the decoder passes over what it
+            // cannot use without a word, a second stream whose first page is broken for one.
+            Ok(None) if all_streams_end(bytes).is_some() => break,
             // Bytes behind the last page, a tag some tools append: what was read is the track.
             Err(VorbisError::OggError(
                 OggReadError::NoCapturePatternFound | OggReadError::ReadError(_),
-            )) if has_its_last_page(bytes) => break,
+            )) if all_streams_end(bytes) == Some(true) => break,
             // Damaged inside. Until v3.8.4 the part before the damage was the track, and a
             // tune then looped a fragment of itself.
-            Err(_) => return None,
+            Ok(None) | Err(_) => return None,
         };
         if pck.is_empty() {
             continue;
@@ -733,6 +739,9 @@ mod tests {
         assert!(tracks[2].pcm.is_empty(), "over the cap");
     }
 
+    /// The beginning of a tag (`ID3v1`), which some tools append.
+    const TAG: &[u8] = b"TAGA title";
+
     /// An Ogg file with another serial number, as the streams of a chained one have: in the head
     /// of each page, and so with new checksums (polynomial `$04C1_1DB7`, not reflected).
     fn with_serial(file: &[u8], serial: u32) -> Vec<u8> {
@@ -772,12 +781,17 @@ mod tests {
         damaged.extend_from_slice(&SILENCE_1S_8K[last..]);
         *damaged.last_mut().expect("not empty") ^= 0x40;
         assert!(decode_ogg_to_mono(&damaged, 8_000).is_none());
-        let mut tagged = SILENCE_1S_8K.to_vec();
-        tagged.extend_from_slice(&[b'T'; 128]);
-        assert_eq!(
-            decode_ogg_to_mono(&tagged, 8_000).map(|t| t.len()),
-            Some(whole)
-        );
+        for (behind, plays) in [
+            (TAG, true),
+            (&[0; 300], true),
+            (b"APETAGEX\xD0\x07", true),
+            (b"XggS\0\x02", false),
+            (b"TAG OggS", false),
+        ] {
+            let tagged = [SILENCE_1S_8K, behind].concat();
+            let played = decode_ogg_to_mono(&tagged, 8_000).map(|t| t.len());
+            assert_eq!(played, plays.then_some(whole), "{behind:?}");
+        }
         // Two of the fixture's sound pages, so that there is one to lose: it is cut anywhere
         // in the last, or that one's head is damaged.
         // (Cut before it, it ends with a whole page like a stream that marks no last one.)
@@ -805,24 +819,34 @@ mod tests {
                 "{len}"
             );
         }
-        // A second stream without the page that begins it, and bytes behind it, which alone
-        // would do no harm. (Ending with a whole page, it is skipped by the decoder.)
+        // A second stream whose first page has lost its mark.
+        let mut broken = chained.clone();
+        broken[SILENCE_1S_8K.len()] = b'X';
+        assert!(decode_ogg_to_mono(&broken, 8_000).is_none());
+        // A second stream without the page that begins it, with a tag and without.
         let second = &chained[SILENCE_1S_8K.len()..];
         let begun = 27 + usize::from(second[26]) + usize::from(second[27]);
         assert!(second[begun..].starts_with(b"OggS"));
-        let unbegun = [SILENCE_1S_8K, &second[begun..], &[b'T'; 128]].concat();
+        let unbegun = [SILENCE_1S_8K, &second[begun..], TAG].concat();
         assert!(decode_ogg_to_mono(&unbegun, 8_000).is_none());
+        assert!(decode_ogg_to_mono(&unbegun[..unbegun.len() - TAG.len()], 8_000).is_none());
+        // What stands before the first page is skipped.
+        let led = [b"ID3\x03\0\0\0\0\0\x02ab", SILENCE_1S_8K].concat();
+        assert_eq!(
+            decode_ogg_to_mono(&led, 8_000).map(|t| t.len()),
+            Some(whole)
+        );
         // The same when the second has the first one's serial number, which is free again once
         // that has ended. (The decoder plays no two streams of one number: the format has a
         // number for each.)
-        let same = [SILENCE_1S_8K, SILENCE_1S_8K, &[b'T'; 128]].concat();
-        assert!(has_its_last_page(&same));
-        let unbegun = [SILENCE_1S_8K, &SILENCE_1S_8K[begun..], &[b'T'; 128]].concat();
-        assert!(!has_its_last_page(&unbegun));
+        let same = [SILENCE_1S_8K, SILENCE_1S_8K, TAG].concat();
+        assert_eq!(all_streams_end(&same), Some(true));
+        let unbegun = [SILENCE_1S_8K, &SILENCE_1S_8K[begun..], TAG].concat();
+        assert_ne!(all_streams_end(&unbegun), Some(true));
         assert!(decode_ogg_to_mono(&unbegun, 8_000).is_none());
         // A stream that begins again before it has ended is one that lost its end.
-        let twice = [&SILENCE_1S_8K[..last], SILENCE_1S_8K, &[b'T'; 128]].concat();
-        assert!(!has_its_last_page(&twice));
+        let twice = [&SILENCE_1S_8K[..last], SILENCE_1S_8K, TAG].concat();
+        assert_ne!(all_streams_end(&twice), Some(true));
         assert!(decode_ogg_to_mono(&twice, 8_000).is_none());
         // Two streams side by side, the one that began first ending first: the other has to end
         // as well.
@@ -833,12 +857,15 @@ mod tests {
                 &SILENCE_1S_8K[..begun],
                 &other[begun..],
                 sound,
-                &[b'T'; 9],
+                TAG,
             ]
             .concat()
         };
-        assert!(has_its_last_page(&side(&SILENCE_1S_8K[begun..])));
-        assert!(!has_its_last_page(&side(&SILENCE_1S_8K[begun..last])));
+        assert_eq!(all_streams_end(&side(&SILENCE_1S_8K[begun..])), Some(true));
+        assert_ne!(
+            all_streams_end(&side(&SILENCE_1S_8K[begun..last])),
+            Some(true)
+        );
         let mut headless = SILENCE_1S_8K.to_vec();
         headless[last] = b'x';
         assert!(decode_ogg_to_mono(&headless, 8_000).is_none());

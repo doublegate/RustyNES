@@ -146,7 +146,8 @@ beside them are new in v3.8.3:
 
 A save has the size its cartridge has. One kind of game has two: for an MMC5 cartridge with an
 iNES 1.0 header, RustyNES saves 8 KiB and the MiSTer core 64 KiB. Since v3.8.4 RustyNES takes both, and
-writes back the size it found, so such a file can go from one to the other and back.
+writes back the size it found, so such a file can go from one to the other and back. In RetroArch the `.srm` of such a game is always 64 KiB:
+an older one of 8 KiB loads, and grows with its next save.
 
 ### Ghost racing files (v3.8.0, desktop only)
 

@@ -934,10 +934,16 @@ mod tests {
         }
         // What stands behind a movie is no input in it.
         let [lo, mid, hi, ..] = (MAX_IMPORTED_FRAMES - 1).to_le_bytes();
-        let padded = [&[0xE0, lo, mid, hi][..], &[0; 2000]].concat();
-        for count in [0, u32::try_from(MAX_IMPORTED_FRAMES).unwrap()] {
-            assert!(import_fcm(&synth_fcm(0x02, count, &padded), TEST_SHA).is_err());
-        }
+        let padded = [&[0xE0, lo, mid, hi][..], &[0; 16_000]].concat();
+        assert!(fcm_frames_for(padded.len()) as usize > MAX_IMPORTED_FRAMES);
+        let count = u32::try_from(MAX_IMPORTED_FRAMES).unwrap();
+        assert!(matches!(
+            import_fcm(&synth_fcm(0x02, count, &padded), TEST_SHA),
+            Err(LegacyMovieError::Unsupported {
+                reason: TOO_IDLE,
+                ..
+            })
+        ));
         // More than an hour without a button is taken, and a header that ends the movie.
         let idle = fcm_frames_for(0) as usize;
         let (movie, _) = one_record(idle, 0).unwrap();

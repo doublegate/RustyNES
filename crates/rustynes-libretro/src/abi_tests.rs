@@ -1848,109 +1848,85 @@ fn give(srm: &[u8]) {
     room[..len].copy_from_slice(&srm[..len]);
 }
 
-/// v3.8.4. A frontend does not say how long the `.srm` is. One of 64 KiB, as the `MiSTer` core
-/// writes it, arrives whole and is stored whole, and one of 8 KiB, or none, stays 8 KiB.
+/// v3.8.4. Under an iNES 1.0 header the room is all of an MMC5's RAM, from the load to the end,
+/// so a `.srm` of any length arrives whole, and what is written back is that file and zeros.
+/// Nothing else is ever in it: not for a frontend that keeps the first size it was told, nor for
+/// one that writes the file before the first frame.
 #[test]
-fn an_mmc5_srm_keeps_the_length_it_came_with() {
-    const BANK: usize = 0x2000;
+fn an_mmc5_srm_of_any_length_arrives_whole() {
+    const ALL: usize = 0x1_0000;
     let _frontend = frontend();
-    let file: Vec<u8> = (0..8 * BANK)
-        .map(|at| (at ^ (at >> 8)).to_le_bytes()[0])
+    let bytes: Vec<u8> = (0..ALL)
+        .map(|at| (at ^ (at >> 8)).to_le_bytes()[0] | 1)
         .collect();
-    // The last bank full of $FF, and of zeros: it is the file's all the same.
-    let ends = [0xFFu8, 0x00].map(|end| [&file[..7 * BANK], &[end; BANK]].concat());
-    for srm in [&file[..], &ends[0], &ends[1], &file[..BANK], &[]] {
+    // None, 8 KiB of v3.8.3, other programs' 16 and 32, MiSTer's 64, and odd ones.
+    for len in [0, 0x2000, 0x4000, 0x8000, ALL, 1, 0x2001, 0xFFFF] {
         assert!(load(mmc5_rom(false, true), true));
-        let place = memory_data(RETRO_MEMORY_SAVE_RAM);
-        give(srm);
-        let mut want = srm.to_vec();
-        want.resize(srm.len().max(BANK), 0);
-        if let Some(byte) = want.get_mut(5 * BANK + 0x10) {
-            *byte = 0xC5;
-        }
-        for start in 0..3 {
+        let (place, room) = (
+            memory_data(RETRO_MEMORY_SAVE_RAM),
+            memory_size(RETRO_MEMORY_SAVE_RAM),
+        );
+        assert_eq!(room, ALL);
+        give(&bytes[..len]);
+        let mut want = bytes[..len].to_vec();
+        want.resize(ALL, 0);
+        assert!(save_ram() == want, "{len}: before the first frame");
+        want[5 * 0x2000 + 0x10] = 0xC5;
+        for _ in 0..3 {
             run_frame();
             run_frame();
-            assert!(save_ram() == want, "{} bytes, start {start}", srm.len());
+            assert!(save_ram() == want, "{len}: in play");
             assert_eq!(memory_data(RETRO_MEMORY_SAVE_RAM), place, "in its place");
-            // A state changes neither the length nor what is behind it.
             let now = state();
-            assert!(unserialize(&now) && save_ram() == want);
+            assert!(unserialize(&now) && save_ram() == want, "{len}: a state");
         }
-        // Later writes of the frontend reach the game: netplay, cheats.
-        let last = want.len() - 1;
-        want[last] ^= 0x3C;
-        save_ram()[last] ^= 0x3C;
+        // A frontend that writes later, as in netplay, reaches the game.
+        want[ALL - 1] = 0x3C;
+        save_ram()[ALL - 1] = 0x3C;
         run_frame();
-        assert!(save_ram() == want, "{} bytes, written later", srm.len());
         let stored = save_ram().to_vec();
         unload();
+        assert!(stored == want, "{len}: what is written");
         assert!(load(mmc5_rom(false, false), true));
         give(&stored);
         run_frame();
         let again = save_ram().to_vec();
         unload();
-        assert!(again == stored, "{} bytes, the next session", srm.len());
+        assert!(again == stored, "{len}: the next session");
     }
 }
 
-/// A frontend that keeps to the size it was told first, or leaves before the first frame,
-/// writes all of the buffer. Its file is no text of the core's, and is the same save again.
+/// A state has all of the RAM and nothing about the room: one of a console that saves 8 KiB, as
+/// every state of v3.8.3 and every other host's is, loads, and the room stays.
 #[test]
-fn an_mmc5_buffer_written_whole_is_read_as_the_save_it_has() {
-    const BANK: usize = 0x2000;
+fn an_mmc5_state_of_the_shorter_save_loads() {
     let _frontend = frontend();
-    for len in [0, BANK, 4 * BANK] {
-        let srm = &vec![0x11; len][..];
-        assert!(load(mmc5_rom(false, false), true));
-        give(srm);
-        let left = save_ram().to_vec();
-        unload();
-        assert_eq!(left.len(), 8 * BANK);
-        assert_eq!(&left[..srm.len()], srm);
-        assert!(!left[srm.len()..].is_ascii());
-        assert!(load(mmc5_rom(false, false), true));
-        give(&left);
-        run_frame();
-        let save = save_ram().to_vec();
-        unload();
-        let mut want = srm.to_vec();
-        want.resize(if srm.len() > BANK { 8 * BANK } else { BANK }, 0);
-        assert!(save == want, "{} bytes", srm.len());
-    }
+    let rom = mmc5_rom(false, true);
+    let mut nes = Nes::from_rom(rom).expect("an MMC5");
+    nes.save_data_mut().fill(0x64);
+    nes.run_frame();
+    nes.run_frame();
+    assert_eq!(nes.save_data().len(), 0x2000);
+    let of_host = nes.snapshot();
+    assert!(load(rom, true));
+    give(&[0x11; 0x4000]);
+    run_frame();
+    assert!(unserialize(&of_host));
+    let now = save_ram().to_vec();
+    unload();
+    let mut want = vec![0x64u8; 0x2000];
+    want.resize(0x1_0000, 0);
+    want[5 * 0x2000 + 0x10] = 0xC5;
+    assert!(now == want);
 }
 
-/// A file may end anywhere, another program's: nothing of what the core put into the buffer gets
-/// into the save, and nothing of the file is taken for that.
-#[test]
-fn an_mmc5_srm_of_any_length_arrives_as_it_is() {
-    const ALL: usize = 0x1_0000;
-    let _frontend = frontend();
-    // Bytes that alternate as memory often comes up, and a full chip.
-    let up: Vec<u8> = (0..ALL)
-        .map(|at| if at & 0x40 == 0 { 0x00 } else { 0xFF })
-        .collect();
-    for file in [up, vec![0xFF; ALL], vec![0x21; ALL]] {
-        for len in [0x2001, 0x2800, 0x3FC0, 0x4000, 0x8000, 0xE123, 0xF000, ALL] {
-            assert!(load(mmc5_rom(false, false), true));
-            give(&file[..len]);
-            run_frame();
-            let save = save_ram().to_vec();
-            unload();
-            let mut want = file[..len].to_vec();
-            want.resize(ALL, 0);
-            assert!(save == want, "{len} bytes of {:02X?}", &file[0x40..0x42]);
-        }
-    }
-}
-
-/// Where the header says 8 KiB, that is the room there is, and the memory map is the same for
-/// both.
+/// Where the header says 8 KiB, that is the room there is, and so for a board without a battery
+/// there is none. The memory map is the same under both headers.
 #[test]
 fn an_mmc5_that_states_its_ram_has_room_for_that() {
     let _frontend = frontend();
     let mut maps = Vec::new();
-    for nes2 in [true, false] {
+    for (nes2, room) in [(true, 0x2000), (false, 0x1_0000)] {
         assert!(load(mmc5_rom(nes2, false), true));
         maps.push(
             held(&LAST_MAP)
@@ -1962,10 +1938,15 @@ fn an_mmc5_that_states_its_ram_has_room_for_that() {
         run_frame();
         let later = memory_size(RETRO_MEMORY_SAVE_RAM);
         unload();
-        let room = if nes2 { 0x2000 } else { 0x1_0000 };
-        assert_eq!((first, later), (room, 0x2000));
+        assert_eq!((first, later), (room, room));
     }
     assert_eq!(maps[0], maps[1]);
+    let mut rom = mmc5_rom(false, false).to_vec();
+    rom[6] &= !0x02;
+    assert!(load(Box::leak(rom.into_boxed_slice()), true));
+    let none = memory_size(RETRO_MEMORY_SAVE_RAM);
+    unload();
+    assert_eq!(none, 0);
 }
 
 /// libretro re-audit NL-06. The save-RAM descriptor was

@@ -252,6 +252,13 @@ mod tests {
             let outcome = again.resume_auto_state(other.state.clone(), true).unwrap();
             assert_eq!(outcome, ResumeOutcome::SaveIsNewer);
             assert!(again.battery_ram() == file);
+            // Nor is one that is another in its last byte alone.
+            let mut other_end = file.clone();
+            *other_end.last_mut().unwrap() ^= 1;
+            let state = open(&other_end).auto_state().expect("a state").state;
+            let outcome = again.resume_auto_state(state, true).unwrap();
+            assert_eq!(outcome, ResumeOutcome::SaveIsNewer);
+            assert!(again.battery_ram() == file);
             // One that the player loads brings its bytes, and no other length.
             again.load_state(other.state).expect("loads");
             assert_eq!(again.battery_ram().len(), len);
