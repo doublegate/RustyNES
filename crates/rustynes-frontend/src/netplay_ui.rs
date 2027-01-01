@@ -1887,12 +1887,14 @@ mod tests {
         let mut rng = rustynes_netplay::SplitMix64::new(0x0123_4567 ^ u64::from(players));
         let mut digests: Vec<Vec<u64>> = vec![Vec::new(); players as usize];
         let want = frames as usize;
+        let mut pings: Vec<Option<u32>> = vec![None; players as usize];
         let mut ticks = 0;
         while digests.iter().any(|d| d.len() < want) && ticks < frames * 20 {
             ticks += 1;
             for (i, (ui, n)) in uis.iter_mut().zip(nes.iter_mut()).enumerate() {
                 let t = ui.tick(n, Buttons::from_bits_truncate(rng.next_u8()));
                 assert!(t.active, "peer {i}: {:?}", ui.status().message);
+                pings[i] = pings[i].or_else(|| ui.status().ping_ms);
                 let NetplayState::InGame(s) = &ui.state else {
                     panic!("peer {i} left the game: {}", ui.status().message);
                 };
@@ -1910,13 +1912,23 @@ mod tests {
             "every peer confirmed {frames} frames: {:?}",
             digests.iter().map(Vec::len).collect::<Vec<_>>()
         );
-        // v3.8.3 — and each knows how far the others are.
-        for ui in &uis {
-            let ping = ui.status().ping_ms;
-            // A figure, and no limit on it: it is the wall clock's, and on a busy test
-            // machine 2.4 s went by between a question and its answer.
-            assert!(ping.is_some(), "no round trip was measured");
+        // v3.8.3 — and each knows how far the others are. A figure, and no limit on it: it
+        // is the wall clock's, and on a busy test machine 2.4 s went by between a question
+        // and its answer. A question goes out once a second and a datagram may be lost, so
+        // the match goes on until each has its figure; the frames above can be over sooner.
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while pings.contains(&None) && std::time::Instant::now() < until {
+            for (i, (ui, n)) in uis.iter_mut().zip(nes.iter_mut()).enumerate() {
+                let t = ui.tick(n, Buttons::empty());
+                assert!(t.active, "peer {i}: {:?}", ui.status().message);
+                pings[i] = pings[i].or_else(|| ui.status().ping_ms);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
         }
+        assert!(
+            pings.iter().all(Option::is_some),
+            "every peer measures a round trip within 30 s: {pings:?}"
+        );
         for f in 0..want {
             for (i, d) in digests.iter().enumerate().skip(1) {
                 assert_eq!(

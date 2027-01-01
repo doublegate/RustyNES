@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import contextlib
 import io
+import json
+import os
 import sys
 import tempfile
 import unittest
@@ -53,8 +55,15 @@ GONE = [
 
 
 class ApiCompat(unittest.TestCase):
-    def main(self, answers: dict[str, tuple[int, str]], accepted=(), had=None) -> tuple[int, str]:
-        """`main` for the crates of `answers`, and what it printed."""
+    def main(self, answers: dict[str, tuple[int, str]], accepted=(), had=None, other=()) -> tuple[int, str]:
+        """`main` for the crates of `answers`, and what it printed. `other`: the signatures of
+        each crate that changed, or the error in reading them."""
+
+        def signed(crate: str, base: str, since: float) -> tuple[int, list[str]]:
+            if isinstance(other, Exception):
+                raise other
+            return 9, list(other)
+
         out = io.StringIO()
         with (
             mock.patch.object(api, "libraries", lambda: list(answers)),
@@ -65,6 +74,7 @@ class ApiCompat(unittest.TestCase):
                 ["--base", "v1"],
                 run=lambda crate, base: answers[crate],
                 had=lambda base: set(answers if had is None else had),
+                signed=signed,
             ), out.getvalue()
 
     def test_what_the_tool_writes_is_read(self) -> None:
@@ -94,7 +104,7 @@ class ApiCompat(unittest.TestCase):
         )
         self.assertEqual(status, 2)
         # The one that failed does not keep the next from being compared, and says why.
-        self.assertIn("c: 235 checks", said)
+        self.assertIn("c: 235 checks and 9 signatures", said)
         self.assertIn("error: no such tag", said)
         self.assertIn("3 crates: 2 compared, 1 with a break", said)
 
@@ -106,6 +116,38 @@ class ApiCompat(unittest.TestCase):
         status, said = self.main({"a": (0, FINE)}, accepted[:1])
         self.assertEqual(status, 1)
         self.assertIn("not gone: feature old", said)
+
+    def test_another_signature_is_a_break(self) -> None:
+        # The tool passed #868 with `-> Self` made `-> Option<Self>`.
+        line = "a::S::new: was `fn() -> Self`, is `fn() -> core::option::Option<Self>`"
+        status, said = self.main({"a": (0, FINE)}, other=[line])
+        self.assertEqual(status, 1)
+        self.assertIn(line, said)
+        self.assertEqual(self.main({"a": (0, FINE)}, [("v1", "a", line)], other=[line])[0], 0)
+        # Accepted is that change, and no other to the same function.
+        self.assertEqual(self.main({"a": (0, FINE)}, [("v1", "a", line)], other=[line + "!"])[0], 1)
+        self.assertEqual(self.main({"a": (0, FINE)}, other=api.NotCompared("x"))[0], 2)
+
+    def test_the_documentation_is_the_one_just_built(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(api, "ROOT", Path(tmp)):
+            for age, place in enumerate(("git-v1_0_0/local-a_b-1", "local-a_b-9", "local-a_b-2", "local-a_b_c-3")):
+                folder = Path(tmp) / "target/semver-checks" / place
+                (folder / "target/doc").mkdir(parents=True)
+                (folder / "Cargo.toml").touch()
+                os.utime(folder / "Cargo.toml", (age, age))
+                for name in ("a_b", "a_b_c"):
+                    (folder / f"target/doc/{name}.json").write_text(json.dumps({"of": place}))
+            self.assertEqual(api.documentation("a-b", "v1.0.0"), {"of": "git-v1_0_0/local-a_b-1"})
+            self.assertEqual(api.documentation("a-b", None), {"of": "local-a_b-2"})
+            (Path(tmp) / "target/semver-checks/local-a_b-2/target/doc/a_b.json").write_text("{")
+            for crate, base in (("a-b", None), ("a-b", "v2"), ("x", None)):
+                with self.assertRaises(api.NotCompared):
+                    api.documentation(crate, base)
+            with self.assertRaises(api.NotCompared):
+                api.signatures("a-b", "v1.0.0", 0)
+            # The tool writes the manifest at each run: this one is of an earlier run.
+            with self.assertRaises(api.NotCompared):
+                api.documentation("a-b", "v1.0.0", since=10)
 
     def test_a_library_that_is_gone_is_a_break(self) -> None:
         status, said = self.main({"a": (0, FINE)}, had=["a", "b"])
