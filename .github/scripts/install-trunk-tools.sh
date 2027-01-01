@@ -4,19 +4,15 @@
 #
 # Trunk downloads wasm-bindgen and wasm-opt by itself, at the versions that Trunk.toml
 # pins, and checks neither: what a release page holds that day writes the page we publish
-# (v3.8.4). This puts both, checked, where trunk looks before it downloads.
+# (v3.8.4). web.yml downloads and checks both; this puts them where trunk looks first.
 #
-#   install-trunk-tools.sh          before `trunk build` (Linux x86-64)
+#   install-trunk-tools.sh          before `trunk build` (Linux x86-64): unpacks
+#                                   $RUNNER_TEMP/wasm-bindgen.tar.gz and binaryen.tar.gz
 #   install-trunk-tools.sh --used   after it: trunk's folder still holds these two only,
 #                                   unchanged, so it fetched nothing
 #
-# A new version in Trunk.toml needs the checksum of its archive here.
+# A new version in Trunk.toml needs its version and its checksum in web.yml.
 set -euo pipefail
-
-declare -A SHA256=(
-  [wasm-bindgen-0.2.132-x86_64-unknown-linux-musl]=b541dbefbab6f8aa68dd86bc0f52a3877bd5ef042bc851639616536ead9bc630
-  [binaryen-version_134.a-x86_64-linux]=1d36402f83ccef82f7d53ed5cc4a1f55b73b4e9e141e469397cdcdc33d46f6dd
-)
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cache="${XDG_CACHE_HOME:-$HOME/.cache}/trunk"
@@ -42,25 +38,16 @@ pinned() {
   sed -n "s/^$1 = \"\\([^\"]*\\)\"\$/\\1/p" "$root/crates/rustynes-frontend/web/Trunk.toml"
 }
 
-# install NAME URL TOP DESTINATION FILE...: the files of the archive's folder TOP.
-install() {
-  local name="$1" url="$2" top="$3" to="$cache/$4" archive="$RUNNER_TEMP/$1.tar.gz"
-  shift 4
-  [[ -n "${SHA256[$name]:-}" ]] || { echo "::error::no checksum for $name"; exit 1; }
-  curl -fsSL --retry 3 -o "$archive" "$url"
-  echo "${SHA256[$name]}  $archive" | sha256sum -c -
-  mkdir -p "$to"
-  tar -xzf "$archive" -C "$to" --strip-components=1 "${@/#/$top/}"
+# unpack ARCHIVE TOP DESTINATION FILE: one file of the archive's folder TOP.
+unpack() {
+  mkdir -p "$cache/$3"
+  tar -xzf "$RUNNER_TEMP/$1.tar.gz" -C "$cache/$3" --strip-components=1 "$2/$4"
 }
 
 [[ ! -e "$cache" && ! -L "$cache" ]] || { echo "::error::$cache is there already"; exit 1; }
 v="$(pinned wasm_bindgen)"
-name="wasm-bindgen-$v-x86_64-unknown-linux-musl"
-install "$name" "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/$v/$name.tar.gz" \
-  "$name" "wasm-bindgen-$v" wasm-bindgen
+unpack wasm-bindgen "wasm-bindgen-$v-x86_64-unknown-linux-musl" "wasm-bindgen-$v" wasm-bindgen
 v="$(pinned wasm_opt)"
-name="binaryen-$v-x86_64-linux"
-install "$name" "https://github.com/WebAssembly/binaryen/releases/download/$v/$name.tar.gz" \
-  "binaryen-$v" "wasm-opt-$v" bin/wasm-opt
+unpack binaryen "binaryen-$v" "wasm-opt-$v" bin/wasm-opt
 sums > "$record"
 cat "$record"

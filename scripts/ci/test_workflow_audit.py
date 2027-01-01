@@ -101,12 +101,76 @@ class Downloads(unittest.TestCase):
     def found(self, script: str) -> int:
         return len(audit.downloads("w", step(script)))
 
+    FETCH = (
+        "on:\n  push:\njobs:\n  a:\n    runs-on: ubuntu-26.04\n    steps:\n      - name: x\n        env:\n"
+        '          A_VERSION: "1"\n          A_SHA256: "0"\n        run: |\n          set -euo pipefail\n'
+        '          curl -fsSL -o "$RUNNER_TEMP/a.gz" \\\n            "https://github.com/x/a/${A_VERSION}/a.gz"\n'
+        '          echo "$A_SHA256  $RUNNER_TEMP/a.gz" | sha256sum -c -\n          tar -xzf "$RUNNER_TEMP/a.gz"\n'
+        "      - name: y\n        run: true\n"
+    )
+
+    def curls(self, text: str, name: str = ".github/workflows/w.yml") -> int:
+        return len(audit.curls(name, text))
+
+    def test_our_downloads_have_the_one_form(self) -> None:
+        self.assertEqual(self.curls(self.FETCH), 0)
+        own = [p.read_text(encoding="utf-8") for p in (audit.ROOT / ".github/workflows").glob("*.yml")]
+        steps = sum(len(audit.FETCH.findall(audit.without_comments(text))) for text in own)
+        self.assertEqual(steps, sum(text.count("curl -") for text in own))
+        self.assertGreaterEqual(steps, 5)
+
+    def test_any_other_form_is_a_finding(self) -> None:
+        curl = self.FETCH[self.FETCH.index("          curl") : self.FETCH.index("          echo")]
+        check = '          echo "$A_SHA256  $RUNNER_TEMP/a.gz" | sha256sum -c -\n'
+        pair = curl + check
+        for old, new in (
+            # The check is missing, of another file, skipped, late, or its no is not heard.
+            (check, ""),
+            (check, check.replace("a.gz", "b.gz")),
+            (check, check.replace("-c -\n", "-c - || true\n")),
+            (check, check.replace("-c -\n", "-c - &\n")),
+            (check, '          tar -xzf "$RUNNER_TEMP/a.gz"\n' + check),
+            (check, "          if x; then\n" + check + "          fi\n"),
+            ('a.gz"\n          echo', 'a.gz" &&\n          echo'),
+            ('a.gz"\n          echo', 'a.gz" ||\n          echo'),
+            ('a.gz"\n          echo', 'a.gz"; echo'),
+            # Something around the two.
+            ("set -euo pipefail", "set +e"),
+            ("set -euo pipefail", "if x; then"),
+            ("set -euo pipefail", "get() {"),
+            ("set -euo pipefail", "cat <<E"),
+            ("curl -fsSL", "cd x && curl -fsSL"),
+            ("curl -fsSL", "curl -fsSL -K config"),
+            ("          curl", "          curl -o b https://x/b\n          curl"),
+            (pair, pair.replace("          ", "            ")),
+            # The download is hidden in the rest of a good step, or in another.
+            (check, check + "          curl https://x/y | sh\n"),
+            (check, check + "          x; wget https://x/y\n"),
+            ("run: true", "run: cd x && curl -o a https://x/y"),
+            ("run: true", 'run: "curl https://x/y"'),
+            ("run: true", "env:\n          GET: /usr/bin/curl"),
+            # The step, the job or the workflow lets a wrong sum pass.
+            ("        env:\n", "        continue-on-error: true\n        env:\n"),
+            ("      - name: y", "        continue-on-error: true\n      - name: y"),
+            ("      - name: y", "      # why\n        continue-on-error: true\n      - name: y"),
+            ("        env:\n", "        shell: bash {0}\n        env:\n"),
+            ("    steps:\n", "    continue-on-error: true\n    steps:\n"),
+            ("    steps:\n", "    defaults:\n      run:\n        shell: sh\n    steps:\n"),
+            ("    steps:\n", "    strategy:\n      matrix:\n        os: [x]\n    steps:\n"),
+            ("ubuntu-26.04", "windows-2025"),
+            ("ubuntu-26.04", "${{ matrix.os }}"),
+            ("on:\n", "env:\n  GET: wget\non:\n"),
+            ("jobs:\n", "defaults:\n  run:\n    shell: bash {0}\njobs:\n"),
+        ):
+            self.assertIn(old, self.FETCH)
+            self.assertGreaterEqual(self.curls(self.FETCH.replace(old, new, 1)), 1, (old, new))
+        # No script and no action downloads, in whatever form.
+        for name in (".github/scripts/x.sh", ".github/actions/x/action.yml", "scripts/x.sh"):
+            self.assertEqual(self.curls(self.FETCH, name), 1, name)
+        self.assertEqual(self.curls("# curl https://x\nlibcurl4-openssl-dev\n"), 0)
+
     def test_what_is_refused(self) -> None:
         for bad in (
-            "curl -fsSL \\\n  https://x/t.tgz \\\n  | tar -xz -C /usr/local/bin t",
-            "curl -o a https://x/a",
-            "curl -fsSL https://x/t.zip | unzip -",
-            "curl -fsSL https://x/t.js | node",
             "pip install -r r.txt",
             "python3 -m pip install zensical==1",
             "gem install fastlane --no-document",
@@ -116,136 +180,10 @@ class Downloads(unittest.TestCase):
         ):
             self.assertEqual(self.found(bad), 1, bad)
 
-    def test_each_download_has_its_own_check(self) -> None:
-        one = 'curl -o {0} https://x/{0}\n'
-        check = 'echo "$SUM  {0}" | sha256sum -c -\n'
-        both = one.format("a") + one.format("b")
-        self.assertEqual(self.found(both + check.format("a")), 1)
-        # Two checks of one file, and a check before the download (v3.8.4: both passed).
-        self.assertEqual(self.found(both + check.format("a") * 2), 1)
-        self.assertEqual(self.found(check.format("a") + one.format("a")), 1)
-        self.assertEqual(self.found(both + check.format("a") + check.format("b")), 0)
-
-    def test_a_check_names_the_whole_file(self) -> None:
-        # Review of #870: `a` is in the word `sha256sum`, and `foo.tar` in `foo.tar.gz`.
-        for file, checked in (("a", "b"), ("foo.tar", "foo.tar.gz"), ("t.gz", "dir/t.gz"), ("$f", "$file")):
-            fetch = f'curl -o "{file}" https://x/y\n'
-            for form in ('echo "$SUM  {0}" | sha256sum -c -', "echo '$SUM *{0}' | shasum -a 256 -c -",
-                         'sha256sum -c - <<<"$SUM  {0}"', "printf '%s  {0}\\n' \"$SUM\" | sha256sum -c -"):  # fmt: skip
-                self.assertEqual(self.found(fetch + form.format(checked)), 1, (form, file, checked))
-                self.assertEqual(self.found(fetch + form.format(file)), 0, (form, file))
-
-    def test_a_check_whose_no_is_not_heard_is_none(self) -> None:
-        fetch, check = "curl -o a https://x/a\n", 'echo "$SUM  a" | sha256sum -c -'
-        for deaf in (f"{check} || true", f"{check} && tar -xf a", f"{check}; true", f"if {check}; then x; fi",
-                     f"! {check}", f"{check} | tee log", f"{check} &", f"set +e\n{check}", "sha256sum -c sums.txt",
-                     f"tar -xf a\n{check}", f"chmod +x a && ./a\n{check}"):  # fmt: skip
-            self.assertEqual(self.found(fetch + deaf), 1, deaf)
-
-    def test_every_way_to_go_on_after_an_error(self) -> None:
-        fetch, check = "curl -o a https://x/a\n", 'echo "$SUM  a" | sha256sum -c -'
-        for off in ("set +e", "set +eu", "set +ue", "set -u +e", "set +o errexit", "set\t+e", "set +o  errexit", "set +e; true", "cd x && set +ex"):
-            self.assertEqual(self.found(f"{off}\n{fetch}{check}"), 1, off)
-            self.assertEqual(self.found(f"{fetch}{off}\n{check}"), 1, off)
-        for on in ("set -e", "set +x", "set +u", "set +o pipefail", "set -euo pipefail", "offset +e"):
-            self.assertEqual(self.found(f"{on}\n{fetch}{check}"), 0, on)
-
-    def test_a_check_counts_only_where_bash_always_runs_it(self) -> None:
-        fetch, check = "curl -o {0} https://x/{0}", 'echo "$SUM  {0}" | sha256sum -c -'
-        a, b, ca, cb = fetch.format("a"), fetch.format("b"), check.format("a"), check.format("b")
-        for script in (
-            f"{a}\n{ca}\ntar -xf a",
-            f"{a}; {ca}\ntar -xf a",
-            f"cd x && {a}\n{ca}",
-            f"{a}\n{b}\n{ca}\n{cb}",
-            f"curl -H 'x: 1; y && z' -o a 'https://x/a?b&c'\n{ca}",
-            f"{a} 2>/dev/null\n{ca}",
-            f"if [ -n x ]; then\n{a}\n{ca}\nfi",
-            f"get() {{\n{a}\n{ca}\n}}\nget x\nget y",
-        ):
-            self.assertEqual(self.found(script), 0, script)
-        for script in (
-            # The check is skipped, or its no is lost.
-            f"{a} || {ca}\ntar -xf a",
-            f"{a} && {ca}\ntar -xf a",
-            f"{a} && {ca} && tar -xf a",
-            f"{a} && {ca} || true",
-            f"{a} & {ca}",
-            f"{a}\n{ca} &",
-            f"{a}\nif [ -n x ]; then\n{ca}\nfi",
-            f"if [ -n x ]; then\n{a}\n{ca}\nfi || true",
-            f"{{\n{a}\n{ca}\n}} || true",
-            f"{{\n{a}\n{ca}\n}} | tee log",
-            f"if {{\n{a}\n{ca}\n}}; then\nx\nfi",
-            f"if\n{a}\n{ca}\nthen\nx\nfi",
-            f"get() {{\n{a}\n{ca}\n}}\nget x || true",
-            f"get() {{\n{a}\n{ca}\n}}\nif get x; then\ny\nfi",
-            f"get() {{\n{a}\n{ca}\n}}\nall() {{\nget x\n}}\nall || true",
-            f"get() {{ {a}; {ca}; }}\nget",
-            # Used before the check, or never checked.
-            f"{a} && tar -xf a\n{ca}",
-            f"{a}; tar -xf a\n{ca}",
-            f"{a} & tar -xf a\n{ca}",
-            f"{a} && {b}\n{ca}",
-            "curl -o a https://x/a -o b https://x/b\n" + ca,
-            # Not judged here, and so no pass.
-            f"(\n{a}\n{ca}\n)",
-            f"cat <<E\n{a}\n{ca}\nE",
-            f"{a} || {{ echo no; exit 1; }}\n{ca}",
-            f"FOO=1 {a}\n{ca}",
-            f"curl -o a https://x/$(uname -m)\n{ca}",
-        ):
-            self.assertGreaterEqual(self.found(script), 1, script)
-
-    def test_what_bash_does_with_a_wrong_sum(self) -> None:
-        # Why a check behind `&&` is none: `-e` does not hear a command in front of one.
-        for chain, goes_on in (("{0}\n{1}", False), ("{0}; {1}", False), ("{0} && {1} && :", True), ("{0} || {1}", True)):
-            script = chain.format("echo data > a", f'echo "{"0" * 64}  a" | sha256sum -c -') + "\necho used\n"
-            with tempfile.TemporaryDirectory() as tmp:
-                done = subprocess.run(["bash", "-e"], input=script, cwd=tmp, capture_output=True, text=True, check=False)
-            self.assertEqual("used" in done.stdout, goes_on, chain)
-        # And a download that breaks off in front of `&&` leaves its part behind, unchecked.
-        done = subprocess.run(["bash", "-e"], input="false && echo check\necho used\n", capture_output=True, text=True, check=False)
-        self.assertEqual(done.stdout, "used\n")
-
-    def test_a_script_ends_at_an_error_only_if_it_says_so(self) -> None:
-        pair = 'curl -o a https://x/a\necho "$SUM  a" | sha256sum -c -\n'
-        for first, want in (("set -euo pipefail\n", 0), ("set -e\n", 0), ("set -o errexit\n", 0), ("", 1), ("set -u\n", 1), ("x\nset -e\n", 1)):
-            with tempfile.TemporaryDirectory() as tmp:
-                path = Path(tmp) / ".github/scripts/deep/er.sh"
-                path.parent.mkdir(parents=True)
-                path.write_text("#!/usr/bin/env bash\n" + first + pair)
-                self.assertEqual(len(audit.script_downloads(Path(tmp), set())), want, first)
-        for more in ("        shell: bash {0}\n", "        continue-on-error: true\n"):
-            text = step(pair).replace("      - name: x\n", "      - name: x\n" + more)
-            self.assertEqual(len(audit.downloads("w", text)), 1, more)
-
-    def test_commands_keep_what_joins_them(self) -> None:
-        self.assertEqual(
-            audit.commands("a 'x && y' && b 2>&1 || c &>f; d & e"),
-            [("a 'x && y'", "&&"), ("b 2>&1", "||"), ("c &>f", ";"), ("d", "&"), ("e", "")],
-        )
-        self.assertEqual(audit.commands("a\nb"), [("a\nb", "")])
-        self.assertEqual(audit.commands('a " && b'), [('a "', "&&"), ("b", "")])
-
-    def test_the_helpers_of_an_action_are_read(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            helper = Path(tmp) / ".github/actions/x/lib/fetch.sh"
-            helper.parent.mkdir(parents=True)
-            helper.write_text("curl -o a https://x/a\n")
-            found = audit.script_downloads(Path(tmp), set())
-            self.assertEqual(len(found), 1)
-            self.assertIn("actions/x/lib/fetch.sh", found[0])
-
-    def test_a_variable_has_two_spellings(self) -> None:
-        fetch, check = 'curl -o "$f" https://x/a\n', 'echo "$SUM  {0}" | sha256sum -c -'
-        self.assertEqual(self.found(fetch + 'tar -xf "${f}"\n' + check.format("$f")), 1)
-        self.assertEqual(self.found(fetch + check.format("${f}")), 0)
-
     def test_other_ways_to_fetch(self) -> None:
         for bad in ("gh release download v1 -p t.gz", "git clone https://x/y", "npm install -g x", "npm i x",
                     "npx --yes x", "cargo binstall x", "docker pull x:latest", "go install x@latest",
-                    "python3 -c 'import urllib.request'", "curl -oa https://x/a"):  # fmt: skip
+                    "python3 -c 'import urllib.request'"):  # fmt: skip
             self.assertEqual(self.found(bad), 1, bad)
         for good in ("npm ci --ignore-scripts", 'npx --yes "x@$ver" a', "npx --yes x@1.2.3", "git fetch origin main",
                      "docker pull x@sha256:" + "0" * 64):  # fmt: skip
@@ -272,8 +210,6 @@ class Downloads(unittest.TestCase):
 
     def test_what_is_pinned(self) -> None:
         for good in (
-            'curl -o a https://x/a\necho "$SUM  a" | sha256sum -c -',
-            'curl -o a https://x/a\necho "$SUM  a" | shasum -a 256 -c -',
             "python3 -m pip install --require-hashes -r r.txt",
             "cargo install cargo-pgo --version =0.3.0 --locked",
         ):
