@@ -68,21 +68,25 @@ final class AppModel: ObservableObject {
         get { shownError }
         set {
             guard let message = newValue else {
+                guard shownError != nil else { return }
                 shownError = nil
-                // A warning that this one covered is shown anew, after it.
-                if let covered = shownWarning {
-                    shownWarning = nil
-                    waitingWarnings.insert(covered, at: 0)
-                }
                 showWaitingAlert()
                 return
             }
-            if shownError == nil, !alertIsGoing {
+            if alertIsFree {
                 shownError = message
             } else if shownError != message, !waitingErrors.contains(message), waitingErrors.count < 8 {
                 waitingErrors.append(message)
             }
         }
+    }
+
+    /// v3.8.4: whether nothing has the app's one alert, and none is on its way out. Whatever
+    /// comes while it is not free waits, errors before warnings; what has the alert is never
+    /// replaced, because SwiftUI would not show the other. Everything that can have the alert
+    /// is asked for here, and only here.
+    private var alertIsFree: Bool {
+        shownError == nil && shownWarning == nil && !alertIsGoing
     }
 
     /// v3.8.3: tells of the running session's saves that could not be written, and when they are.
@@ -115,9 +119,10 @@ final class AppModel: ObservableObject {
             try? await Task.sleep(nanoseconds: 500_000_000)
             guard let self else { return }
             self.alertIsGoing = false
+            guard self.alertIsFree else { return }
             if !self.waitingErrors.isEmpty {
                 self.shownError = self.waitingErrors.removeFirst()
-            } else if self.shownError == nil, self.shownWarning == nil, !self.waitingWarnings.isEmpty {
+            } else if !self.waitingWarnings.isEmpty {
                 self.shownWarning = self.waitingWarnings.removeFirst()
             }
         }
@@ -138,11 +143,12 @@ final class AppModel: ObservableObject {
         get { shownWarning }
         set {
             guard let message = newValue else {
+                guard shownWarning != nil else { return }
                 shownWarning = nil
                 showWaitingAlert()
                 return
             }
-            if shownError == nil, shownWarning == nil, !alertIsGoing {
+            if alertIsFree {
                 shownWarning = message
             } else if shownWarning != message, !waitingWarnings.contains(message), waitingWarnings.count < 8 {
                 waitingWarnings.append(message)

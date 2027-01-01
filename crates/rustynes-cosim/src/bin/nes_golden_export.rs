@@ -2344,7 +2344,10 @@ mod device_tests {
         let mut cabinet = rustynes_cosim::Oracle::new(rom, 0).expect("the ROM loads");
         apply_devices(&mut cabinet, &with_panel).expect("both");
         let nes = cabinet.nes();
-        assert_eq!((nes.vs_dip(), nes.vs_coin(), nes.vs_service()), (0xA5, 2, true));
+        assert_eq!(
+            (nes.vs_dip(), nes.vs_coin(), nes.vs_service()),
+            (0xA5, 2, true)
+        );
         assert!(nes.expansion_device(0).is_some());
 
         let home = include_bytes!("../../../../tests/roms/nestest/nestest.nes");

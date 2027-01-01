@@ -655,3 +655,35 @@ fn a_recording_that_was_not_written_waits() {
     let panel = swift("MoviePanelView.swift");
     assert!(panel.contains(".disabled(!model.movieRecording && model.unsavedMovie == nil)"));
 }
+
+/// v3.8.4 (fourth review on #871): one alert shows errors and warnings. An error that came
+/// while a warning had it was taken for shown, was not, and all after it waited for ever.
+/// So each of the two is shown only where [`alertIsFree`] was asked, and is told of both.
+#[test]
+fn nothing_is_shown_while_the_alert_is_taken() {
+    let code = swift("AppModel.swift");
+    let free = code
+        .split_once("private var alertIsFree: Bool {")
+        .and_then(|(_, rest)| rest.split_once('}'))
+        .expect("there")
+        .0;
+    for taken in ["shownError == nil", "shownWarning == nil", "!alertIsGoing"] {
+        assert!(free.contains(taken), "{taken}");
+    }
+    let lines: Vec<&str> = code.lines().map(str::trim).collect();
+    let mut shown = 0;
+    for (n, line) in lines.iter().enumerate() {
+        let Some((what, value)) = line.trim_start_matches("self.").split_once(" = ") else {
+            continue;
+        };
+        if !matches!(what, "shownError" | "shownWarning") || value == "nil" {
+            continue;
+        }
+        shown += 1;
+        let asked = lines[n.saturating_sub(4)..n]
+            .iter()
+            .any(|l| l.starts_with("if alertIsFree {") || l.starts_with("guard self.alertIsFree"));
+        assert!(asked, "line {}: {line}", n + 1);
+    }
+    assert_eq!(shown, 4, "the two setters and the next in line");
+}

@@ -730,18 +730,24 @@ fn attach_expansion_device(device: crate::config::ExpansionDevice, nes: &mut Nes
     // Two devices are on port 1 ($4016): the Network Controller (v3.7.4) and the
     // Vs. System's gun (v3.8.4). Every other choice leaves that port to the standard
     // pad, and these two leave port 2 to it. Clearing an empty port is a no-op, so
-    // the earlier devices attach exactly as before.
+    // the earlier devices attach exactly as before. A gun that is chosen and there
+    // stays as it is, aim and shift register: the core's rule takes the others off.
+    nes.settle_light_guns([false, device == ExpansionDevice::Zapper]);
+    let has_gun =
+        |nes: &Nes, port| matches!(nes.expansion_device(port), Some(InputDevice::Zapper(_)));
     if device == ExpansionDevice::NetworkController {
         nes.set_expansion_device(1, None);
-    } else {
+    } else if !has_gun(nes, 0) {
         nes.set_expansion_device(0, None);
     }
     match device {
         ExpansionDevice::None => nes.set_expansion_device(1, None),
         ExpansionDevice::Zapper => {
             // v3.8.4: a Vs. System's gun is on port 1, and port 2 keeps its stick.
-            nes.set_expansion_device(1, None);
-            nes.set_light_gun(u16::MAX, u16::MAX, false);
+            if !has_gun(nes, 0) && !has_gun(nes, 1) {
+                nes.set_expansion_device(1, None);
+                nes.set_light_gun(u16::MAX, u16::MAX, false);
+            }
         }
         ExpansionDevice::Vaus => {
             nes.set_paddle(1, 0x80, false);
@@ -784,6 +790,22 @@ fn region_and_ports(nes: Option<&Nes>) -> (rustynes_core::Region, [Option<InputD
         let ports = [0, 1].map(|port| *nes.expansion_device(port));
         (nes.region(), ports)
     })
+}
+
+/// Whether the trigger of the light gun in `ports` is pulled, and whether it is aimed at the
+/// picture; the gun of port 1, if both have one.
+#[cfg(not(target_arch = "wasm32"))]
+fn gun_on(ports: [Option<InputDevice>; 2]) -> (bool, bool) {
+    use rustynes_core::DeviceInput;
+    let gun = ports
+        .iter()
+        .find_map(|port| match DeviceInput::capture(port) {
+            DeviceInput::Zapper { x, y, trigger } | DeviceInput::VsZapper { x, y, trigger } => {
+                Some((trigger, x < 256 && y < 240))
+            }
+            _ => None,
+        });
+    gun.unwrap_or_default()
 }
 
 /// What the settings call the devices in `ports`; both light guns are "Zapper".
@@ -6205,37 +6227,19 @@ impl App {
         &self,
         pads: [Buttons; 4],
         players: usize,
-        ports: [crate::config::ExpansionDevice; 2],
+        plugged: [Option<InputDevice>; 2],
     ) -> crate::debugger::MiniaturesSnapshot {
         use crate::debugger::{ExpansionMini, MiniaturesSnapshot};
         let expansion = {
             use crate::config::ExpansionDevice;
-            // Map the cursor X into 0..=255 for the Vaus paddle / aim, and decide
-            // whether the cursor is on the NES screen (Zapper light sensor).
-            // `on_screen` is the Zapper's light indicator, so it must agree with
-            // the aim the core actually receives — same converter, same answer
-            // (v2.3.6). It used to be a third independent full-window stretch,
-            // which reported "on screen" for a cursor sitting on a black bar.
-            // The knob keeps the full-window sweep, matching the Vaus branch of
-            // `mouse_nes` for the same reason given there.
-            let (knob, on_screen) = self.cursor_pos.map_or((0x80u8, false), |(cx, cy)| {
-                let (ww, wh) = self.window_size;
-                let nx = (cx / f64::from(ww.max(1))) * 256.0;
-                let on = crate::gfx::window_to_nes_pixel(
-                    ww,
-                    wh,
-                    self.config.ui.pixel_aspect_correction,
-                    crate::gfx::effective_overscan(
-                        self.config.graphics.hide_overscan,
-                        self.config.graphics.overscan,
-                    ),
-                    cx,
-                    cy,
-                )
-                .is_some();
+            // Map the cursor X into 0..=255 for the Vaus paddle. The knob keeps the
+            // full-window sweep, matching the Vaus branch of `mouse_nes` for the reason
+            // given there.
+            let knob = self.cursor_pos.map_or(0x80u8, |(cx, _)| {
+                let nx = (cx / f64::from(self.window_size.0.max(1))) * 256.0;
                 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
                 let knob = nx.clamp(0.0, 255.0) as u8;
-                (knob, on)
+                knob
             });
             #[allow(clippy::cast_possible_truncation)]
             let (mdx, mdy) = {
@@ -6255,16 +6259,17 @@ impl App {
             let khs = self.input.konami_hyper_shot();
             // What is plugged in, which a movie or the game's header may have chosen, and
             // not what the settings say (v3.8.4). There is room for one: port 1's first.
-            let shown = match ports {
+            let shown = match on_ports(plugged) {
                 [ExpansionDevice::None, second] => second,
                 [first, _] => first,
             };
             match shown {
                 ExpansionDevice::None => ExpansionMini::None,
-                ExpansionDevice::Zapper => ExpansionMini::Zapper {
-                    trigger: self.mouse_pressed,
-                    on_screen,
-                },
+                // As the game has it, which during a movie is not the mouse.
+                ExpansionDevice::Zapper => {
+                    let (trigger, on_screen) = gun_on(plugged);
+                    ExpansionMini::Zapper { trigger, on_screen }
+                }
                 ExpansionDevice::Vaus => ExpansionMini::Vaus {
                     knob,
                     button: self.mouse_pressed,
@@ -10925,8 +10930,7 @@ impl App {
         // expansion device; wasm pushes a pads-only snapshot (the expansion live
         // state is native-only).
         #[cfg(not(target_arch = "wasm32"))]
-        let miniatures =
-            self.input_miniatures_snapshot(input_pads, input_players, on_ports(region.1));
+        let miniatures = self.input_miniatures_snapshot(input_pads, input_players, region.1);
         #[cfg(target_arch = "wasm32")]
         let miniatures = crate::debugger::MiniaturesSnapshot {
             pads: input_pads,

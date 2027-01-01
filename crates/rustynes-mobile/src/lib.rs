@@ -5610,6 +5610,18 @@ mod tests {
         let before = whole();
         ctrl.latch_input(&mut ctrl.lock());
         assert_eq!(whole(), before, "and the app does not touch it");
+        // To its end: its last frame is still its own, and the one after it the player's.
+        ctrl.set_buttons(0, Buttons::B.bits()).unwrap();
+        while ctrl.movie_is_playing() {
+            ctrl.run_frame();
+        }
+        assert!(gun(), "the last frame was the movie's");
+        ctrl.run_frame();
+        assert!(!gun(), "it goes with the movie");
+        assert_eq!(FrameInput::held_on(&ctrl.lock().nes).p1, Buttons::B);
+        // And stopped on the way.
+        ctrl.movie_play(with_gun.serialize()).expect("the gun");
+        ctrl.run_frame();
         ctrl.movie_stop();
         ctrl.run_frame();
         assert!(!gun(), "and takes it along");

@@ -2058,7 +2058,8 @@ impl RustyNesLibretro {
             return;
         };
         self.log(retro_log_level::RETRO_LOG_WARN, &notice);
-        self.message = Some(match self.message.take() {
+        let waiting = self.message.take().filter(|first| !first.is_empty());
+        self.message = Some(match waiting {
             Some(first) if first.ends_with(['.', '!', '?']) => format!("{first} {notice}"),
             Some(first) => format!("{first}. {notice}"),
             None => notice,
@@ -4442,8 +4443,10 @@ mod tests {
         for nes in [dual.main(), dual.sub()] {
             assert!(nes.expansion_device(0).is_none());
         }
+        core.message = Some(String::new());
         core.say_vs_notice();
         let said = core.message.expect("said");
+        assert!(said.starts_with("This"), "nothing to stand behind: {said}");
         assert!(
             said.contains("light gun") && !said.contains("NES Zapper"),
             "{said}"

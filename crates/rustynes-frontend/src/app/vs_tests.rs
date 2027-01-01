@@ -236,7 +236,7 @@ fn what_is_plugged_in_is_named_and_not_the_setting() {
         drop(emu);
         let info = app.build_replay_info((region, ports));
         let pads = [rustynes_core::Buttons::empty(); 4];
-        let mini = app.input_miniatures_snapshot(pads, 2, super::on_ports(ports));
+        let mini = app.input_miniatures_snapshot(pads, 2, ports);
         ((info.port1, info.port2), mini.expansion)
     };
     let (ports, mini) = named(&app);
@@ -252,6 +252,17 @@ fn what_is_plugged_in_is_named_and_not_the_setting() {
     let (ports, mini) = named(&app);
     assert_eq!(ports, ("Vs. light gun", "Standard pad"));
     assert!(matches!(mini, ExpansionMini::Zapper { .. }), "{mini:?}");
+    // Its trigger and aim are the plugged gun's, a movie's here, and not the mouse's.
+    for (x, trigger) in [(1, true), (1, false), (u16::MAX, true)] {
+        app.emu
+            .lock()
+            .nes
+            .as_mut()
+            .unwrap()
+            .set_light_gun(x, 2, trigger);
+        let on_screen = x == 1;
+        assert_eq!(named(&app).1, ExpansionMini::Zapper { trigger, on_screen });
+    }
     // With both ports taken the display has room for port 1's.
     app.emu.lock().nes.as_mut().unwrap().set_paddle(1, 0, false);
     let (ports, mini) = named(&app);
@@ -355,6 +366,39 @@ fn a_movie_plays_with_its_own_devices() {
             assert_eq!(ports(&app).0, own, "the player's own again");
         }
     }
+}
+
+/// The gun that is connected stays as it is when the devices are connected again, in the
+/// middle of a report too; any other goes.
+#[test]
+fn connecting_the_devices_again_does_not_reset_the_gun() {
+    let (app, _dir) = opened(0, ExpansionDevice::None);
+    {
+        let mut emu = app.emu.lock();
+        let nes = emu.nes.as_mut().unwrap();
+        nes.set_light_gun(128, 112, true);
+        for _ in 0..3 {
+            nes.run_frame();
+        }
+    }
+    let whole = |app: &App| {
+        let emu = app.emu.lock();
+        format!("{:?}", emu.nes.as_ref().unwrap().expansion_device(0))
+    };
+    let before = whole(&app);
+    assert!(before.contains("x: 128"), "{before}");
+    app.sync_expansion_device();
+    assert_eq!(whole(&app), before);
+    // An NES Zapper of an old state is not it.
+    let zapper = Some(InputDevice::Zapper(rustynes_core::ZapperState::new()));
+    app.emu
+        .lock()
+        .nes
+        .as_mut()
+        .unwrap()
+        .set_expansion_device(1, zapper);
+    app.sync_expansion_device();
+    assert_eq!((whole(&app), ports(&app)), (before, (true, false)));
 }
 
 /// Netplay sends pads only, so neither side has a gun: a peer on another host has none.
