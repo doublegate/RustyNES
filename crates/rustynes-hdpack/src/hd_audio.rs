@@ -227,13 +227,33 @@ fn all_streams_end(bytes: &[u8]) -> Option<bool> {
 }
 
 /// Whether what stands behind the last page of an Ogg file is nothing, zeros, or a tag that some
-/// tools append. Anything else is more of the file, damaged (v3.8.4): the decoder goes looking
+/// tools append, with or without zeros before it. Anything else is more of the file, damaged (v3.8.4): the decoder goes looking
 /// for the next page in it, and a chained track whose second stream has a broken head would play
 /// its first stream for the whole.
 fn is_padding_or_tag(rest: &[u8]) -> bool {
     const TAGS: [&[u8]; 4] = [b"TAG", b"ID3", b"APETAGEX", b"LYRICSBEGIN"];
-    let tag = TAGS.iter().any(|tag| rest.starts_with(tag));
-    rest.iter().all(|&byte| byte == 0) || (tag && !rest.windows(4).any(|w| w == b"OggS"))
+    let Some(zeros) = rest.iter().position(|&byte| byte != 0) else {
+        return true;
+    };
+    let rest = &rest[zeros..];
+    TAGS.iter().any(|tag| rest.starts_with(tag)) && !rest.windows(4).any(|w| w == b"OggS")
+}
+
+/// `bytes` without the `ID3v2` tag in front of them, if there is one (v3.8.4). The decoder goes
+/// by the first `OggS` it finds, and the text of a tag may have that in it.
+fn without_leading_tag(bytes: &[u8]) -> &[u8] {
+    const HEAD: usize = 10;
+    let Some((head, rest)) = bytes.split_first_chunk::<HEAD>() else {
+        return bytes;
+    };
+    let [b'I', b'D', b'3', _, _, _, size @ ..] = *head else {
+        return bytes;
+    };
+    let body = size
+        .iter()
+        .fold(0usize, |sum, &byte| sum << 7 | usize::from(byte & 0x7F));
+    // (Ten bytes more may end it, a copy of its head, which the decoder passes over.)
+    rest.get(body..).unwrap_or(bytes)
 }
 
 /// [`decode_ogg_to_mono`] with a ceiling of `max_out_samples` OUTPUT samples
@@ -251,6 +271,7 @@ fn decode_ogg_capped(
     use lewton::inside_ogg::OggStreamReader;
     use lewton::{OggReadError, VorbisError};
 
+    let bytes = without_leading_tag(bytes);
     let mut reader = OggStreamReader::new(std::io::Cursor::new(bytes)).ok()?;
     let src_rate = reader.ident_hdr.audio_sample_rate;
     if !source_rate_supported(src_rate) {
@@ -781,17 +802,6 @@ mod tests {
         damaged.extend_from_slice(&SILENCE_1S_8K[last..]);
         *damaged.last_mut().expect("not empty") ^= 0x40;
         assert!(decode_ogg_to_mono(&damaged, 8_000).is_none());
-        for (behind, plays) in [
-            (TAG, true),
-            (&[0; 300], true),
-            (b"APETAGEX\xD0\x07", true),
-            (b"XggS\0\x02", false),
-            (b"TAG OggS", false),
-        ] {
-            let tagged = [SILENCE_1S_8K, behind].concat();
-            let played = decode_ogg_to_mono(&tagged, 8_000).map(|t| t.len());
-            assert_eq!(played, plays.then_some(whole), "{behind:?}");
-        }
         // Two of the fixture's sound pages, so that there is one to lose: it is cut anywhere
         // in the last, or that one's head is damaged.
         // (Cut before it, it ends with a whole page like a stream that marks no last one.)
@@ -830,12 +840,6 @@ mod tests {
         let unbegun = [SILENCE_1S_8K, &second[begun..], TAG].concat();
         assert!(decode_ogg_to_mono(&unbegun, 8_000).is_none());
         assert!(decode_ogg_to_mono(&unbegun[..unbegun.len() - TAG.len()], 8_000).is_none());
-        // What stands before the first page is skipped.
-        let led = [b"ID3\x03\0\0\0\0\0\x02ab", SILENCE_1S_8K].concat();
-        assert_eq!(
-            decode_ogg_to_mono(&led, 8_000).map(|t| t.len()),
-            Some(whole)
-        );
         // The same when the second has the first one's serial number, which is free again once
         // that has ended. (The decoder plays no two streams of one number: the format has a
         // number for each.)
@@ -869,6 +873,51 @@ mod tests {
         let mut headless = SILENCE_1S_8K.to_vec();
         headless[last] = b'x';
         assert!(decode_ogg_to_mono(&headless, 8_000).is_none());
+    }
+
+    /// What other tools put around an Ogg file is no damage: a tag in front or behind, and zeros.
+    #[test]
+    fn a_track_with_a_tag_plays() {
+        let whole = decode_ogg_to_mono(SILENCE_1S_8K, 8_000)
+            .expect("control")
+            .len();
+        for (behind, plays) in [
+            (TAG, true),
+            (&[0; 300], true),
+            (b"\0\0\0\0TAGA title", true),
+            (b"\0\0\0\0XggS", false),
+            (b"APETAGEX\xD0\x07", true),
+            (b"XggS\0\x02", false),
+            (b"TAG OggS", false),
+        ] {
+            let tagged = [SILENCE_1S_8K, behind].concat();
+            let played = decode_ogg_to_mono(&tagged, 8_000).map(|t| t.len());
+            assert_eq!(played, plays.then_some(whole), "{behind:?}");
+        }
+        // A tag goes by its own length, whatever is in it: seven bits in each byte of the size.
+        let text = [b"a title, OggS\0\x02 in it".as_slice(), &[b' '; 200]].concat();
+        let sizes = [(&b"ab"[..], [0, 0, 0, 2]), (&text, [0, 0, 1, 0x5D])];
+        for (body, size) in sizes {
+            let tag = [&[b'I', b'D', b'3', 3, 0, 0][..], &size, body].concat();
+            assert_eq!(tag.len() - 10, body.len());
+            let led = [&tag[..], SILENCE_1S_8K].concat();
+            let played = decode_ogg_to_mono(&led, 8_000).map(|t| t.len());
+            assert_eq!(played, Some(whole), "{} bytes", body.len());
+        }
+        let footed = [
+            b"ID3\x04\0\x10\0\0\0\x04OggS3DI\x04\0\x10\0\0\0\x04",
+            SILENCE_1S_8K,
+        ]
+        .concat();
+        assert_eq!(
+            decode_ogg_to_mono(&footed, 8_000).map(|t| t.len()),
+            Some(whole)
+        );
+        // One that says it is longer than the file is no reason to read past it.
+        for len in [3, 9, 10, 12] {
+            let cut = &b"ID3\x03\0\0\x7F\x7F\x7F\x7Fab"[..len];
+            assert!(decode_ogg_to_mono(cut, 8_000).is_none());
+        }
     }
 
     /// NF-05 — a file declared N times is decoded ONCE and shared, and the
