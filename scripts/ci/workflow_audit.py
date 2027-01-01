@@ -184,8 +184,8 @@ def checked_file(line: str) -> str | None:
     """The file whose sum this line compares, if a wrong sum ends the step.
 
     That is one command, which says `SUM  NAME` itself. Behind `if`, `!` or a pipe, or before
-    `||`, `&&`, `;` or `&`, the shell goes on after a wrong sum; what a file of sums holds is
-    not seen here.
+    `||`, `&&` or `&`, the shell goes on after a wrong sum; what a file of sums holds is not
+    seen here.
     """
     tool = r"(?:sha256sum|shasum -a 256) -c"
     m = re.fullmatch(rf"""(?:echo|printf) (["'])([^"']+)\1[^|;&]*\| {tool}(?: -)?""", line) or re.fullmatch(
@@ -200,21 +200,92 @@ MESSAGE = re.compile(r"""echo ("([^"`$\\]|\\.|\$(?!\())*"|'[^']*')( >&2)?""")
 
 
 # `set +e` in any spelling: the shell goes on after a command that failed.
-GOES_ON = re.compile(r"(?<![\w-])set (?:[^;&|]* )?\+(?:[a-z]*e[a-z]*|o errexit)(?!\w)")
+GOES_ON = re.compile(r"(?<![\w-])set\s+(?:[^;&|]*\s)?\+(?:[a-z]*e[a-z]*|o\s+errexit)(?!\w)")
+QUOTED = r'''"(?:[^"\\]|\\.)*"|'[^']*'|\\.'''
 
 
 def commands(line: str) -> list[tuple[str, str]]:
-    """The commands of a line that `&&`, `||` or `;` divide, each with all that follows it."""
+    """The commands of a line, each with what stands behind it: `&&`, `||`, `;`, `&` or nothing."""
+    joint = r"&&|\|\||;|(?<![<>])&(?!>)"
     found, rest = [], line
     while rest:
-        m = re.match(r"""((?:"(?:[^"\\]|\\.)*"|'[^']*'|\\.|(?!&&|\|\||;).)*)(?:&&|\|\||;)?""", rest)
-        rest = rest[m.end() :].strip()
-        found.append((m[1].strip(), rest))
+        m = re.match(rf"((?:{QUOTED}|(?!{joint}).)*)({joint})?", rest, re.S)
+        found.append((m[1].strip(), m[2] or ""))
+        rest = rest[m.end() :].strip() if m.end() else ""
     return found
 
 
-def downloads_in(blocks: list[tuple[int, str]]) -> list[tuple[int, str]]:
-    """What the scripts of one machine fetch and do not check: (line, why)."""
+# What makes the shell go on after an error inside it, or is not read here.
+NOT_JUDGED = (
+    (r"(?<!<)<<(?!<)", "a here-document"),
+    (r"(?<!=)\($|^\((?!.*\))", "a subshell of several lines"),
+    (r"^(\}|\)|fi|done|esac)\s*[|&]", "a block whose failure is heard by what follows it"),
+    (r"^(if|while|until|elif|!)(?!.*\b(then|do)\b)", "a condition of several lines"),
+    (r"^(function\b|[\w-]+\s*\(\)(?!\s*\{.*\}$|\s*\{$))", "a function in another form than `name() {`"),
+)
+
+
+def not_judged(lines: list[str], at: int) -> str:
+    """Why a wrong sum after line `at` may not end the script, or nothing. What this script
+    cannot judge is a reason too: it is never taken for a check."""
+    for line in lines:
+        if GOES_ON.search(line):
+            return "`set +e`"
+        for pattern, what in NOT_JUDGED:
+            if re.search(pattern, re.sub(QUOTED, "''", line)):
+                return what
+    inside: list[list[str]] = [[]]  # per line, the open `{` blocks, by the line that opens each
+    for line in lines:
+        now = inside[-1][:-1] if line.startswith("}") else inside[-1]
+        inside.append([*now, line] if line.endswith("{") else now)
+    for opener in inside[at]:
+        name = re.match(r"([\w-]+)\s*\(\)", opener)
+        if not name:
+            continue
+        # Behind `if`, `||` and the like a function goes on after an error inside it.
+        word = re.compile(rf"(?<![\w./-]){re.escape(name[1])}(?![\w./-])")
+        for n, line in enumerate(lines):
+            if line == opener or not word.search(line):
+                continue
+            if not line.startswith(name[1]) or len(commands(line)) != 1 or "|" in line or inside[n]:
+                return f"`{name[1]}` is not called on a line of its own, outside of any block"
+    return ""
+
+
+def unchecked(lines: list[str], at: int, which: int) -> str:
+    """Why the download that is command `which` of line `at` is not surely checked, or nothing.
+
+    One form counts: the download is a plain command, and the next one is the check of its file,
+    at the end of a line (only other downloads and their checks may stand between). Then it
+    always runs, and a wrong sum ends the step. `a && check` is no such form: `-e` does not hear
+    a command in front of `&&`, so a download that breaks off leaves its part behind, unchecked.
+    """
+    script = [(command, joint or "\n") for line in lines[at:] for command, joint in commands(line)]
+    file = None
+    for n, (command, joint) in enumerate(script[which:]):
+        bare = re.sub(QUOTED, "''", command)
+        if re.match(r"(curl|wget)\s", command):
+            if re.search(r"[(){}|`]", bare) or re.search(r"\$\(|`", command) or re.search(r"[\"']", bare.replace("''", "")):
+                return "the download is more than one plain command"
+            if len(re.findall(r"\s(?:--output|-[a-zA-Z]*[oO])\b|(?<![0-9])>\s", bare)) != 1:
+                return "it does not write one file by name"
+            file = file if n else fetched_file(command)
+            if not file:
+                return "it does not write one file by name"
+        elif not n:
+            return "the download is more than one plain command"
+        elif not (checked := checked_file(command)):
+            return f"the next command is not the check of {file}"
+        elif checked == file:
+            return "" if joint == "\n" else "the check does not end its line"
+        if joint not in ("\n", ";"):
+            return f"`{joint}` stands behind a command before the check"
+    return f"nothing checks {file}"
+
+
+def downloads_in(blocks: list[tuple[int, str]], ends: bool = True) -> list[tuple[int, str]]:
+    """What the scripts of one machine fetch and do not check: (line, why). `ends`: the shell was
+    started with `-e`, as a step's is; otherwise the script's first line has to say it."""
     found: list[tuple[int, str]] = []
     trunk_tools = False
     for number, script in blocks:
@@ -229,20 +300,16 @@ def downloads_in(blocks: list[tuple[int, str]]) -> list[tuple[int, str]]:
             trunk_tools |= bool(re.fullmatch(r"bash \.github/scripts/install-trunk-tools\.sh", line))
             if re.search(r"\btrunk\b[^|;&]*\s(build|serve|watch)\b", line) and not trunk_tools:
                 bad("trunk fetches two tools; run install-trunk-tools.sh before it, in this job", line)
-            for command, rest in commands(line):
+            for which, (command, _) in enumerate(commands(line)):
                 if not re.search(r"\b(curl|wget)\b", command):
                     continue
-                file = fetched_file(command)
                 if re.search(r"\|\s*(sudo\s+)?(tar|bash|zsh|sh|python3?|perl|ruby|node|gunzip|unzip|xz)\b", command):
                     bad("unpacked or run as it arrives, unchecked", line)
-                elif not file or any(map(GOES_ON.search, lines[:at])):
-                    bad("no checksum of the file it writes", line)
-                else:
-                    # The next line that names the file has to be its check.
-                    named = re.compile(rf"(?<![\w./$-]){re.escape(file)}(?![\w./-])")
-                    use = next((x for x in [rest, *lines[at + 1 :]] if named.search(x) or checked_file(x) == file), "")
-                    if checked_file(use) != file or any(map(GOES_ON.search, lines[at:])):
-                        bad("no checksum of the file it writes, before the file is used", line)
+                elif not (ends or re.match(r"set (-[a-z]*e[a-z]*( |$)|-o errexit)", lines[0])):
+                    bad("a wrong sum does not end this script; begin it with `set -euo pipefail`", line)
+                elif why := not_judged(lines, at) or unchecked(lines, at, which):
+                    bad(f"no checksum that is sure to stop a wrong file ({why}); give the download a line, and "
+                        'the next one to `echo "SUM  FILE" | sha256sum -c -`', line)  # fmt: skip
             for pattern, why in FETCHERS:
                 if re.search(pattern, line):
                     bad(why, line)
@@ -269,20 +336,29 @@ FETCHERS = (
 )
 
 
-def units(text: str) -> list[list[tuple[int, str]]]:
-    """The scripts of a workflow by job, because each job has a machine of its own; an action
-    is one unit."""
+def units(text: str) -> list[tuple[str, list[tuple[int, str]]]]:
+    """The jobs of a workflow, each as its text and its scripts, because each has a machine of
+    its own; an action is one unit."""
     heads = [n for n, line in enumerate(text.split("\n"), 1) if re.match(r"^  [\w-]+:\s*(#.*)?$", line)]
     if "\njobs:" not in f"\n{text}":
         heads = []
     jobs: dict[int, list[tuple[int, str]]] = {}
     for number, script in run_blocks(text):
         jobs.setdefault(max((h for h in heads if h < number), default=0), []).append((number, script))
-    return list(jobs.values())
+    lines = text.split("\n")
+    ends = {h: min((x for x in heads if x > h), default=len(lines) + 1) for h in jobs}
+    return [("\n".join(lines[max(h - 1, 0) : ends[h] - 1]), scripts) for h, scripts in jobs.items()]
 
 
 def downloads(name: str, text: str) -> list[str]:
-    return [f"download: {name}:{line}: {why}" for unit in units(text) for line, why in downloads_in(unit)]
+    found = []
+    for around, scripts in units(text):
+        found += [f"download: {name}:{line}: {why}" for line, why in downloads_in(scripts)]
+        # What decides whether a failed check ends the job, and is not in the script.
+        setting = re.search(r"(?m)^[^#\n]*(continue-on-error:|shell: (?!bash\s*(#.*)?$).*|\bwindows-)", around)
+        if setting and any(re.search(r"(?m)^\s*(curl|wget)\s", without_comments(script)) for _, script in scripts):
+            found.append(f"download: {name}: with `{setting[0].strip()}` in the job, a wrong sum may not end it")
+    return found
 
 
 # ---- deploy-ref --------------------------------------------------------------
@@ -340,17 +416,19 @@ def glob_regex(pattern: str) -> re.Pattern[str]:
 
 def filter_list(text: str, key: str) -> list[str]:
     """The patterns under `key:` in one of ci.yml's paths-filter lists, `*shared`'s with them."""
-    return patterns_at(text, rf"{re.escape(key)}:[ ]*(?:&\w+)?", key)
+    return patterns_at(text, rf"{re.escape(key)}:[ ]*(?:&[\w-]+)?", key)
 
 
-def patterns_at(text: str, head: str, key: str) -> list[str]:
+def patterns_at(text: str, head: str, key: str, seen: tuple[str, ...] = ()) -> list[str]:
     """The patterns under the line `head`, and under the anchors that they name."""
+    if key in seen:
+        raise ValueError(f"filter list `{key}` names itself")
     m = re.search(rf"^( +){head}[ ]*\n((?:\1 +[^\n]*\n)+)", text, re.M)
     if not m:
         raise ValueError(f"no filter list `{key}`")
     patterns = re.findall(r"^\s*- '([^']+)'\s*$", m[2], re.M)
-    for alias in re.findall(r"^\s*- \*(\w+)\s*$", m[2], re.M):
-        patterns += patterns_at(text, rf"[\w-]+:[ ]*&{alias}", f"&{alias}")
+    for alias in re.findall(r"^\s*- \*([\w-]+)\s*$", m[2], re.M):
+        patterns += patterns_at(text, rf"[\w-]+:[ ]*&{re.escape(alias)}", f"&{alias}", (*seen, key))
     if not patterns:
         raise ValueError(f"filter list `{key}` is empty")
     return patterns
@@ -775,9 +853,9 @@ def script_downloads(root: Path, run: set[str]) -> list[str]:
     those that a workflow or an action runs, one level deep."""
     own = (root / ".github").glob
     found = []
-    for path in sorted({*own("scripts/*.sh"), *own("actions/**/*.sh"), *(root / f for f in run if f.endswith(".sh"))}):
+    for path in sorted({*own("scripts/**/*.sh"), *own("actions/**/*.sh"), *(root / f for f in run if f.endswith(".sh"))}):
         script, name = path.read_text(encoding="utf-8"), str(path.relative_to(root))
-        found += [f"download: {name}: {why}" for _, why in downloads_in([(1, script)])]
+        found += [f"download: {name}: {why}" for _, why in downloads_in([(1, script)], ends=False)]
     return found
 
 
