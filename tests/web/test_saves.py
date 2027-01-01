@@ -149,8 +149,20 @@ REFUSED_WRITES = """(own) => {
   };
 }"""
 # Another page's save: it is put into localStorage while the first save of this one is on its way
-# to IndexedDB. `window.__theirs` is its bytes then.
+# to IndexedDB. `window.__theirs` is its bytes then. localStorage is read again from that save
+# on, and not by the clock: the game writes to its save memory when it starts, so the first save
+# comes by itself, sooner or later after the load.
 ANOTHER_PAGE = """() => {
+  const get = IDBObjectStore.prototype.get, open = IDBFactory.prototype.open;
+  let loaded = false;
+  IDBObjectStore.prototype.get = function (key) {
+    loaded ||= /:battery$/.test(key);
+    return get.apply(this, arguments);
+  };
+  IDBFactory.prototype.open = function () {
+    if (loaded) window.__local = [];
+    return open.apply(this, arguments);
+  };
   const put = IDBObjectStore.prototype.put;
   window.__theirs = null;
   IDBObjectStore.prototype.put = function (value, key) {
@@ -768,9 +780,8 @@ class Saves(unittest.TestCase):
         first = p.local()[1]
         p.open()
         p.store(opens=True, local_fails=("getItem",))
-        p.load(self.rom)
-        p.store(opens=True)
         p.page.evaluate(ANOTHER_PAGE)
+        p.load(self.rom)
         p.press_until(lambda: p.page.evaluate("() => window.__theirs") is not None, "a save")
         theirs = p.page.evaluate("() => window.__theirs")
         self.assertNotEqual(theirs, first)
@@ -813,8 +824,9 @@ class Saves(unittest.TestCase):
 
     @photographed
     def test_a_save_the_game_did_not_take_is_moved_and_not_written_over(self) -> None:
-        """v3.8.4. An old copy without the mark is in localStorage, and later IndexedDB does not
-        open: what is played then goes to localStorage, and the old copy to another name."""
+        """v3.8.4. An old copy without the mark is in localStorage. It is kept beside the record
+        when the game is loaded, and the place is free for what is played while IndexedDB does not
+        open."""
         p = self.player("solo")
         p.load(self.rom)
         p.play_until(2)
@@ -822,10 +834,13 @@ class Saves(unittest.TestCase):
         p.page.evaluate("(k) => localStorage.setItem(k, btoa('old'))", key)
         p.open()
         p.load(self.rom)
-        p.store(opens=False)
         value = lambda k: p.page.evaluate("(k) => localStorage.getItem(k)", k)  # noqa: E731
-        p.press_until(lambda: value(key).startswith("newer:"), "a save in the other store")
-        self.assertEqual(value(key + ":apart"), "b2xk")
+        p.until(lambda: value(key) is None, "the old copy to go", 20)
+        self.assertEqual(self.beside(p), [list(b"old")])
+        p.store(opens=False)
+        p.press_until(lambda: (value(key) or "").startswith("newer:"), "a save in the other store")
+        p.store(opens=True)
+        self.assertEqual(self.beside(p), [list(b"old")])
 
     @photographed
     def test_a_state_goes_over_a_copy_that_cannot_be_removed(self) -> None:

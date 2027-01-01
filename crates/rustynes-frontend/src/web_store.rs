@@ -323,8 +323,6 @@ pub enum Place {
     Local {
         /// With a [`Mark`], which says [`Session::seen`].
         newer: bool,
-        /// Something else is there, or may be: it is moved to another name first.
-        keep_first: bool,
     },
 }
 
@@ -335,10 +333,12 @@ impl Session {
         self.seen
     }
 
-    /// `IndexedDB` has the note of this number.
+    /// `IndexedDB` has the note of this number. It only rises.
     #[must_use]
     pub const fn knowing(mut self, note: u64) -> Self {
-        self.seen = note;
+        if self.seen < note {
+            self.seen = note;
+        }
         self
     }
 
@@ -395,7 +395,6 @@ impl Session {
         // Where it was not read, what `IndexedDB` holds is not known, even if it opens by now.
         Place::Local {
             newer: read || self.local_was_newer,
-            keep_first: !matches!(self.beside, Beside::Nothing),
         }
     }
 
@@ -590,15 +589,10 @@ mod tests {
     const fn indexed(copies: Copies) -> Place {
         Place::Indexed { copies }
     }
-    const fn kept(newer: bool, keep_first: bool) -> Place {
-        Place::Local { newer, keep_first }
-    }
     const INDEXED: Place = indexed(Copies::Leave);
     const RETIRE: Place = indexed(Copies::Retire);
-    const NEWER: Place = kept(true, false);
-    const PLAIN: Place = kept(false, false);
-    /// Another save is in `localStorage`: it is moved away before one is put there.
-    const NEWER_BESIDE: Place = kept(true, true);
+    const NEWER: Place = Place::Local { newer: true };
+    const PLAIN: Place = Place::Local { newer: false };
 
     /// The ordinary browser, and the copy an old build left in `localStorage`: it
     /// fills an empty slot and never replaces a record.
@@ -607,7 +601,7 @@ mod tests {
         let one = || Indexed::Read(Some(vec![1]));
         let none = || Indexed::Read(None);
         assert_eq!(outcome(one(), Ok(None)), (Some(1), INDEXED, NEWER));
-        let beside = (Some(1), INDEXED, NEWER_BESIDE);
+        let beside = (Some(1), INDEXED, NEWER);
         assert_eq!(outcome(one(), local(2, false)), beside);
         assert_eq!(outcome(none(), local(2, false)), (Some(2), RETIRE, NEWER));
         assert_eq!(outcome(none(), Ok(None)), (None, INDEXED, NEWER));
@@ -625,20 +619,20 @@ mod tests {
         let find = indexed(Copies::Find);
         for why in [StoreError::Unread("x".into()), StoreError::Shut] {
             let got = outcome(one(), Err(why.clone()));
-            assert_eq!(got, (Some(1), find, NEWER_BESIDE), "{why}");
+            assert_eq!(got, (Some(1), find, NEWER), "{why}");
         }
         // It would be the only one. A page that may never use the store can still save.
         assert!(pick(Indexed::Read(None), Err("x".into())).is_err());
         let got = outcome(Indexed::Read(None), Err(StoreError::Shut));
-        assert_eq!(got, (None, find, NEWER_BESIDE));
+        assert_eq!(got, (None, find, NEWER));
         // Until the browser has said that nothing old can come first, it is asked each time.
         let (_, mut s) = pick(one(), Err(StoreError::Shut)).unwrap();
         s.stored(find, false);
         assert_eq!(s.place(true), find);
         s.stored(find, true);
-        assert_eq!((s.place(true), s.place(false)), (INDEXED, NEWER_BESIDE));
+        assert_eq!((s.place(true), s.place(false)), (INDEXED, NEWER));
         // Now it holds this session's own.
-        s.stored(NEWER_BESIDE, true);
+        s.stored(NEWER, true);
         assert_eq!((s.place(true), s.place(false)), (RETIRE, NEWER));
     }
 

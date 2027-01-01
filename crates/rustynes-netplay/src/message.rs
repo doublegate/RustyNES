@@ -136,7 +136,8 @@ impl SessionIdentity {
     /// made afterwards is not covered by the handshake (the periodic desync
     /// checksum is what catches it then).
     ///
-    /// Of a disk game the disk is part of it, as it is in the drive (v3.8.4): a disk is
+    /// Of a disk game the disk is part of it, as it is in the drive, and which side is
+    /// inserted (v3.8.4): a disk is
     /// its own save, a match starts with it as it is, and the ROM hash is that of the
     /// original one. Two players with saves of their own were let in, and their machines
     /// then parted.
@@ -146,7 +147,13 @@ impl SessionIdentity {
     pub fn of(nes: &Nes) -> Self {
         let mut config_hash = rustynes_core::config_digest(nes);
         if nes.disk_side_count() != 0 {
-            let disk = fnv1a64(&nes.disk_image_bytes()).to_le_bytes();
+            let mut disk = nes.disk_image_bytes();
+            // The power cycle that begins a match leaves the side in the drive, or none.
+            let side = nes
+                .inserted_disk_side()
+                .map_or(u64::MAX, |side| side as u64);
+            disk.extend(side.to_le_bytes());
+            let disk = fnv1a64(&disk).to_le_bytes();
             for (byte, of_disk) in config_hash.iter_mut().zip(disk) {
                 *byte ^= of_disk;
             }
@@ -1198,6 +1205,9 @@ mod tests {
         let of = |disk: &[u8]| SessionIdentity::of(&Nes::from_disk(disk, &bios).expect("a disk"));
         let ours = of(&disk);
         assert_eq!(ours, of(&disk));
+        let mut ejected = Nes::from_disk(&disk, &bios).expect("a disk");
+        ejected.set_disk_side(None);
+        assert_ne!(ours.config_hash, SessionIdentity::of(&ejected).config_hash);
         disk[100] ^= 1;
         assert_ne!(ours.config_hash, of(&disk).config_hash);
     }

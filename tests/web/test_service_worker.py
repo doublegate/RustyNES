@@ -20,7 +20,7 @@ import harness
 from playwright.sync_api import Error, sync_playwright
 
 OLD_WORKER = Path(__file__).parent / "fixtures" / "sw-v2.js"
-CACHE = "rustynes-shell-v3"
+CACHE = "rustynes-shell-v4"
 B, C = "b" * 16, "c" * 16
 
 # Cache name -> [the script hash its page names, the names of its other files].

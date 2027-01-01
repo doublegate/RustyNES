@@ -15,6 +15,8 @@
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
+use std::task::{Poll, Waker};
 
 use rustynes_core::save_copy::{COPIES, Copy, place_for};
 
@@ -52,11 +54,26 @@ pub trait Stores {
 
     /// Open `IndexedDB`.
     async fn open(&self) -> Result<Self::Db, NoDb>;
+    /// The records `key` and `other` as they are at one moment. `None` only where there is
+    /// none.
+    async fn read_both(
+        &self,
+        db: &Self::Db,
+        key: &str,
+        other: &str,
+    ) -> Result<(Option<Vec<u8>>, Option<Vec<u8>>), StoreError>;
     /// The record `key`. `Ok(None)` only when there is none.
     async fn read(&self, db: &Self::Db, key: &str) -> Result<Option<Vec<u8>>, StoreError>;
     /// Store a record, in one transaction with what [`Over`] asks.
     async fn write(&self, db: &Self::Db, key: &str, bytes: &[u8], over: Over)
     -> Result<(), String>;
+    /// Make the record `key` what `change` makes of it, in one transaction. Returns it.
+    async fn amend(
+        &self,
+        db: &Self::Db,
+        key: &str,
+        change: impl FnOnce(Option<Vec<u8>>) -> Vec<u8>,
+    ) -> Result<Vec<u8>, String>;
 
     /// Whether the page has `localStorage`, and may use it.
     fn has_local(&self) -> bool;
@@ -82,8 +99,6 @@ pub trait Stores {
 
 /// Which copy in `localStorage` [`Keeper::retire_copy`] is about.
 enum Older {
-    /// The one that is there.
-    Whatever,
     /// The one of this text, or none, and no other: another page may have saved since.
     This(Option<String>),
     /// One that could not be read, or is damaged. It stays.
@@ -111,8 +126,8 @@ pub struct Keeper<S> {
     /// The saves ([`print_of`]) of which the player was told that they are kept apart, or,
     /// with `false`, that no copy could be made.
     pub apart_said: RefCell<BTreeSet<(u64, bool)>>,
-    /// The states for which the player was told that `localStorage` cannot be read.
-    pub unseen_said: RefCell<BTreeSet<String>>,
+    /// Who is at work with each record, and who waits ([`Keeper::take_place`]).
+    lines: Rc<RefCell<BTreeMap<String, Line>>>,
 }
 
 /// What the player reads when a save in `localStorage` is not the one the game goes on from.
@@ -123,26 +138,123 @@ const KEPT_BESIDE: &str = "The browser's other store has another save of this ga
 const LEFT_THERE: &str =
     "The browser's other store has another save of this game. It is left there";
 
+/// The steps of this page with one record: one at a time, in the order in which they were asked
+/// for. A game can be left and opened again while its last write is on its way, and a slot be
+/// saved twice. The second then finds what the first has left, in the stores and in
+/// [`Keeper::sessions`].
+#[derive(Default)]
+struct Line {
+    /// The number that the next one gets.
+    next: u64,
+    /// Those that wait or are at work.
+    in_it: BTreeSet<u64>,
+    waiting: Vec<Waker>,
+}
+
+/// A place in a [`Line`], until it is dropped. It is taken when a step is asked for, and not
+/// when its task first runs: what was asked for later comes later.
+pub struct InLine {
+    lines: Rc<RefCell<BTreeMap<String, Line>>>,
+    key: String,
+    number: u64,
+}
+
+impl InLine {
+    /// Wait until the steps before it are over.
+    async fn come(&self) {
+        core::future::poll_fn(|cx| match self.lines.borrow_mut().get_mut(&self.key) {
+            Some(line) if line.in_it.first() != Some(&self.number) => {
+                line.waiting.push(cx.waker().clone());
+                Poll::Pending
+            }
+            _ => Poll::Ready(()),
+        })
+        .await;
+    }
+}
+
+impl Drop for InLine {
+    fn drop(&mut self) {
+        let mut lines = self.lines.borrow_mut();
+        if let Some(line) = lines.get_mut(&self.key) {
+            line.in_it.remove(&self.number);
+            for waker in line.waiting.drain(..) {
+                waker.wake();
+            }
+            if line.in_it.is_empty() {
+                lines.remove(&self.key);
+            }
+        }
+    }
+}
+
+/// What a look into the two stores gave.
+struct Seen<Db> {
+    indexed: Indexed,
+    /// The connection, if there is one.
+    db: Option<Db>,
+    /// The record's note at the same moment.
+    note: Option<Note>,
+    /// What `localStorage` has.
+    text: Result<Option<String>, StoreError>,
+}
+
+/// What became of a copy in `localStorage` that is over.
+enum Retired {
+    /// It is not there.
+    Gone,
+    /// It is, and a [`Note`] of this number is about it.
+    Noted {
+        count: u64,
+        /// The note names it. Without that a state saved there still comes first.
+        named: bool,
+    },
+}
+
 /// Where a record's [`Note`] is. Written only when a copy in `localStorage` could not be
 /// removed.
 fn over_key(key: &str) -> String {
     format!("{key}:local-over")
 }
 
+/// The note that `record` is. Without one it is that of number 0.
+fn note_in(record: Option<&[u8]>) -> Note {
+    record.and_then(Note::from_bytes).unwrap_or_default()
+}
+
 impl<S: Stores> Keeper<S> {
     /// A page that has just been opened.
-    pub const fn new(stores: S) -> Self {
+    pub fn new(stores: S) -> Self {
         Self {
             stores,
             sessions: RefCell::new(BTreeMap::new()),
             apart_said: RefCell::new(BTreeSet::new()),
-            unseen_said: RefCell::new(BTreeSet::new()),
+            lines: Rc::default(),
+        }
+    }
+
+    /// The next place in the line of the record `key`.
+    #[must_use]
+    pub fn take_place(&self, key: String) -> InLine {
+        let mut lines = self.lines.borrow_mut();
+        let line = lines.entry(key.clone()).or_default();
+        line.next += 1;
+        line.in_it.insert(line.next);
+        InLine {
+            number: line.next,
+            lines: Rc::clone(&self.lines),
+            key,
         }
     }
 
     /// What `localStorage` has under `key`.
     fn local_read(&self, key: &str) -> Result<Option<Local>, StoreError> {
-        let Some(value) = self.stores.local_text(key)? else {
+        self.local_of(self.stores.local_text(key)?)
+    }
+
+    /// The copy that `text` of `localStorage` is.
+    fn local_of(&self, text: Option<String>) -> Result<Option<Local>, StoreError> {
+        let Some(value) = text else {
             return Ok(None);
         };
         let (encoded, newer) = decode_local(&value);
@@ -187,17 +299,8 @@ impl<S: Stores> Keeper<S> {
         Ok(())
     }
 
-    /// The note beside the record at `key`. Without one it is that of number 0.
-    async fn note_of(&self, db: &S::Db, key: &str) -> Result<Note, StoreError> {
-        let bytes = self.stores.read(db, &over_key(key)).await?;
-        Ok(bytes
-            .and_then(|bytes| Note::from_bytes(&bytes))
-            .unwrap_or_default())
-    }
-
     /// Something later than `localStorage`'s copy is stored at `key`: remove it, or note that
     /// it is over, so that it does not come first at the next visit.
-    /// Returns the number of the note, if one was made.
     ///
     /// # Errors
     ///
@@ -209,11 +312,13 @@ impl<S: Stores> Keeper<S> {
         key: &str,
         local_key: &str,
         older: &Older,
-    ) -> Result<Option<u64>, String> {
+    ) -> Result<Retired, String> {
         // Nothing waits between the look and the removal, so nothing comes between.
         let now = self.stores.local_text(local_key);
-        let (remove, named) = match older {
-            Older::Whatever => (true, now.ok().flatten()),
+        if now == Ok(None) {
+            return Ok(Retired::Gone);
+        }
+        let (remove, text) = match older {
             Older::This(text) => match now {
                 Ok(now) if now != *text => return Err("another page has saved there".into()),
                 now => (now.is_ok(), text.clone()),
@@ -221,32 +326,57 @@ impl<S: Stores> Keeper<S> {
             Older::Unseen => (false, None),
         };
         if remove && self.stores.local_remove(local_key) {
-            return Ok(None);
+            return Ok(Retired::Gone);
         }
-        let copy = named.and_then(|text| decode_local(&text).1);
-        let last = self.note_of(db, key).await.map_err(|why| why.to_string())?;
-        let note = last.next(copy);
-        self.stores
-            .write(db, &over_key(key), &note.to_bytes(), Over::Anything)
+        let copy = text.and_then(|text| decode_local(&text).1);
+        // In one transaction: another page may be noting something too.
+        let note = self
+            .stores
+            .amend(db, &over_key(key), |last| {
+                note_in(last.as_deref()).next(copy).to_bytes()
+            })
             .await?;
-        Ok(Some(note.count))
+        Ok(Retired::Noted {
+            count: note_in(Some(&note)).count,
+            named: copy.is_some(),
+        })
     }
 
-    /// What `IndexedDB` says of `key`, and the connection if there is one.
-    async fn read_indexed(&self, key: &str) -> Result<(Indexed, Option<S::Db>), StoreError> {
-        match self.stores.open().await {
-            Ok(db) => {
-                let record = self.stores.read(&db, key).await?;
-                Ok((Indexed::Read(record), Some(db)))
+    /// What the two stores have under `key` and `local_key`.
+    async fn look(&self, key: &str, local_key: &str) -> Result<Seen<S::Db>, StoreError> {
+        // Another page can move a save from one store to the other while this one reads, and
+        // then it would be in neither.
+        let mut tries = 0;
+        loop {
+            let before = self.stores.local_text(local_key);
+            let (indexed, db, note) = match self.stores.open().await {
+                Ok(db) => {
+                    let both = self.stores.read_both(&db, key, &over_key(key)).await?;
+                    (
+                        Indexed::Read(both.0),
+                        Some(db),
+                        Some(note_in(both.1.as_deref())),
+                    )
+                }
+                Err(NoDb::Absent) => (Indexed::Absent, None, None),
+                Err(NoDb::NotOpened) => (Indexed::NotOpened, None, None),
+            };
+            let text = self.stores.local_text(local_key);
+            tries += 1;
+            if text == before || tries == 3 {
+                return Ok(Seen {
+                    indexed,
+                    db,
+                    note,
+                    text,
+                });
             }
-            Err(NoDb::Absent) => Ok((Indexed::Absent, None)),
-            Err(NoDb::NotOpened) => Ok((Indexed::NotOpened, None)),
         }
     }
 
     // --- battery saves ---------------------------------------------------------------------------
 
-    /// Read a game's battery record. "None" and "could not be read" are told apart: a
+    /// Read a game's battery record, in its `place` in the line of [`Home::key`]. "None" and "could not be read" are told apart: a
     /// failed read that looked like "no save" would arm the session from power-on RAM, and
     /// its first write would replace the player's save with it.
     ///
@@ -270,32 +400,25 @@ impl<S: Stores> Keeper<S> {
     /// valid base64.
     pub async fn get_battery(
         &self,
+        place: InLine,
         home: Home,
         held: Option<&[u8]>,
         longer: Option<usize>,
     ) -> Result<Found, StoreError> {
-        // Another page can move a save from one store to the other while this one reads, and
-        // then it would be in neither.
-        let mut tries = 0;
-        let (indexed, db, note, text) = loop {
-            let before = self.stores.local_text(&home.local_key());
-            let (indexed, db) = self.read_indexed(&home.key()).await?;
-            let note = match &db {
-                Some(db) => Some(self.note_of(db, &home.key()).await?),
-                None => None,
-            };
-            let text = self.stores.local_text(&home.local_key());
-            tries += 1;
-            if text == before || tries == 3 {
-                break (indexed, db, note, text);
-            }
-        };
+        place.come().await;
+        let key = home.key();
+        let Seen {
+            indexed,
+            db,
+            note,
+            text,
+        } = self.look(&key, &home.local_key()).await?;
         let indexed = indexed.with_a_store(self.stores.has_local())?;
         let has_record = matches!(indexed, Indexed::Read(Some(_)));
-        let local = self.local_read(&home.local_key());
+        let local = text.clone().and_then(|text| self.local_of(text));
         // One that the note names is what the record followed from. Any other that is not
         // taken is somebody's save.
-        let other = matches!((&local, note), (Ok(Some(l)), Some(note)) if !l.is_named_by(note));
+        let over = matches!((&local, note), (Ok(Some(l)), Some(note)) if l.is_named_by(note));
         let counts = |l: Local| match note {
             Some(note) => l.unless_over(note),
             None => l,
@@ -303,8 +426,11 @@ impl<S: Stores> Keeper<S> {
         let (bytes, session) = pick(indexed, local.clone().map(|l| l.map(counts)))?;
         let mut session = note.map_or(session, |note| session.knowing(note.count));
         match (session.beside(), local, &db) {
-            (Beside::Another, Ok(Some(l)), Some(db)) if other => {
-                if bytes.as_ref() == Some(&l.bytes) || self.set_aside(db, home, &l.bytes).await {
+            (Beside::Another, Ok(Some(l)), Some(db)) => {
+                if over
+                    || bytes.as_ref() == Some(&l.bytes)
+                    || self.set_aside(db, home, &l.bytes).await
+                {
                     // Unless another page has saved there since.
                     if self.stores.local_text(&home.local_key()) == text
                         && self.stores.local_remove(&home.local_key())
@@ -474,7 +600,8 @@ impl<S: Stores> Keeper<S> {
     /// The outcome is reported back to `crate::web_battery::WebBattery::written`, which
     /// moves the baseline only on success, so a rejected write (a full quota) is retried at
     /// the next comparison.
-    pub async fn put_battery(&self, write: &WebBatteryWrite) -> bool {
+    pub async fn put_battery(&self, turn: InLine, write: &WebBatteryWrite) -> bool {
+        turn.come().await;
         let home = write.home();
         let Some(session) = self.sessions.borrow().get(&home).copied() else {
             self.stores
@@ -494,24 +621,16 @@ impl<S: Stores> Keeper<S> {
                 self.put_indexed(db, home, write.bytes(), over, copies, session.local())
                     .await
             }
-            (Place::Local { newer, keep_first }, _) => {
+            (Place::Local { newer }, _) => {
                 // Nothing waits here, so nothing comes between.
-                let fits =
-                    |held: Option<Local>| held.is_none_or(|h| h.bytes.len() == write.bytes().len());
-                let names: Vec<_> = (0..COPIES).map(|n| apart_key(&local_key, n)).collect();
-                if over != Over::Anything && !self.local_read(&local_key).is_ok_and(fits) {
-                    Err("the record in localStorage is damaged and is not replaced".into())
-                } else if keep_first && let Err(why) = self.local_set_aside(&local_key, &names) {
-                    Err(format!("the other save there is not replaced: {why}"))
-                } else {
-                    let mark = newer.then(|| Mark {
-                        seen: session.seen(),
-                        over: session.known(),
-                        own: 0,
-                    });
-                    self.local_write(&local_key, write.bytes(), mark)
-                        .map(|()| (true, None))
-                }
+                let mark = newer.then(|| Mark {
+                    seen: session.seen(),
+                    over: session.known(),
+                    own: 0,
+                });
+                self.make_room(&local_key, write.bytes(), over, session.local())
+                    .and_then(|()| self.local_write(&local_key, write.bytes(), mark))
+                    .map(|()| (true, None))
             }
             (Place::Indexed { .. }, Err(_)) => Err("IndexedDB did not open".into()),
         };
@@ -531,6 +650,37 @@ impl<S: Stores> Keeper<S> {
             }
         }
         true
+    }
+
+    /// `bytes` are to stand under `local_key`: whatever is there and is not the copy that this
+    /// session follows from (`own`) is moved to another name first.
+    ///
+    /// # Errors
+    ///
+    /// It could not be moved, or is not to be replaced. Nothing may then be written there.
+    fn make_room(
+        &self,
+        local_key: &str,
+        bytes: &[u8],
+        over: Over,
+        own: Option<u64>,
+    ) -> Result<(), String> {
+        let text = self
+            .stores
+            .local_text(local_key)
+            .map_err(|why| why.to_string())?;
+        let held = self.local_of(text);
+        if over != Over::Anything
+            && !matches!(&held, Ok(held) if held.as_ref().is_none_or(|h| h.bytes.len() == bytes.len()))
+        {
+            return Err("the record in localStorage is damaged and is not replaced".into());
+        }
+        if matches!(&held, Ok(Some(held)) if own == Some(print_of(Some(&held.bytes)))) {
+            return Ok(());
+        }
+        let names: Vec<_> = (0..COPIES).map(|n| apart_key(local_key, n)).collect();
+        self.local_set_aside(local_key, &names)
+            .map_err(|why| format!("the other save there is not replaced: {why}"))
     }
 
     /// The part of [`Self::put_battery`] that goes to `IndexedDB`. Returns whether no copy in
@@ -565,92 +715,86 @@ impl<S: Stores> Keeper<S> {
                 "battery save: an older copy stays in localStorage ({why})"
             ));
         }
-        Ok((retired.is_ok(), retired.ok().flatten()))
+        Ok(match retired {
+            Ok(Retired::Gone) => (true, None),
+            Ok(Retired::Noted { count, .. }) => (true, Some(count)),
+            Err(_) => (false, None),
+        })
     }
 
     // --- save states -----------------------------------------------------------------------------
 
     /// Store the state `blob` under `key`, or under `local_key` in `localStorage` where
-    /// `IndexedDB` does not open.
+    /// `IndexedDB` does not open. `Ok(Some(why))`: it is stored, and may not be the one that
+    /// comes first later. The player has asked for this save, so that is said every time.
     ///
     /// # Errors
     ///
-    /// v2.9.9 (NF-19): a short reason when the state was NOT stored, or may not be the one
-    /// that comes first later, so the caller can show it.
-    pub async fn put_state(&self, key: &str, local_key: &str, blob: &[u8]) -> Result<(), String> {
+    /// v2.9.9 (NF-19): a short reason when the state was NOT stored.
+    pub async fn put_state(
+        &self,
+        place: InLine,
+        key: &str,
+        local_key: &str,
+        blob: &[u8],
+    ) -> Result<Option<&'static str>, String> {
+        place.come().await;
         let Ok(db) = self.stores.open().await else {
             self.stores
                 .log("save state: IndexedDB unavailable, so localStorage takes it");
             // The player has just chosen this state for this slot, so it is newer than
             // whatever IndexedDB has there (`web_store`, rule 2).
+            let newest = Mark {
+                seen: Mark::CHOSEN,
+                ..Mark::default()
+            };
             return self
-                .local_write(
-                    local_key,
-                    blob,
-                    Some(Mark {
-                        seen: Mark::CHOSEN,
-                        ..Mark::default()
-                    }),
-                )
+                .local_write(local_key, blob, Some(newest))
+                .map(|()| None)
                 .map_err(|why| format!("browser storage unavailable or full ({why})"));
         };
+        // What another page saves there from now on is later than this one.
+        let older = self
+            .stores
+            .local_text(local_key)
+            .map_or(Older::Unseen, Older::This);
         if let Err(why) = self.stores.write(&db, key, blob, Over::Anything).await {
             self.stores.log(&format!("save state: not stored ({why})"));
             return Err(format!(
                 "the browser did not store it ({why}; is its storage full?)"
             ));
         }
-        let unseen = matches!(
-            self.local_read(local_key),
-            Err(StoreError::Shut | StoreError::Unread(_))
-        );
-        let noted = match self
-            .retire_copy(&db, key, local_key, &Older::Whatever)
-            .await
-        {
-            Ok(noted) => noted.is_some(),
+        Ok(match self.retire_copy(&db, key, local_key, &older).await {
+            Ok(Retired::Gone | Retired::Noted { named: true, .. }) => None,
+            // One that was saved while IndexedDB did not open says "the newest" of itself.
+            Ok(Retired::Noted { named: false, .. }) => Some(
+                "the browser's other store cannot be read: an older one in it may come first later",
+            ),
             Err(why) => {
                 self.stores
-                    .log(&format!("save state: an older one stays ({why})"));
-                return Err(
-                    "it is stored, but an older one could not be removed and may come first later"
-                        .into(),
-                );
+                    .log(&format!("save state: another one stays ({why})"));
+                Some("another one is in the browser's other store and may come first later")
             }
-        };
-        // One that was saved while IndexedDB did not open says "the newest" of itself, and
-        // cannot be named in the note while it cannot be read.
-        // One that could be removed all the same is no matter.
-        if unseen && noted && self.unseen_said.borrow_mut().insert(key.into()) {
-            return Err(
-                "it is stored, but the browser's other store cannot be read: an older one in it \
-                 may come first later"
-                    .into(),
-            );
-        }
-        Ok(())
+        })
     }
 
-    /// What the two stores have for the state `key`, without moving anything.
-    async fn look_state(
+    /// Of what the two stores have for a state, the one that comes first, whether
+    /// `localStorage` could not be read, and what the look found out.
+    fn first_state(
         &self,
-        db: Option<&S::Db>,
         indexed: Indexed,
-        key: &str,
-        local_key: &str,
-    ) -> Result<(Option<Vec<u8>>, Session), StoreError> {
+        note: Option<Note>,
+        text: Result<Option<String>, StoreError>,
+    ) -> Result<(Option<Vec<u8>>, bool, Session), StoreError> {
         let indexed = indexed.with_a_store(self.stores.has_local())?;
-        let local = self.local_read(local_key);
-        let marked = matches!(&local, Ok(Some(l)) if l.newer.is_some());
-        let local = match db.filter(|_| marked) {
-            // Without its note it is not known which of the two is the newer one.
-            Some(db) => {
-                let note = self.note_of(db, key).await?;
-                local.map(|l| l.map(|l| l.unless_over(note)))
-            }
-            None => local,
+        let local = text.and_then(|text| self.local_of(text));
+        let unread = matches!(&local, Err(StoreError::Unread(_)));
+        let counts = |l: Local| match note {
+            Some(note) => l.unless_over(note),
+            None => l,
         };
-        pick(indexed, local)
+        let (bytes, session) = pick(indexed, local.map(|l| l.map(counts)))?;
+        Ok((bytes, unread, session))
     }
 
     /// Read a state back: `Ok(None)` when the slot is empty.
@@ -663,12 +807,17 @@ impl<S: Stores> Keeper<S> {
     /// # Errors
     ///
     /// The slot could not be read, or holds something else than a state.
-    pub async fn get_state(&self, key: &str, local_key: &str) -> Result<Option<Vec<u8>>, String> {
-        let (indexed, db) = self.read_indexed(key).await.map_err(|e| e.to_string())?;
-        let empty = indexed == Indexed::Read(None);
-        let (bytes, session) = self
-            .look_state(db.as_ref(), indexed, key, local_key)
-            .await
+    pub async fn get_state(
+        &self,
+        place: InLine,
+        key: &str,
+        local_key: &str,
+    ) -> Result<Option<Vec<u8>>, String> {
+        place.come().await;
+        let seen = self.look(key, local_key).await.map_err(|e| e.to_string())?;
+        let empty = seen.indexed == Indexed::Read(None);
+        let (bytes, unread, session) = self
+            .first_state(seen.indexed, seen.note, seen.text)
             .map_err(|e| e.to_string())?;
         let Some(bytes) = bytes else {
             return if session.missed() {
@@ -677,7 +826,7 @@ impl<S: Stores> Keeper<S> {
                 Ok(None)
             };
         };
-        if matches!(self.local_read(local_key), Err(StoreError::Unread(_))) {
+        if unread {
             self.stores.tell(
                 "The browser's other store cannot be read: it may have a newer state for this slot"
                     .into(),
@@ -691,7 +840,7 @@ impl<S: Stores> Keeper<S> {
             );
         }
         // `Over::Nothing`: the player may have saved to the slot since it was read.
-        if let Some(db) = db
+        if let Some(db) = seen.db
             && empty
             && self
                 .stores
@@ -719,21 +868,20 @@ impl<S: Stores> Keeper<S> {
         let mut out = Vec::with_capacity(keys.len());
         let db = self.stores.open().await;
         for (key, local_key) in keys {
-            let indexed = match &db {
-                Ok(db) => self.stores.read(db, key).await.map(Indexed::Read),
-                Err(NoDb::Absent) => Ok(Indexed::Absent),
-                Err(NoDb::NotOpened) => Ok(Indexed::NotOpened),
-            };
-            let found = match indexed {
-                Ok(indexed) => {
-                    self.look_state(db.as_ref().ok(), indexed, key, local_key)
-                        .await
-                }
-                Err(why) => Err(why),
-            };
+            let seen =
+                match &db {
+                    Ok(db) => self.stores.read_both(db, key, &over_key(key)).await.map(
+                        |(record, note)| (Indexed::Read(record), Some(note_in(note.as_deref()))),
+                    ),
+                    Err(NoDb::Absent) => Ok((Indexed::Absent, None)),
+                    Err(NoDb::NotOpened) => Ok((Indexed::NotOpened, None)),
+                };
+            let found = seen.and_then(|(indexed, note)| {
+                self.first_state(indexed, note, self.stores.local_text(local_key))
+            });
             out.push(match found {
-                Ok((None, session)) if session.missed() => Err("it did not open".into()),
-                found => found.map(|(bytes, _)| bytes),
+                Ok((None, _, session)) if session.missed() => Err("it did not open".into()),
+                found => found.map(|(bytes, ..)| bytes),
             });
         }
         out

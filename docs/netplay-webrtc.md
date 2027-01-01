@@ -190,7 +190,8 @@ cartridge board and every `HardwareOptions` field), and a difference fails with
 `NetplayError::ConfigMismatch`. Peers refuse rather than adopt the host's
 options (ADR 0044). From v3.0.0 (`PROTOCOL_VERSION` 6, magic `"RNE6"`, ADR
 0045) the identity also carries the emulation epoch. Of a disk game the
-disk in the drive is part of the configuration (v3.8.4): a disk is its own save, the match
+disk in the drive, and which side is in, are part of the configuration (v3.8.4): a disk is
+its own save, the match
 starts with it as it is, and two that differ are refused where their machines used to part.
 So v3.8.4 plays no disk game with v3.8.3, whatever the disks are; the epoch, which is
 compared first, says that it is another version. Another epoch, or an

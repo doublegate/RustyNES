@@ -158,6 +158,16 @@ pub struct IceServer {
 }
 
 impl IceServer {
+    /// A credential-less server from one URL.
+    #[must_use]
+    pub fn from_url(url: &str) -> Self {
+        Self {
+            urls: vec![url.to_string()],
+            username: None,
+            credential: None,
+        }
+    }
+
     /// A server from one entry of the configured list: the URL, and for a TURN server the
     /// user and the credential before its host, as `turn:user:credential@host:3478`
     /// (v3.8.4). A browser takes them beside the URL only, and refuses one that has them
@@ -165,22 +175,22 @@ impl IceServer {
     ///
     /// The credential ends at the last `@` and the user at the first `:`, so a credential
     /// may have either. `None` for a relay with an `@` and without a user, a credential or a
-    /// host: a browser makes no connection at all with such an entry in its list.
+    /// host, and for one written like a web address: a browser makes no connection at all
+    /// with such an entry in its list.
     #[must_use]
-    pub fn from_url(url: &str) -> Option<Self> {
-        let plain = || Self {
-            urls: vec![url.to_string()],
-            username: None,
-            credential: None,
-        };
-        let Some((scheme, rest)) = url.split_once(':') else {
-            return Some(plain());
+    pub fn from_entry(entry: &str) -> Option<Self> {
+        let plain = || Some(Self::from_url(entry));
+        let Some((scheme, rest)) = entry.split_once(':') else {
+            return plain();
         };
         if !scheme.eq_ignore_ascii_case("turn") && !scheme.eq_ignore_ascii_case("turns") {
-            return Some(plain());
+            return plain();
+        }
+        if rest.starts_with('/') {
+            return None;
         }
         let Some((user, host)) = rest.rsplit_once('@') else {
-            return Some(plain());
+            return plain();
         };
         let (user, credential) = user.split_once(':')?;
         if user.is_empty() || credential.is_empty() || host.is_empty() {
@@ -710,7 +720,7 @@ mod tests {
             ("stun:me:x@a.example", "stun:me:x@a.example", None, None),
             ("nothing", "nothing", None, None),
         ] {
-            let server = IceServer::from_url(entry).expect("a server");
+            let server = IceServer::from_entry(entry).expect("a server");
             assert_eq!(server.urls, [url]);
             assert_eq!(server.username.as_deref(), user);
             assert_eq!(server.credential.as_deref(), credential);
@@ -721,8 +731,10 @@ mod tests {
             "turn:me:@a.example:3478",
             "turns:me:pass@",
             "turn:@",
+            "turn://me:pass@a.example",
+            "turn:a.example?x=b@c",
         ] {
-            assert_eq!(IceServer::from_url(none), None, "{none}");
+            assert_eq!(IceServer::from_entry(none), None, "{none}");
         }
     }
 
@@ -769,8 +781,8 @@ mod tests {
         assert_eq!(ice.expires_at, 1_792_200_000);
         assert_eq!(ice.ice_servers.len(), 2);
         assert_eq!(
-            Some(&ice.ice_servers[0]),
-            IceServer::from_url("stun:stun.cloudflare.com:3478").as_ref()
+            ice.ice_servers[0],
+            IceServer::from_url("stun:stun.cloudflare.com:3478")
         );
         assert_eq!(ice.ice_servers[1].urls.len(), 3);
         assert_eq!(

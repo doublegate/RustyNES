@@ -63,7 +63,7 @@ use web_sys::{
 use crate::save_state::hex_sha256;
 use crate::wasm_io::log;
 use crate::web_battery::Home;
-use crate::web_keep::{Found, Keeper, NoDb, Over, Stores};
+use crate::web_keep::{Found, InLine, Keeper, NoDb, Over, Stores};
 use crate::web_store::{Session, StoreError};
 
 /// IndexedDB database name.
@@ -299,6 +299,38 @@ impl Stores for Browser {
         open_db().await
     }
 
+    async fn read_both(
+        &self,
+        db: &Db,
+        key: &str,
+        other: &str,
+    ) -> Result<(Option<Vec<u8>>, Option<Vec<u8>>), StoreError> {
+        let (_tx, store) = begin(db, IdbTransactionMode::Readonly)?;
+        let first = stored_bytes(&store, key).await?;
+        Ok((first, stored_bytes(&store, other).await?))
+    }
+
+    async fn amend(
+        &self,
+        db: &Db,
+        key: &str,
+        change: impl FnOnce(Option<Vec<u8>>) -> Vec<u8>,
+    ) -> Result<Vec<u8>, String> {
+        let (tx, store) = begin(db, IdbTransactionMode::Readwrite)?;
+        // Nothing but requests of `store` may be waited for here: the browser ends a
+        // transaction that has none.
+        let last = stored_bytes(&store, key)
+            .await
+            .map_err(|why| why.to_string())?;
+        let new = change(last);
+        let value = js_sys::Uint8Array::from(new.as_slice());
+        store
+            .put_with_key(value.as_ref(), &JsValue::from_str(key))
+            .map_err(|_| "IndexedDB write failed")?;
+        committed(&tx).await?;
+        Ok(new)
+    }
+
     async fn read(&self, db: &Db, key: &str) -> Result<Option<Vec<u8>>, StoreError> {
         read_record(db, key).await
     }
@@ -360,21 +392,27 @@ fn keeper() -> Rc<Keeper<Browser>> {
 /// Persist `blob` to the IDB slot keyed by the ROM SHA-256 + `slot`.
 ///
 /// Async: logs any browser failure. Callers drive this from a gesture
-/// handler via `spawn_local`.
+/// handler via `spawn_local`. Its turn with this slot is taken at the call, so a state that is
+/// saved or loaded after it comes after it.
 ///
 /// # Errors
 ///
 /// v2.9.9 (NF-19): a short reason when the state was NOT stored, so the
 /// caller can show it (the outcome used to reach the browser console only).
-pub async fn put_state(rom_sha256: [u8; 32], slot: u8, blob: Vec<u8>) -> Result<(), String> {
+pub fn put_state(
+    rom_sha256: [u8; 32],
+    slot: u8,
+    blob: Vec<u8>,
+) -> impl Future<Output = Result<Option<&'static str>, String>> {
     let (key, local_key) = state_keys(&rom_sha256, slot);
-    keeper().put_state(&key, &local_key, &blob).await?;
-    log(&format!(
-        "state saved to slot {} ({} bytes)",
-        slot + 1,
-        blob.len()
-    ));
-    Ok(())
+    let keeper = keeper();
+    let place = keeper.take_place(key.clone());
+    async move {
+        let doubt = keeper.put_state(place, &key, &local_key, &blob).await?;
+        let (slot, size) = (slot + 1, blob.len());
+        log(&format!("state saved to slot {slot} ({size} bytes)"));
+        Ok(doubt)
+    }
 }
 
 /// The keys of a slot in the two stores.
@@ -386,13 +424,19 @@ fn state_keys(rom_sha256: &[u8; 32], slot: u8) -> (String, String) {
 }
 
 /// Read a save-state blob back ([`Keeper::get_state`]): `Ok(None)` when the slot is empty.
+/// As in [`put_state`], its turn is taken at the call.
 ///
 /// # Errors
 ///
 /// The slot could not be read, or holds something else than a state.
-pub async fn get_state(rom_sha256: [u8; 32], slot: u8) -> Result<Option<Vec<u8>>, String> {
+pub fn get_state(
+    rom_sha256: [u8; 32],
+    slot: u8,
+) -> impl Future<Output = Result<Option<Vec<u8>>, String>> {
     let (key, local_key) = state_keys(&rom_sha256, slot);
-    keeper().get_state(&key, &local_key).await
+    let keeper = keeper();
+    let place = keeper.take_place(key.clone());
+    async move { keeper.get_state(place, &key, &local_key).await }
 }
 
 /// One slot's metadata for the wasm Save-States manager grid: whether the
@@ -445,17 +489,24 @@ pub async fn scan_slots(rom_sha256: [u8; 32], slots: u8) -> Vec<SlotMeta> {
 // `crate::web_battery::battery_key` records the reasoning in full.
 // ---------------------------------------------------------------------------
 
+/// A place in the line of `home`'s record, for [`get_battery`]. Take it where the load begins.
+#[must_use]
+pub fn battery_place(home: Home) -> InLine {
+    keeper().take_place(home.key())
+}
+
 /// Read a battery record ([`Keeper::get_battery`]).
 ///
 /// # Errors
 ///
 /// The store could not be read, or what it holds is no save.
 pub async fn get_battery(
+    place: InLine,
     home: Home,
     held: Option<&[u8]>,
     longer: Option<usize>,
 ) -> Result<Found, StoreError> {
-    keeper().get_battery(home, held, longer).await
+    keeper().get_battery(place, home, held, longer).await
 }
 
 /// The game goes on from the read of `home` that `session` came with.
@@ -489,8 +540,10 @@ thread_local! {
 /// [`take_battery_completions`]. The bytes are already a copy, so the caller
 /// may keep running the console.
 pub fn spawn_battery_write(write: crate::web_battery::WebBatteryWrite) {
+    let keeper = keeper();
+    let place = keeper.take_place(write.home().key());
     wasm_bindgen_futures::spawn_local(async move {
-        let ok = keeper().put_battery(&write).await;
+        let ok = keeper.put_battery(place, &write).await;
         BATTERY_DONE.with(|q| q.borrow_mut().push((write, ok)));
     });
 }
@@ -517,8 +570,9 @@ pub struct LoadedState {
 /// while the browser reads, and whether a state may be loaded is the frontend's
 /// question, asked where it is loaded (v3.8.3).
 pub fn spawn_state_read(sha: [u8; 32], slot: u8) {
+    let state = get_state(sha, slot);
     wasm_bindgen_futures::spawn_local(async move {
-        let found = get_state(sha, slot).await;
+        let found = state.await;
         LOADED.with(|q| q.borrow_mut().push(LoadedState { sha, slot, found }));
     });
 }

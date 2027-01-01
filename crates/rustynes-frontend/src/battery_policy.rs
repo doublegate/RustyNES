@@ -201,7 +201,13 @@ impl BatteryPolicy {
         &self.last
     }
 
-    /// The same, for the model of the browser (`web_keep_model`).
+    /// Whether the last write failed, for the model of the browser (`web_keep_model`).
+    #[cfg(test)]
+    pub(crate) const fn is_failing(&self) -> bool {
+        self.failing
+    }
+
+    /// The baseline, for the same.
     #[cfg(test)]
     pub(crate) const fn baseline_mut(&mut self) -> &mut Vec<u8> {
         &mut self.last

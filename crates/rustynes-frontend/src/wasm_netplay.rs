@@ -228,8 +228,8 @@ impl Shared {
         self.slot = slot;
         self.max_players = max_players;
         self.joined = Some(Instant::now());
-        if slot >= self.players() {
-            // The session takes it for granted.
+        if slot >= self.players() || self.players() != max_players {
+            // The session takes both for granted.
             self.end("the server gave this player a place that the room does not have".into());
         }
     }
@@ -356,9 +356,6 @@ pub struct BrowserNetplay {
     // Kept alive for the connection's lifetime (never read directly): dropping
     // the socket / closures would tear down signaling.
     keepalive_socket: Option<WebSocket>,
-    /// The line to the server of an attempt that this player ended by refusing somebody. It is
-    /// open for a moment longer ([`farewell`]), and keeps the place in the room.
-    parting: Option<WebSocket>,
     keepalive_closures: Vec<Closure<dyn FnMut(JsValue)>>,
 }
 
@@ -375,7 +372,6 @@ impl BrowserNetplay {
             cleared_ram: false,
             config: SessionConfig::default(),
             keepalive_socket: None,
-            parting: None,
             keepalive_closures: Vec::new(),
         }
     }
@@ -461,7 +457,7 @@ impl BrowserNetplay {
         ice_servers: &[String],
         turn_credentials_url: Option<&str>,
     ) -> Result<(), JsValue> {
-        if let Some(ws) = self.parting.take() {
+        if let Some(ws) = PARTING.take() {
             let _ = ws.close(); // the same room may be asked for again
         }
         let stun = configured_servers(ice_servers);
@@ -685,7 +681,7 @@ impl BrowserNetplay {
             ws.set_onerror(None);
             ws.set_onclose(None);
             if let Some((gate, legs)) = refused {
-                self.parting = Some(ws.clone());
+                PARTING.set(Some(ws.clone()));
                 wasm_bindgen_futures::spawn_local(farewell(gate, legs, ws));
             } else {
                 let _ = ws.close();
@@ -707,7 +703,7 @@ impl BrowserNetplay {
 /// The servers of the settings, without those that no browser takes.
 fn configured_servers(entries: &[String]) -> Vec<IceServer> {
     let server = |url: &String| {
-        let server = IceServer::from_url(url);
+        let server = IceServer::from_entry(url);
         if server.is_none() {
             // Not the entry itself, which may have a credential in it.
             log("browser netplay: a relay of the list has no user, credential or host");
@@ -715,6 +711,13 @@ fn configured_servers(entries: &[String]) -> Vec<IceServer> {
         server
     };
     entries.iter().filter_map(server).collect()
+}
+
+thread_local! {
+    /// The line to the server of an attempt that this player ended by refusing somebody. It is
+    /// open for a moment longer ([`farewell`]), and keeps the place in the room. Each attempt
+    /// has a driver of its own, so this is the page's.
+    static PARTING: RefCell<Option<WebSocket>> = const { RefCell::new(None) };
 }
 
 /// This player has refused another one, and is gone. The other one hears for a moment longer
@@ -781,7 +784,7 @@ fn new_peer_connection(servers: &[IceServer]) -> Result<RtcPeerConnection, JsVal
     let ice_servers = js_sys::Array::new();
     let default_servers: Vec<IceServer> = rustynes_netplay::DEFAULT_STUN_SERVERS
         .iter()
-        .filter_map(|s| IceServer::from_url(s))
+        .map(|s| IceServer::from_url(s))
         .collect();
     let list: &[IceServer] = if servers.is_empty() {
         &default_servers
@@ -1122,9 +1125,12 @@ fn wire_channel_open(channel: &RtcDataChannel, shared: &Rc<RefCell<Shared>>, pee
     let generation = shared.borrow().generation;
     let chan = channel.clone();
     let on_open = Closure::<dyn FnMut(JsValue)>::wrap(Box::new(move |_ev: JsValue| {
-        if let Some(shared) = weak.upgrade()
-            && shared.borrow().generation == generation
-            && let Some(leg) = shared.borrow_mut().legs.get_mut(&peer)
+        let Some(shared) = weak.upgrade() else {
+            return;
+        };
+        let mut s = shared.borrow_mut();
+        if s.generation == generation
+            && let Some(leg) = s.legs.get_mut(&peer)
         {
             leg.channel = Some(chan.clone());
         }

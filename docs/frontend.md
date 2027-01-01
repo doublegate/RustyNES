@@ -3721,11 +3721,15 @@ bar says **Saving is off: load the game again**.
   with the reason in the status bar.
 - **Every sequence, natively** (v3.8.4). What a read or a write does step by step is in
   `web_keep.rs`, against a trait for the two stores. `web_keep_model.rs` runs that code on
-  a model of a browser: one page for ten steps with up to five failures, two pages for six
-  steps with up to three, or five with four, the other page acting before any call, from every state
-  that can come about. After each step no stored save may be lost, nothing older may be
-  loaded and nothing may be kept apart or left unstored without a word. It names the
-  shortest sequence that ends badly.
+  a model of a browser, with one page and with two. Wherever it waits, everything else that
+  can happen is tried: another step of the page, one of the other page, any call failing,
+  the page being closed. After each step no stored save may be lost, nothing older may be
+  loaded, and nothing may be kept apart or left unstored without a word. It names the
+  shortest sequence that ends badly. What it takes for granted is in a table at its
+  top, with the reason for each; how far it goes is in its tests.
+- **One step at a time with a record** (v3.8.4). What a page does with a save or a slot runs
+  in the order in which it was asked for. A game can be left and loaded again while its last
+  write is on its way, and the load then finds what that write has left.
 - **Checked in two browsers.** The rules are pure and tested natively
   (`web_store.rs`, `web_battery.rs`); what moves the bytes (`wasm_idb.rs`, the page-hide
   listener) runs only in a browser, where `tests/web/test_saves.py` drives it in Chromium

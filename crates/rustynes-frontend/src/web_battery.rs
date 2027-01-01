@@ -252,6 +252,8 @@ pub struct WebBattery {
     head: Vec<u8>,
     /// Why the Datach's memory cannot be saved, until it is said.
     trouble: Option<String>,
+    /// How often a save was asked for ([`Self::load`]).
+    loads: u64,
 }
 
 /// One save and the record it goes to.
@@ -582,9 +584,30 @@ impl Slot {
         }
     }
 
-    /// Whether the last write failed.
-    pub(crate) fn is_owed(&self) -> bool {
-        matches!(&self.state, State::Armed { policy, .. } if policy.is_owed())
+    /// Whether a save is waiting for the read that is under way, or for none.
+    pub(crate) const fn is_pending(&self) -> bool {
+        matches!(&self.state, State::Pending { .. })
+    }
+
+    /// Whether what is played is saved.
+    pub(crate) const fn is_armed(&self) -> bool {
+        matches!(&self.state, State::Armed { .. })
+    }
+
+    /// Whether the next tick writes `live`.
+    pub(crate) fn wants(&self, live: &[u8]) -> bool {
+        matches!(&self.state, State::Armed { policy, in_flight: None, .. }
+            if policy.is_owed() || policy.baseline() != live)
+    }
+
+    /// Whether the next tick writes a save of a game that is not there.
+    pub(crate) fn has_waiting(&self) -> bool {
+        self.unstored.iter().any(|u| !u.in_flight)
+    }
+
+    /// Whether the last write failed, and the next one has not come yet.
+    pub(crate) const fn is_failing(&self) -> bool {
+        matches!(&self.state, State::Armed { policy, .. } if policy.is_failing())
     }
 }
 
@@ -627,6 +650,7 @@ impl WebBattery {
             unit: OFF,
             head: Vec::new(),
             trouble: None,
+            loads: 0,
         }
     }
 
@@ -640,12 +664,22 @@ impl WebBattery {
         if !persists(nes) {
             return None;
         }
+        self.loads += 1;
         let sha = *nes.rom_sha256();
         self.own.begin(Home::Game(sha));
         if nes.shared_save_len() > 0 {
             self.unit.begin(Home::MainUnit);
         }
         Some(sha)
+    }
+
+    /// The number of the load that is under way, or was last. What was read for an earlier one
+    /// must not reach [`Self::restore`] (v3.8.4): the same game may have been left and loaded
+    /// again meanwhile, with a save in memory that the earlier read knows nothing of. Each load
+    /// has a read of its own.
+    #[must_use]
+    pub const fn load(&self) -> u64 {
+        self.loads
     }
 
     /// Whether a stored save is still being read. Emulation must not produce

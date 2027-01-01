@@ -5531,11 +5531,16 @@ impl App {
         // v2.9.9 (NF-19) — the task reports what actually happened; the
         // caller showed only "Saving state...". A quota failure used to show
         // "State saved".
+        let stored = crate::wasm_idb::put_state(sha, slot, blob);
         wasm_bindgen_futures::spawn_local(async move {
-            let (ok, text) = match crate::wasm_idb::put_state(sha, slot, blob).await {
-                Ok(()) => {
+            let (ok, text) = match stored.await {
+                Ok(doubt) => {
                     crate::wasm_save_states::state_was_stored(sha);
-                    (true, format!("Saved to slot {}", slot + 1))
+                    let saved = format!("Saved to slot {}", slot + 1);
+                    match doubt {
+                        None => (true, saved),
+                        Some(why) => (false, format!("{saved}, but {why}")),
+                    }
                 }
                 Err(e) => (false, format!("Save state failed: {e}")),
             };
@@ -12239,17 +12244,21 @@ impl App {
         let (shares, longer) = emu.lock().nes.as_ref().map_or((false, None), |nes| {
             (nes.shared_save_len() > 0, nes.longer_save_len())
         });
+        let load = emu.lock().web_battery.load();
+        // After the last write of the game that was here before, which may be the same one.
+        let own_place = crate::wasm_idb::battery_place(Home::Game(sha));
+        let unit_place = shares.then(|| crate::wasm_idb::battery_place(Home::MainUnit));
         wasm_bindgen_futures::spawn_local(async move {
-            let read = async |home: Home, longer: Option<usize>| {
+            let read = async |place, home: Home, longer: Option<usize>| {
                 let held = emu.lock().web_battery.held(home).map(<[u8]>::to_vec);
-                match crate::wasm_idb::get_battery(home, held.as_deref(), longer).await {
+                match crate::wasm_idb::get_battery(place, home, held.as_deref(), longer).await {
                     Ok(found) => (Ok(found.bytes), Some(found.session), found.apart),
                     Err(why) => (Err(why), None, false),
                 }
             };
-            let (own, own_session, own_apart) = read(Home::Game(sha), longer).await;
-            let (unit, unit_session, unit_apart) = if shares {
-                read(Home::MainUnit, None).await
+            let (own, own_session, own_apart) = read(own_place, Home::Game(sha), longer).await;
+            let (unit, unit_session, unit_apart) = if let Some(place) = unit_place {
+                read(place, Home::MainUnit, None).await
             } else {
                 (Ok(None), None, false)
             };
@@ -12260,7 +12269,13 @@ impl App {
                 .collect();
             let kept_beside = !apart.is_empty();
             let records = Records { own, unit, apart };
-            let (accepted, notice) = emu.lock().restore_web_battery(sha, records);
+            let (accepted, notice) = {
+                let mut emu = emu.lock();
+                if emu.web_battery.load() != load {
+                    return; // the game was loaded again, and that load reads for itself
+                }
+                emu.restore_web_battery(sha, records)
+            };
             let sessions = [
                 (Home::Game(sha), own_session),
                 (Home::MainUnit, unit_session),
@@ -17568,6 +17583,10 @@ mod tests {
         ordered(
             "spawn_web_battery_restore",
             &[
+                "let load = emu.lock().web_battery.load()",
+                "battery_place(Home::Game(sha))",
+                "spawn_local(",
+                "web_battery.load() != load { return;",
                 "restore_web_battery(sha, records)",
                 "if accepted",
                 "begin_session(home, session)",

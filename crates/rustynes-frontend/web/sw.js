@@ -23,8 +23,9 @@
 "use strict";
 
 const CACHE_PREFIX = "rustynes-shell-";
-// v3: complete versions only. v2 was cache-first for the shell too.
-const CACHE_NAME = CACHE_PREFIX + "v3";
+// v3: complete versions only. v2 was cache-first for the shell too. v4: the worker of v3.8.3,
+// which can still be at work while this one is installed, puts an old version back (`prepare`).
+const CACHE_NAME = CACHE_PREFIX + "v4";
 
 // How long a visit waits for the network when a complete version is cached.
 const SHELL_WAIT_MS = 3000;
@@ -167,6 +168,10 @@ async function prepare({ resp, html, turn }) {
         files.map(async (url) => (await cachedFile(cache, url)) || keep(url).stored)
     );
     await inTurn(async () => {
+        // A newer worker has taken over, and numbers its own visits. Not every browser says so.
+        if (self.serviceWorker?.state === "redundant") {
+            return;
+        }
         // Another visit may have tidied up meanwhile. It prepares its own version.
         if (turn > ready && (await hasAll(cache, files))) {
             await cache.put(SHELL, resp);

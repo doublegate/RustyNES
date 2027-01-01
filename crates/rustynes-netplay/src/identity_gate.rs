@@ -70,7 +70,8 @@ pub struct IdentityGate<T> {
 
 impl<T: Transport> IdentityGate<T> {
     /// A gate over one transport for each other player, by slot. Each must have been
-    /// receiving since its connection opened. Our `Sync` goes out at once.
+    /// receiving since its connection opened. Our `Sync` goes out at once. Without any it is
+    /// open from the start, as there is nobody to ask.
     pub fn new(identity: SessionIdentity, links: impl IntoIterator<Item = (u8, T)>) -> Self {
         let links = links
             .into_iter()

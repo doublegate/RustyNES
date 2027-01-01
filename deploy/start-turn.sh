@@ -9,6 +9,7 @@
 #
 # Tested by crates/rustynes-netplay/tests/deploy_bundle.rs.
 set -eu
+export LC_ALL=C # so that A-Z below are those letters and no others
 
 refuse() {
     {
