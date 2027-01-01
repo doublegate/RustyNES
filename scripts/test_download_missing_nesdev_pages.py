@@ -891,8 +891,7 @@ class CompareHeldTest(unittest.TestCase):
         for title, content, revision in (
             ("Talk:Same", "<p>OLD same</p>", 24507),
             ("Talk:Edited", "<p>OLD words (revision id 24507).</p>", 100),
-            ("Talk:No id, same words", "<p>A &amp; B</p>", None),
-            ("Talk:No id, other words", "<p>OLD</p>", None),
+            ("Talk:No id", "<p>OLD</p>", None),
             ("User:A/B.c", "<p>OLD</p>", 100),
             ("File:Gone.png", "<p>OLD</p>", 100),
             ("CNROM", "<p>OLD</p>", 100),
@@ -904,6 +903,7 @@ class CompareHeldTest(unittest.TestCase):
         (self.mirror / "Special_AllPages.xhtml").write_text("the copy's own")
         self.calls: list[str] = []
         self.refuse: str | None = None
+        self.redirects: dict[str, str] = {}
         saved = dl.fetch
         self.addCleanup(setattr, dl, "fetch", saved)
         self.addCleanup(self._tmp.cleanup)
@@ -919,8 +919,9 @@ class CompareHeldTest(unittest.TestCase):
         if title.startswith("User:Left"):  # no error status, and no revision either
             why = "The user account is not registered." if title[-1] == "0" else dl.NO_PAGE_TEXT
             return 200, wiki_page(title, why, wgArticleId=0, wgRevisionId=0)
-        content = "<p>A &#38; <b>B</b></p><h2>More</h2>" if "same words" in title else "NEW"
-        return 200, wiki_page(title, content)
+        # A page that only grew: the old words stand in it, unchanged.
+        content = "<p>OLD</p><p>A new reply.</p>" if title == "Talk:No id" else "NEW"
+        return 200, wiki_page(title, content, redirect=self.redirects.get(title))
 
     def run_main(self, *extra: str) -> tuple[int, str]:
         out = io.StringIO()
@@ -935,10 +936,10 @@ class CompareHeldTest(unittest.TestCase):
         before = {p.name: p.read_bytes() for p in self.mirror.iterdir()}
         rc, out = self.run_main("--compare-held")
         self.assertEqual(rc, 0, out)
-        self.assertEqual(len(self.calls), 12)
+        self.assertEqual(len(self.calls), 11)
         self.assertFalse([t for t in self.calls if t.startswith("Special:")])
         changed = {n for n, b in before.items() if (self.mirror / n).read_bytes() != b}
-        want = {"Talk_Edited.xhtml", "Talk_No_id__other_words.xhtml", "User_A_B_c.xhtml", "CNROM.xhtml"}
+        want = {"Talk_Edited.xhtml", "Talk_No_id.xhtml", "User_A_B_c.xhtml", "CNROM.xhtml"}
         self.assertEqual(changed, want)
         for name in want:
             self.assertEqual((self.backup / name).read_bytes(), before[name])
@@ -957,7 +958,7 @@ class CompareHeldTest(unittest.TestCase):
         self.assertEqual(self.run_main("--compare-held", "User", "File")[0], 0)
         self.assertEqual(sorted(self.calls)[:2], ["File:Gone.png", "User:A/B.c"])
         self.assertEqual(len(self.calls), 7)
-        self.assertIn("## Not compared with the wiki (5)", self.record())
+        self.assertIn("## Not compared with the wiki (4)", self.record())
         self.assertEqual(self.run_main("--compare-held", "Usr")[0], 2)
 
     def test_the_next_run_takes_what_was_left_and_what_is_old(self) -> None:
@@ -971,7 +972,7 @@ class CompareHeldTest(unittest.TestCase):
         self.assertEqual(self.calls, [])
         self.backup = self.backup.with_name("later")
         self.run_main("--compare-held", "--compared-before", "2999-01-01")
-        self.assertEqual(len(self.calls), 12)
+        self.assertEqual(len(self.calls), 11)
 
     def test_a_record_without_days_is_dated_by_its_first_line(self) -> None:
         (self.mirror / "REFRESHED.md").write_text(
@@ -982,7 +983,7 @@ class CompareHeldTest(unittest.TestCase):
         )
         self.assertEqual(self.run_main("--compare-held")[0], 0)
         self.assertNotIn("CNROM", self.calls)
-        self.assertEqual(len(self.calls), 11)
+        self.assertEqual(len(self.calls), 10)
         self.assertIn("| CNROM | `CNROM.xhtml` | 2026-10-24 | refreshed | 2026-12-29 |", self.record())
         self.assertIn("- A.pal (2026-07-07)", self.record())
         self.assertEqual(self.record().count("## Every page"), 1)
@@ -1036,7 +1037,83 @@ class CompareHeldTest(unittest.TestCase):
         self.assertEqual(self.run_main("--changed-since", "2026-11-01", "--listing", str(listing))[0], 0)
         self.assertIn("| User:A/B.c | `User_A_B_c.xhtml` | 2026-10-24 | refreshed |", self.record())
         self.assertIn("| CNROM | `CNROM.xhtml` | 2026-10-24 | refreshed |", self.record())
-        self.assertIn("## Not compared with the wiki (4)", self.record())
+        self.assertIn("## Not compared with the wiki (3)", self.record())
+
+    def test_a_page_without_a_revision_id_is_fetched_once(self) -> None:
+        self.run_main("--compare-held", "Talk")
+        self.assertIn("A new reply", (self.mirror / "Talk_No_id.xhtml").read_text())
+        self.assertIn("| `Talk_No_id.xhtml` | 2026-10-24 | refreshed |", self.record())
+        self.backup = self.backup.with_name("later")
+        self.run_main("--compare-held", "Talk", "--compared-before", "2999-01-01")
+        self.assertIn("| `Talk_No_id.xhtml` | 2026-10-24 | unchanged |", self.record())
+
+    def test_an_old_row_that_says_nothing_is_no_comparison(self) -> None:
+        """The old record called a page "unchanged" that failed, or that no list covered."""
+        rows = "".join(f"| {t} | `{dl.title_to_local_filename(t)}` | not known | unchanged |\n"
+                       for t in ("CNROM", "User:A/B.c", "Talk:Same", "Talk:Edited"))  # fmt: skip
+        (self.mirror / "REFRESHED.md").write_text(
+            "# When this copy was refreshed\n\n2026-12-29, by `x`.\n\n"
+            "- Not covered: User, File (too many pages, no list of last edits).\n\n"
+            "## Failed (1)\n\n- Talk_Edited.xhtml (HTTP 500) from https://x\n\n"
+            "## Every page\n\n| Page | File | Last edit | This refresh |\n|---|---|---|---|\n" + rows
+        )
+        _, known = dl.read_record(self.mirror)
+        self.assertEqual(set(known), {"CNROM.xhtml", "Talk_Same.xhtml"})
+        self.run_main("--compare-held", "Talk", "User", "Article")
+        self.assertTrue({"Talk:Edited", "User:A/B.c"} <= set(self.calls))
+        self.assertFalse({"Talk:Same", "CNROM"} & set(self.calls))
+
+    def test_a_page_that_became_a_redirect(self) -> None:
+        self.redirects["Talk:Edited"] = "/wiki/Talk:Same"
+        self.assertEqual(self.run_main("--compare-held", "Talk")[0], 0)
+        self.assertTrue(dl.STUB_RE.search((self.mirror / "Talk_Edited.xhtml").read_text()))
+        self.assertIn("| `Talk_Edited.xhtml` | redirect | refreshed |", self.record())
+
+    def test_a_dry_run_and_a_run_with_nothing_to_do_write_nothing(self) -> None:
+        before = {p.name: p.read_bytes() for p in self.mirror.iterdir()}
+        rc, out = self.run_main("--compare-held", "User", "--dry-run")
+        self.assertEqual((rc, self.calls), (0, []))
+        self.assertIn("User_A_B_c.xhtml", out)
+        self.assertEqual({p.name: p.read_bytes() for p in self.mirror.iterdir()}, before)
+        self.assertEqual(self.run_main("--compare-held", "User")[0], 0)
+        record = self.record()
+        self.assertEqual(self.run_main("--compare-held", "User")[0], 0)
+        self.assertEqual(self.record(), record)
+
+    def test_an_old_copy_in_the_way_does_not_lose_the_record(self) -> None:
+        """A page's and a palette's: what was done is recorded, and the rest is a failure."""
+        table = "".join(f'<td style="background-color:#102030">${i % 64:02X}</td>' for i in range(512))
+        (self.mirror / "File_Old_pal.xhtml").write_text(crawled("File:Old.pal", table, 24507))
+        (self.mirror / "Old.pal").write_bytes(b"old")
+        self.backup.mkdir()
+        (self.backup / "Old.pal").write_bytes(b"older")
+        (self.backup / "Talk_Edited.xhtml").write_text("older")
+        rc, out = self.run_main("--compare-held")
+        self.assertEqual(rc, 1, out)
+        self.assertEqual((self.mirror / "Old.pal").read_bytes(), b"old")
+        self.assertEqual((self.backup / "Old.pal").read_bytes(), b"older")
+        self.assertIn("## Failed (2)", self.record())
+        self.assertIn("- Old.pal (", self.record())
+        self.assertIn("| CNROM | `CNROM.xhtml` | 2026-10-24 | refreshed |", self.record())
+        self.assertIn("## Not compared with the wiki (1)\n\n- `Talk_Edited.xhtml`", self.record())
+
+    def test_a_palette_is_a_file_page_and_its_namespace_was_asked_for(self) -> None:
+        table = "".join(f'<td style="background-color:#102030">${i % 64:02X}</td>' for i in range(512))
+        (self.mirror / "File_X_pal.xhtml").write_text(crawled("File X.pal", table, 24507))
+        (self.mirror / "File_Y_pal.xhtml").write_text(crawled("File:Y.pal", table, 24507))
+        self.assertEqual(self.run_main("--compare-held", "Talk")[0], 0)
+        self.assertEqual(list(self.mirror.glob("*.pal")), [])
+        self.assertEqual(self.run_main("--compare-held")[0], 0)
+        self.assertEqual([p.name for p in self.mirror.glob("*.pal")], ["Y.pal"])
+
+    def test_a_palette_just_written_is_not_called_missing(self) -> None:
+        table = "".join(f'<td style="background-color:#102030">${i % 64:02X}</td>' for i in range(512))
+        (self.mirror / "File_Y_pal.xhtml").write_text(crawled("File:Y.pal", table, 24507))
+        listing = self.backup.parent / "listing.json"
+        listing.write_text('{"recent": [], "uploads": {"Y.pal": "2026-07-07T10:00:00", "Z.png": "2026-07-07T10:00:00"}}')
+        self.assertEqual(self.run_main("--changed-since", "2026-11-01", "--listing", str(listing))[0], 0)
+        self.assertIn("## Images the copy lacks (1)\n\n- Z.png", self.record())
+        self.assertIn("- Y.pal (added, 1536 bytes)", self.record())
 
     def test_usage_errors(self) -> None:
         for extra in (["--compare-held", "--pages", "CNROM"], ["--compared-before", "2026-01-01"],

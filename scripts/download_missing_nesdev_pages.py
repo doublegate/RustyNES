@@ -116,7 +116,8 @@ fetches each one and compares revision ids::
   never compared are taken, and with ``--compared-before DATE`` those
   compared before DATE too. So the next run finds what an earlier one left.
 * A page with the same revision is left as it is. One without a revision id
-  is compared by its text. A page the wiki no longer has stays, as "gone".
+  is taken from the wiki once, and has one then. A page the wiki no longer
+  has stays, as "gone".
 * No page is added: a page the copy lacks has no title here.
 * An interrupted run is continued like one of ``--changed-since``.
 
@@ -1232,6 +1233,8 @@ def read_record(target: Path) -> tuple[str, dict[str, tuple[str, str, str, str]]
     {file: (title, last edit, result, day of the comparison)}.
 
     Before v3.8.4 the rows had no day: then it is the day the record names.
+    That record also called a page "unchanged" whose fetch had failed or whose
+    namespace no list covered. Such a row is left out: the page was not compared.
     """
     path = target / RECORD
     if not path.is_file():
@@ -1239,11 +1242,16 @@ def read_record(target: Path) -> tuple[str, dict[str, tuple[str, str, str, str]]
     head, _, rest = path.read_text(encoding="utf-8").partition(f"{TABLE}\n")
     first = re.search(r"^(\d{4}-\d\d-\d\d), by ", head, re.M)
     day = first.group(1) if first else ""
+    failed = set(re.findall(r"^- (\S+\.xhtml) \(", head.partition("\n## Failed")[2].partition("\n## ")[0], re.M))
+    covered_not = re.search(r"^- Not covered: (.*) \(too many pages", head, re.M)
+    uncovered = set(covered_not.group(1).split(", ")) if covered_not else set()
     rows = {}
     for line in rest.splitlines():
         cells = [c.strip().replace("\\|", "|") for c in re.split(r"(?<!\\)\|", line)[1:-1]]
-        if len(cells) in (4, 5) and re.fullmatch(r"`[A-Za-z0-9_]+\.xhtml`", cells[1]):
+        if len(cells) in (4, 5) and re.fullmatch(r"`[^`]+\.xhtml`", cells[1]):
             name = cells[1].strip("`")
+            if len(cells) == 4 and (name in failed or NAMESPACES[namespace_of(cells[0])] in uncovered):
+                continue
             rows[name] = (cells[0], cells[2], cells[3], cells[4] if len(cells) == 5 else day)
     return head, rows
 
@@ -1300,31 +1308,37 @@ def palette_of(text: str) -> bytes | None:
     return bytes.fromhex("".join(colour for colour, _ in swatches))
 
 
-def rebuild_palettes(target: Path, backup_dir: Path) -> list[str]:
-    """Write every .pal that is missing or differs from the table in its page."""
-    written = []
+def rebuild_palettes(target: Path, backup_dir: Path) -> tuple[list[str], list[str]]:
+    """Write every .pal that is missing or differs from the table in its page.
+
+    Returns what was written and what failed: the pages are in place by now, so
+    nothing here may end the run before its record is written.
+    """
+    written, failed = [], []
     for page in sorted(target.glob("File_*_pal.xhtml")):
         text = page.read_text(encoding="utf-8", errors="replace")
         title = held_title(page.name, text)
         data = palette_of(text)
-        if data is None or title is None or not title.endswith(".pal"):
+        if data is None or title is None or not re.fullmatch(r"File:[^/]+\.pal", title):
             continue
         name = title.removeprefix("File:").replace(" ", "_")
-        if "/" in name:
-            continue
         dest = target / name
         state = "added"
-        if dest.exists():
-            old = dest.read_bytes()
-            if old == data:
-                continue
-            backup = backup_dir / name
-            if not (backup.is_file() and backup.read_bytes() == old):
-                exclusive_write(backup, old)
-            state = "replaced"
-        atomic_write(dest, data)
+        try:
+            if dest.exists():
+                old = dest.read_bytes()
+                if old == data:
+                    continue
+                backup = backup_dir / name
+                if not (backup.is_file() and backup.read_bytes() == old):
+                    exclusive_write(backup, old)
+                state = "replaced"
+            atomic_write(dest, data)
+        except OSError as exc:
+            failed.append(f"{name} ({exc})")
+            continue
         written.append(f"- {name} ({state}, {len(data)} bytes)")
-    return written
+    return written, failed
 
 
 # --- --compare-held ----------------------------------------------------------
@@ -1347,7 +1361,7 @@ def held_title(name: str, text: str) -> str | None:
 def held_revision(text: str) -> int | None:
     """The revision a page of the copy shows, in any of its three formats."""
     revision = page_config(text, "wgRevisionId")
-    if isinstance(revision, int) and revision:
+    if isinstance(revision, int) and not isinstance(revision, bool) and revision:
         return revision
     m = re.search(r'<p class="lastmod">Last edited on [^<]*\(revision id (\d+)\)', text) or re.search(
         r"<!-- Saved in (?:(?!-->).)*? revision id (\d+)", text, re.S
@@ -1355,22 +1369,16 @@ def held_revision(text: str) -> int | None:
     return int(m.group(1)) if m else None
 
 
-def _bare_text(markup: str) -> str:
-    markup = re.sub(r"<!--.*?-->|<(script|style)\b.*?</\1>", "", markup, flags=re.S)
-    return re.sub(r"\s+", "", html.unescape(re.sub(r"<[^>]*>", "", markup)))
-
-
 def same_page(old: str, new: str) -> bool:
-    """Is the page of the copy the page the wiki sent?
+    """Is the page of the copy the page the wiki sent? By revision id alone.
 
-    By revision id. The crawler left it out of some pages; there the words
-    decide, and the wiki's page may have more around them (a file's history).
+    The crawler left the id out of a few pages. Such a page is taken from the
+    wiki once and has one from then on. Comparing words instead needs to know
+    which words around the article are the wiki's own, and a page that only
+    grew would pass for the same.
     """
-    old_id, new_id = held_revision(old), page_config(new, "wgRevisionId")
-    if old_id is not None:
-        return old_id == new_id
-    words = _bare_text(old.partition('<div class="article">')[2])
-    return bool(words) and words in _bare_text(new.partition('id="mw-content-text"')[2])
+    revision = held_revision(old)
+    return revision is not None and revision == page_config(new, "wgRevisionId")
 
 
 def compare_held(target: Path, args: argparse.Namespace) -> int:
@@ -1409,6 +1417,9 @@ def compare_held(target: Path, args: argparse.Namespace) -> int:
         for name, title in names.items():
             print(f"  [dry] {name:<45} <- {page_url(title)}")
         return 0
+    if not names:
+        print("Nothing to compare; nothing was changed.")
+        return 0
     stage, failed = fetch_to_stage(backup_dir, dict.fromkeys(names, "compared"), names)
     if stage is None:
         return 3
@@ -1421,6 +1432,7 @@ def compare_held(target: Path, args: argparse.Namespace) -> int:
     for name, title in names.items():
         if name in gone:
             done[name] = (title, rows[name][1] if name in rows else "not known", "gone", today)
+            continue
         if not (stage / name).exists():
             continue
         raw = (stage / name).read_bytes()
@@ -1438,7 +1450,8 @@ def compare_held(target: Path, args: argparse.Namespace) -> int:
             result = "unchanged" if result == "already" else result
         done[name] = (title, edited, result, today)
     keep_record(target, backup_dir)
-    palettes = rebuild_palettes(target, backup_dir)
+    palettes, not_written = rebuild_palettes(target, backup_dir) if "File" in asked else ([], [])
+    failed += not_written
     results = Counter(row[2] for row in done.values())
     totals = (
         f"{results['unchanged']} unchanged, {results['refreshed']} refreshed, "
@@ -1685,7 +1698,10 @@ def refresh_changed(target: Path, args: argparse.Namespace) -> int:
                 dates[title] = edited
     indexed = update_index(target, names, titles)
     keep_record(target, backup_dir)
-    palettes = rebuild_palettes(target, backup_dir)
+    palettes, not_written = rebuild_palettes(target, backup_dir)
+    failed += not_written
+    files = {p.name.casefold() for p in target.iterdir() if p.is_file()}
+    new_images = [t for t in new_images if t.replace(" ", "_").casefold() not in files]
 
     count = Counter(outcome.values())
     totals = (
