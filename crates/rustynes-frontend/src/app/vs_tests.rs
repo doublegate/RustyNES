@@ -369,34 +369,33 @@ fn a_movie_plays_with_its_own_devices() {
 }
 
 /// The gun that is connected stays as it is when the devices are connected again, in the
-/// middle of a report too; any other goes.
+/// middle of a report too; any other goes, and so does whatever covers the cabinet's stick.
 #[test]
 fn connecting_the_devices_again_does_not_reset_the_gun() {
     let (app, _dir) = opened(0, ExpansionDevice::None);
-    {
-        let mut emu = app.emu.lock();
-        let nes = emu.nes.as_mut().unwrap();
-        nes.set_light_gun(128, 112, true);
-        for _ in 0..3 {
-            nes.run_frame();
-        }
-    }
     let whole = |app: &App| {
         let emu = app.emu.lock();
         format!("{:?}", emu.nes.as_ref().unwrap().expansion_device(0))
     };
+    app.latch_input();
+    let fresh = whole(&app);
+    for _ in 0..12 {
+        app.emu.lock().nes.as_mut().unwrap().run_frame();
+    }
     let before = whole(&app);
-    assert!(before.contains("x: 128"), "{before}");
+    assert_ne!(before, fresh, "it has been read");
     app.sync_expansion_device();
     assert_eq!(whole(&app), before);
-    // An NES Zapper of an old state is not it.
-    let zapper = Some(InputDevice::Zapper(rustynes_core::ZapperState::new()));
+    let zapper = InputDevice::Zapper(rustynes_core::ZapperState::new());
     app.emu
         .lock()
         .nes
         .as_mut()
         .unwrap()
-        .set_expansion_device(1, zapper);
+        .set_expansion_device(1, Some(zapper));
+    app.sync_expansion_device();
+    assert_eq!((whole(&app), ports(&app)), (before.clone(), (true, false)));
+    app.emu.lock().nes.as_mut().unwrap().set_paddle(1, 9, true);
     app.sync_expansion_device();
     assert_eq!((whole(&app), ports(&app)), (before, (true, false)));
 }

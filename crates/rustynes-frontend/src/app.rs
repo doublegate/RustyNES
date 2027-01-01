@@ -593,7 +593,10 @@ fn configure_console_with_palette(
     nes.set_console_model(console_model_for(config));
     nes.set_custom_palette(palette);
     #[cfg(not(target_arch = "wasm32"))]
-    attach_expansion_device(config.input.expansion_device, nes);
+    nes.hold_devices(crate::emu::held_devices(
+        nes,
+        &crate::emu::FrameInputs::at_rest(config.input.expansion_device),
+    ));
 }
 
 /// v2.1.7 P5 — the opt-in PPU hardware-revision and power-on knobs from
@@ -716,69 +719,6 @@ fn palette_for_config(config: &crate::config::Config) -> Option<[[u8; 3]; 64]> {
     #[cfg(target_arch = "wasm32")]
     {
         None
-    }
-}
-
-/// v2.1.0 — attach `device` on the player-2 port of `nes`, or detach it
-/// (`None` returns the port to the standard controller). The body of
-/// `App::sync_expansion_device`, split out (v2.9.8) so [`configure_console`]
-/// can attach the device to a console before it is installed.
-#[cfg(not(target_arch = "wasm32"))]
-fn attach_expansion_device(device: crate::config::ExpansionDevice, nes: &mut Nes) {
-    use crate::config::ExpansionDevice;
-    let device = crate::emu::device_for(device, nes);
-    // Two devices are on port 1 ($4016): the Network Controller (v3.7.4) and the
-    // Vs. System's gun (v3.8.4). Every other choice leaves that port to the standard
-    // pad, and these two leave port 2 to it. Clearing an empty port is a no-op, so
-    // the earlier devices attach exactly as before. A gun that is chosen and there
-    // stays as it is, aim and shift register: the core's rule takes the others off.
-    nes.settle_light_guns([false, device == ExpansionDevice::Zapper]);
-    let has_gun =
-        |nes: &Nes, port| matches!(nes.expansion_device(port), Some(InputDevice::Zapper(_)));
-    if device == ExpansionDevice::NetworkController {
-        nes.set_expansion_device(1, None);
-    } else if !has_gun(nes, 0) {
-        nes.set_expansion_device(0, None);
-    }
-    match device {
-        ExpansionDevice::None => nes.set_expansion_device(1, None),
-        ExpansionDevice::Zapper => {
-            // v3.8.4: a Vs. System's gun is on port 1, and port 2 keeps its stick.
-            if !has_gun(nes, 0) && !has_gun(nes, 1) {
-                nes.set_expansion_device(1, None);
-                nes.set_light_gun(u16::MAX, u16::MAX, false);
-            }
-        }
-        ExpansionDevice::Vaus => {
-            nes.set_paddle(1, 0x80, false);
-        }
-        ExpansionDevice::PowerPad => {
-            nes.set_power_pad(1, 0);
-        }
-        ExpansionDevice::SnesMouse => {
-            nes.set_snes_mouse(1, 0, 0, false, false, 0);
-        }
-        ExpansionDevice::FamilyKeyboard => {
-            nes.set_family_keyboard(1, [0; 9]);
-        }
-        ExpansionDevice::FamilyTrainer => {
-            nes.set_family_trainer(1, 0);
-        }
-        ExpansionDevice::SuborKeyboard => {
-            nes.set_subor_keyboard(1, [0; 9]);
-        }
-        ExpansionDevice::KonamiHyperShot => {
-            nes.set_konami_hyper_shot(1, 0);
-        }
-        ExpansionDevice::BandaiHyperShot => {
-            nes.set_bandai_hyper_shot(1, 0);
-        }
-        ExpansionDevice::HoriTrack => {
-            nes.set_hori_track(1, 0, 0, 0, false, false);
-        }
-        ExpansionDevice::NetworkController => {
-            nes.set_network_controller(0, 0);
-        }
     }
 }
 
@@ -5952,23 +5892,26 @@ impl App {
         }
     }
 
-    /// v2.1.0 — (re)attach the configured non-standard device on the player-2
-    /// port, or detach it (returning to the standard controller). Called
-    /// whenever the device selection changes; a ROM load and a power cycle
-    /// attach it through [`configure_console`] instead (v2.9.8), before the
-    /// console runs.
+    /// v2.1.0 — connect the device that was chosen anew, and nothing else
+    /// ([`rustynes_core::Nes::hold_devices`]). The next live frame does the same; this is for
+    /// what is shown until then. A ROM load and a power cycle go through
+    /// [`configure_console`] (v2.9.8), before the console runs.
     #[cfg(not(target_arch = "wasm32"))]
     fn sync_expansion_device(&self) {
         if self.netplay_is_active() {
             return; // `apply_what_netplay_held_back`
         }
-        let device = self.config.input.expansion_device;
+        // The mouse's motion is the next frame's.
+        let inputs = crate::emu::FrameInputs {
+            mouse_delta: (0, 0),
+            ..self.frame_inputs()
+        };
         let mut guard = self.emu.lock();
         if guard.movie.is_playing() {
             return; // its devices are its own; the player's come with the next live frame
         }
         if let Some(nes) = guard.nes.as_mut() {
-            attach_expansion_device(device, nes);
+            nes.hold_devices(crate::emu::held_devices(nes, &inputs));
         }
     }
 

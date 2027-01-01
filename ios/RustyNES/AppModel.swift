@@ -639,6 +639,8 @@ final class AppModel: ObservableObject {
         fdsTimer = nil
         emulator?.shutdown()
         emulator = nil
+        takeBack(openingNotice)
+        openingNotice = nil
         currentEntry = nil
         fourScreens = nil
         ExternalDisplayHub.shared.frameSource = nil

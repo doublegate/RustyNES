@@ -686,4 +686,8 @@ fn nothing_is_shown_while_the_alert_is_taken() {
         assert!(asked, "line {}: {line}", n + 1);
     }
     assert_eq!(shown, 4, "the two setters and the next in line");
+    // And what a game was opened with goes as it is closed, not only as the next one opens.
+    let close = code.split_once("func closeGame() {").expect("there").1;
+    let close = close.split_once("\n    }\n").expect("its end").0;
+    assert!(close.contains("takeBack(openingNotice)"));
 }

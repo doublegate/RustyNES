@@ -23,6 +23,7 @@ use crate::controller::Buttons;
 use crate::debug::{ApuDebugView, CpuDebugView, MapperDebugView, PpuDebugView};
 use crate::genie::{GenieCode, GenieError};
 use crate::input_device::InputDevice;
+use crate::movie_extra::DeviceInput;
 use crate::rewind::{REWIND_DEFAULT_KEYFRAME_PERIOD, REWIND_DEFAULT_MAX_BYTES, RewindRing};
 use crate::save_state::{self, ROM_HASH_TAG_LEN, SnapshotError};
 
@@ -2518,35 +2519,42 @@ impl Nes {
         }
     }
 
-    /// Leave only the light guns that somebody holds. `held` says which of the console's two
-    /// ports the host has a gun for. v3.8.4.
+    /// Plug in what the host holds, `held` for the console's two ports, and nothing else.
+    /// For every host and every frame of live play. v3.8.4.
     ///
-    /// A gun stands where a pad is read, so one that nobody holds costs a player the pad, and
-    /// a save state or a movie brings the guns it was made with. The rule is here so that all
-    /// hosts have the same one:
+    /// Whatever is on a port covers what the player has there, and a save state or a movie
+    /// brings the devices it was made with. So the host does not say what has changed but
+    /// what it holds, all of it, and afterwards **both ports hold exactly what the same call
+    /// gives a console that was just opened**, whatever was on them: a device of another kind
+    /// goes, one of the same kind keeps its inner state (where a game is in its report) and
+    /// gets the values in `held` ([`DeviceInput::apply`]).
     ///
-    /// - in a Vs. System only the cabinet's own gun stays, on `$4016`, if the host has one on
-    ///   either port. An NES Zapper, which states of v3.8.3 and older may have there, goes;
-    /// - elsewhere an NES Zapper stays on a port that is held, and the cabinet's gun goes.
+    /// A light gun is the one this console takes: in a Vs. System the cabinet's own, on
+    /// `$4016` whichever port holds it, in the place of the right stick, and only one. There
+    /// [`DeviceInput::Zapper`] and [`DeviceInput::VsZapper`] mean the same, and elsewhere the
+    /// NES Zapper on the port that holds it.
     ///
-    /// No other device is touched, and a gun that stays keeps its state; the host then aims
-    /// it ([`Self::set_light_gun`], [`Self::set_zapper`]), which also connects one that is
-    /// not there. To be called before a frame of live play, so after a state, a movie's end,
-    /// a reset and a change of device alike. **Not while a movie plays**: its devices are its
-    /// own. Two consoles: [`crate::VsDualSystem::settle_light_guns`].
-    pub fn settle_light_guns(&mut self, held: [bool; 2]) {
+    /// **Not while a movie plays**: its devices are its own. Two consoles:
+    /// [`crate::VsDualSystem::hold_devices`].
+    pub fn hold_devices(&mut self, held: [DeviceInput; 2]) {
         let cabinet = self.is_vs_system();
-        for (port, held_here) in held.into_iter().enumerate() {
-            let stays = match self.expansion_device(port) {
-                Some(InputDevice::Zapper(gun)) if cabinet => {
-                    port == 0 && gun.is_vs() && (held[0] || held[1])
+        let mut gun = None;
+        let mut ports = held.map(|device| match device {
+            DeviceInput::Zapper { x, y, trigger } | DeviceInput::VsZapper { x, y, trigger } => {
+                if cabinet {
+                    gun = gun.or(Some(DeviceInput::VsZapper { x, y, trigger }));
+                    DeviceInput::None
+                } else {
+                    DeviceInput::Zapper { x, y, trigger }
                 }
-                Some(InputDevice::Zapper(gun)) => !gun.is_vs() && held_here,
-                _ => true,
-            };
-            if !stays {
-                self.set_expansion_device(port, None);
             }
+            other => other,
+        });
+        if let Some(gun) = gun {
+            ports[0] = gun;
+        }
+        for (port, device) in ports.into_iter().enumerate() {
+            device.apply(self, port);
         }
     }
 

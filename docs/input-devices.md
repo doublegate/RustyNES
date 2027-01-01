@@ -220,15 +220,17 @@ NES Zapper on port 2 elsewhere. `Nes::wants_vs_zapper()` is true where the heade
 - **Movies** record it as `DeviceInput::VsZapper` (tag 12). A v3.8.3 build refuses such a
   movie.
 - **Netplay** carries pads only, as with every device: neither side has the gun.
-- **When it is there.** The gun stands where player 1's pad is read, so one that nobody holds
-  costs the player the pad, and a state or a movie brings the guns it was made with. One rule,
-  in the core, settles that for all hosts: `Nes::settle_light_guns(held)`, and
-  `VsDualSystem::settle_light_guns(held)` for two consoles. A host says which ports it has a gun
-  for, before a frame of live play; in a Vs. System only the cabinet's own gun can stay, elsewhere
-  an NES Zapper on a port that is held. While a movie plays its devices are its own: one without
-  any, as an imported one, plays with pads though the header asks for the gun, and the player's
-  own comes back with the first frame after it.
-- **Two consoles** (`DualSystem`) have no gun on any host yet; the player is told.
+- **When it is there.** What is on a port covers the pad there, and a state or a movie brings the
+  devices it was made with. One rule, in the core, settles that for every device and every host:
+  `Nes::hold_devices([DeviceInput; 2])`, and `VsDualSystem::hold_devices([DeviceInput; 4])`. Before
+  a frame of live play the host says all that it holds on both ports, and they then have exactly
+  what the same call gives a console that was just opened; a device of the same kind keeps its
+  inner state. A light gun is the one the console takes: in a Vs. System its own on `$4016`, and
+  only one, elsewhere the NES Zapper on the port that holds it. While a movie plays, the devices
+  are its own: one without any, as an imported one, plays with pads though the header asks for
+  the gun. The player's come back with the first frame after it.
+- **Two consoles** (`DualSystem`) have pads alone on every host yet. Of a game whose header asks
+  for the gun the player is told so.
 
 Who connects it:
 

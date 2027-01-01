@@ -15,7 +15,7 @@ document on 2026-12-29. No emulator source and no HDL was opened.
 | --- | --- | --- | --- |
 | `VS-01` | The light gun, NES 2.0 device `$07`: parsed, and nothing else | Done: core, save states, movies, exporter (`--vs-gun`) | no: nothing without the gun |
 | `VS-02` | Who connects it | Done: the desktop by itself, RetroArch through "NES Zapper", where the pads of ports 1 and 2 both press the cabinet's buttons then | no |
-| `VS-03` | Browser, Android, iOS have no light gun of any kind | A message says that the game is played with one. Aiming by touch is a feature of its own: ticket proposed | no |
+| `VS-03` | Browser, Android, iOS have no light gun of any kind | A message says that the game is played with one. Aiming by touch is a feature of its own: ticket proposed. On the phones the message is English in every language: `T-MOBILE-VS-NOTICE-I18N` proposed, which needs a code in the bridge, as `HostWarning` has, and texts in both apps | no |
 | `VS-04` | A game whose protection is missing runs without a word | Done: `Nes::vs_protection_notice`, shown by every host | no |
 | `VS-05` | iNES 1.0 dumps of such games | Not done, on purpose: neither vendored table has a hardware type or a gun, and no row was added. The header editor sets both | no |
 
@@ -67,11 +67,13 @@ Built by `python3 tests/roms/vs/build.py`; what each byte means is in that file.
   and a movie of pads alone was played with the live gun. Both red first. 10 mutants of
   the hosts and 4 of the gun's report and state, each caught; a fifth, the signals not taken as
   the strobe rises, changes nothing a game can read, since they are taken again as it falls.
-- From the third: each host took a leftover gun away by itself and each missed a way: the first
-  frame after a movie, both consoles of a cabinet on the phones and in RetroArch, an NES Zapper
-  of an old state. The rule is in the core now, `settle_light_guns`, with a table test over where
-  the gun came from, what the host holds, and one console or two. 22 mutants, each caught.
-- The tests are `crates/rustynes-core/tests/vs_light_gun.rs`, `app/vs_tests.rs` of the desktop,
+- From the third to the fifth: each host took a leftover gun away by itself and missed a way, and
+  then the rule for guns left every other device where it was. It is one rule for both ports now,
+  `hold_devices`, with two whole tables: 57,122 cells in the core (every pair of devices left,
+  against every pair held, on two kinds of console) and 30,420 through the desktop's own input
+  (every pair left, every setting, four consoles, after a state, a movie, a reset and a change).
+  Of the latter 17,700 were wrong before. 52 mutants in all three, each caught.
+- The tests are `vs_light_gun.rs` and `held_devices.rs` in `crates/rustynes-core/tests`, `app/vs_tests.rs` of the desktop,
   and those of the libretro core, the phones' bridge and the exporter whose names have `gun`,
   `vs_notice` or `vs_games`.
 - **Not tried:** a commercial game with this gun. None was at hand but one converted for the

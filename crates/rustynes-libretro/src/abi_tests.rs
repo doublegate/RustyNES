@@ -44,6 +44,8 @@ static LAST_MAP_LEN: AtomicI64 = AtomicI64::new(-1);
 static MAP_SETS: AtomicU32 = AtomicU32::new(0);
 /// Whether the fake light gun on every port reports its trigger held.
 static TRIGGER: AtomicBool = AtomicBool::new(false);
+/// The port whose light gun has it; `u32::MAX` for every one.
+static TRIGGER_PORT: AtomicU32 = AtomicU32::new(u32::MAX);
 /// Every line the core wrote through the fake frontend's log interface.
 static LOGGED: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
@@ -635,7 +637,8 @@ unsafe extern "C" fn input_state(port: c_uint, device: c_uint, _: c_uint, id: c_
     i16::from(
         device == RETRO_DEVICE_LIGHTGUN
             && id == RETRO_DEVICE_ID_LIGHTGUN_TRIGGER
-            && TRIGGER.load(SeqCst),
+            && TRIGGER.load(SeqCst)
+            && [port, u32::MAX].contains(&TRIGGER_PORT.load(SeqCst)),
     )
 }
 
@@ -3446,7 +3449,13 @@ fn a_vs_gun_game_is_played_through_the_frontends_light_gun() {
         }
         held(&LAST_FRAME)[(3 * 8 + 4) * 256 * 4 + (15 * 8 + 4) * 4]
     };
-    assert_eq!((eighth(false), eighth(true)), (0, 0xFF));
+    for gun in 0..2 {
+        set_port(gun, RETRO_DEVICE_LIGHTGUN);
+        set_port(1 - gun, RETRO_DEVICE_JOYPAD);
+        TRIGGER_PORT.store(gun, SeqCst);
+        assert_eq!((eighth(false), eighth(true)), (0, 0xFF), "on port {gun}");
+    }
+    TRIGGER_PORT.store(u32::MAX, SeqCst);
     TRIGGER.store(false, SeqCst);
     KEEP_FRAME.store(false, SeqCst);
 
@@ -3480,6 +3489,36 @@ fn a_vs_gun_game_is_played_through_the_frontends_light_gun() {
     assert_eq!(button(), 0, "the right stick is not the left one");
     PADS[0].store(0, SeqCst);
     unload();
+}
+
+/// v3.8.4: a cabinet of two consoles says with its first frame that the game is played with a
+/// gun it does not have, whatever the ports are, and a game unloaded before it ran leaves
+/// nothing for the next one to say.
+#[test]
+fn a_cabinet_of_two_consoles_shows_its_message() {
+    static TWO: [u8; include_bytes!("../../../tests/roms/vs/gun.nes").len()] = {
+        let mut rom = *include_bytes!("../../../tests/roms/vs/gun.nes");
+        rom[13] |= 5 << 4;
+        rom
+    };
+    let _frontend = frontend();
+    let shown = || held(&MESSAGES).clone();
+    for device in [RETRO_DEVICE_JOYPAD, RETRO_DEVICE_LIGHTGUN] {
+        set_port(0, device);
+        let before = shown().len();
+        assert!(load(&TWO, true));
+        unload();
+        assert!(load(&TWO, true));
+        run_frame();
+        run_frame();
+        let said = &shown()[before..];
+        assert!(
+            said.len() == 1 && said[0].contains("two consoles"),
+            "{said:?}"
+        );
+        unload();
+    }
+    set_port(0, RETRO_DEVICE_JOYPAD);
 }
 
 /// v3.8.3 (review on #859): a frontend that takes a state before the first frame, and gives

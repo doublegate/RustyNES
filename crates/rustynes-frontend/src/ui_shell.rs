@@ -511,7 +511,7 @@ impl UiShell {
     /// v3.8.4 — add `text`, if there is any, to whatever the line says, which stays longer. An error keeps
     /// its colour; the green of a success would not suit a sentence that may be a warning.
     pub fn also_say(&mut self, text: Option<String>) {
-        let Some(text) = text else {
+        let Some(text) = text.filter(|text| !text.is_empty()) else {
             return;
         };
         let old = self

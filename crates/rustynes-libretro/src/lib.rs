@@ -86,7 +86,7 @@ use rust_libretro::{
     types::*,
 };
 use rustynes_core::rustynes_mappers::Mirroring;
-use rustynes_core::{Emu, Nes, Region, VsDualSystem};
+use rustynes_core::{DeviceInput, Emu, Nes, Region, VsDualSystem};
 use std::collections::BTreeMap;
 use std::ffi::{CStr, CString};
 
@@ -613,9 +613,9 @@ struct RetroGameInfoExt {
     persistent_data: bool,
 }
 
-/// Read a libretro lightgun port and drive the NES Zapper on `port`, or a Vs. System's
-/// own gun (v3.8.4), which has its place on the cabinet's `$4016` whichever port the
-/// player set to a light gun.
+/// Read a libretro lightgun port: the gun the player holds on `port`. Which gun it is on
+/// this console, and where it is plugged in, is the core's to say (v3.8.4,
+/// [`Nes::hold_devices`]).
 ///
 /// The Zapper reports two things on its port: a trigger, and whether its
 /// photodiode currently sees light. RustyNES models the photodiode properly
@@ -630,16 +630,10 @@ struct RetroGameInfoExt {
 /// reload / miss" behaviour games rely on works. So an off-screen report is
 /// forwarded as a trigger pull at a position guaranteed to be dark, rather than
 /// being dropped.
-fn poll_zapper(ctx: &mut RunContext, nes: &mut Nes, port: u32) {
+fn poll_zapper(ctx: &mut RunContext, port: u32) -> DeviceInput {
     let read = |id: u32| ctx.get_input_state(port, RETRO_DEVICE_LIGHTGUN, 0, id);
 
-    let mut aim = |x, y, trigger| {
-        if nes.is_vs_system() {
-            nes.set_light_gun(x, y, trigger);
-        } else {
-            nes.set_zapper(port as usize, x, y, trigger);
-        }
-    };
+    let aimed = |x, y, trigger| DeviceInput::Zapper { x, y, trigger };
     let trigger = read(RETRO_DEVICE_ID_LIGHTGUN_TRIGGER) != 0;
     let offscreen = read(RETRO_DEVICE_ID_LIGHTGUN_IS_OFFSCREEN) != 0;
 
@@ -655,8 +649,7 @@ fn poll_zapper(ctx: &mut RunContext, nes: &mut Nes, port: u32) {
         // therefore never over a lit pixel, which is the honest encoding of "the
         // lens is not pointed at the screen" (and is pinned by the core's
         // `zapper_off_screen_never_sees_light` test).
-        aim(u16::MAX, u16::MAX, trigger || reload);
-        return;
+        return aimed(u16::MAX, u16::MAX, trigger || reload);
     }
 
     // Map the normalized viewport coordinate onto the 256x240 active area.
@@ -676,7 +669,7 @@ fn poll_zapper(ctx: &mut RunContext, nes: &mut Nes, port: u32) {
 
     let x = to_pixel(read(RETRO_DEVICE_ID_LIGHTGUN_SCREEN_X), NES_W as u16);
     let y = to_pixel(read(RETRO_DEVICE_ID_LIGHTGUN_SCREEN_Y), NES_H as u16);
-    aim(x, y, trigger);
+    aimed(x, y, trigger)
 }
 
 /// Translate a libretro joypad snapshot for `port` into RustyNES `Buttons`.
@@ -1304,19 +1297,30 @@ impl RustyNesLibretro {
             return;
         };
         *slot = device;
-        self.settle_guns();
+        self.hold_ports();
     }
 
-    /// Leave only the light guns that a port is ([`Nes::settle_light_guns`]). Asked when a
-    /// port changes and when a state is loaded, before the frontend can take the next one,
-    /// for whose size a gun more would count (v3.8.4). Two consoles have none here.
-    fn settle_guns(&mut self) {
-        let [port_1, port_2, ..] = self.lightgun_ports();
+    /// Plug in what the ports are, and nothing else ([`Nes::hold_devices`]): light guns,
+    /// and pads on the others. Each frame does it with the guns' aim; this is for a port
+    /// that changes and a state that is loaded, before the frontend can take the next state,
+    /// for whose size a device more would count (v3.8.4). Two consoles have pads alone.
+    fn hold_ports(&mut self) {
+        let guns = self.lightgun_ports();
         if let Some(nes) = self.nes.as_mut() {
-            nes.settle_light_guns([port_1, port_2]);
+            nes.hold_devices([0, 1].map(|port| {
+                if guns[port] {
+                    DeviceInput::Zapper {
+                        x: u16::MAX,
+                        y: u16::MAX,
+                        trigger: false,
+                    }
+                } else {
+                    DeviceInput::None
+                }
+            }));
         }
         if let Some(dual) = self.dual.as_mut() {
-            dual.settle_light_guns([false; 4]);
+            dual.hold_devices([DeviceInput::None; 4]);
         }
     }
 
@@ -1772,7 +1776,7 @@ impl RustyNesLibretro {
             );
             return false;
         }
-        self.settle_guns();
+        self.hold_ports();
         if let Some(recorded) = recorded
             && recorded != self.options
         {
@@ -2072,6 +2076,7 @@ impl RustyNesLibretro {
         self.store_shared_unit();
         self.shared_unit = None;
         self.message = None;
+        self.just_opened = false;
     }
 
     /// Guarded as the disk's last write is: it runs on a poisoned core too, and outside
@@ -2399,24 +2404,23 @@ impl RustyNesLibretro {
             apply_pads(nes, pads, b34);
             // A Zapper occupies a port INSTEAD of a joypad, but the joypad write
             // above is harmless and deliberate: the Zapper's own byte is assembled
-            // by `set_zapper`, and leaving the pad state written keeps a port that
+            // from what it holds, and leaving the pad state written keeps a port that
             // the user switches back to a joypad mid-session from reading stale.
             //
-            // `.take(2)` is load-bearing, not tidiness: `Nes::set_zapper` asserts
-            // `port < 2` (the console has exactly two controller ports), so
-            // forwarding a lightgun assignment on port 3 or 4 would panic.
-            for (port, is_gun) in zapper_ports.iter().enumerate().take(2) {
-                if *is_gun {
-                    poll_zapper(ctx, nes, port as u32);
-                    if nes.is_vs_system() {
-                        // Its one gun is the first such port's. It takes the right stick's
-                        // place on $4016, so the buttons are the left one's, on $4017:
-                        // either port's pad presses them, or a gun on port 2 would leave
-                        // a player with a pad on port 1 without any.
-                        nes.set_buttons(1, pads[0] | pads[1]);
-                        break;
-                    }
+            // The console has exactly two controller ports, so a lightgun assignment
+            // on port 3 or 4 is not read.
+            let mut held = [DeviceInput::None; 2];
+            for ((held, is_gun), port) in held.iter_mut().zip(zapper_ports).zip(0..) {
+                if is_gun {
+                    *held = poll_zapper(ctx, port);
                 }
+            }
+            nes.hold_devices(held);
+            if nes.is_vs_system() && (zapper_ports[0] || zapper_ports[1]) {
+                // The one gun takes the right stick's place on $4016, so the buttons are
+                // the left one's, on $4017: either port's pad presses them, or a gun on
+                // port 2 would leave a player with a pad on port 1 without any.
+                nes.set_buttons(1, pads[0] | pads[1]);
             }
             // Advance the emulator by precisely one frame (the core's one-clock
             // scheduler drives CPU/PPU/APU progression). The returned framebuffer borrow is
@@ -4453,6 +4457,83 @@ mod tests {
         );
     }
 
+    /// v3.8.4 (fifth review on #871): nor does any other device of a state stay on a port:
+    /// this core has pads and light guns. Each kind of port, on a home console, a Vs. System
+    /// and two consoles.
+    #[test]
+    fn a_states_devices_go_but_for_the_guns_that_ports_are() {
+        use rustynes_core::ExtraInput;
+        let gun = include_bytes!("../../../tests/roms/vs/gun.nes");
+        let mut two = gun.to_vec();
+        two[13] |= 5 << 4;
+        let home = include_bytes!("../../../tests/roms/nestest/nestest.nes");
+        let kinds = |nes: &Nes| {
+            ExtraInput::capture(nes)
+                .devices
+                .map(|d| core::mem::discriminant(&d))
+        };
+        for rom in [&home[..], &gun[..], &two[..]] {
+            for guns in 0..4_usize {
+                let open = || {
+                    let mut core = RustyNesLibretro::default();
+                    match Emu::from_rom(rom).expect("it loads") {
+                        Emu::Dual(dual) => core.dual = Some(dual),
+                        Emu::Single(nes) => core.nes = Some(*nes),
+                    }
+                    for (port, device) in core.port_devices.iter_mut().take(2).enumerate() {
+                        if guns >> port & 1 != 0 {
+                            *device = RETRO_DEVICE_LIGHTGUN;
+                        }
+                    }
+                    core
+                };
+                let held = |core: &RustyNesLibretro| match (&core.nes, &core.dual) {
+                    (Some(nes), _) => [kinds(nes); 2],
+                    (_, Some(dual)) => [kinds(dual.main()), kinds(dual.sub())],
+                    _ => unreachable!(),
+                };
+                let mut fresh = open();
+                fresh.hold_ports();
+                let wanted = held(&fresh);
+                for left in [
+                    DeviceInput::Vaus {
+                        position: 9,
+                        fire: true,
+                    },
+                    DeviceInput::PowerPad(0x0F0),
+                    DeviceInput::NetworkController(7),
+                    DeviceInput::Zapper {
+                        x: 1,
+                        y: 2,
+                        trigger: true,
+                    },
+                    DeviceInput::VsZapper {
+                        x: 1,
+                        y: 2,
+                        trigger: true,
+                    },
+                ] {
+                    let mut core = open();
+                    let plug = |nes: &mut Nes| {
+                        left.apply(nes, 0);
+                        left.apply(nes, 1);
+                    };
+                    let state = if let Some(nes) = core.nes.as_mut() {
+                        plug(nes);
+                        nes.snapshot()
+                    } else {
+                        let dual = core.dual.as_mut().unwrap();
+                        plug(dual.main_mut());
+                        plug(dual.sub_mut());
+                        dual.snapshot()
+                    };
+                    assert!(core.unserialize(&state));
+                    assert_eq!(held(&core), wanted, "{left:?}, gun ports {guns:#b}");
+                }
+            }
+        }
+    }
+
     /// A state of v3.8.3 or older may have an NES Zapper in a cabinet, where RetroArch had it
     /// on the port that was a light gun. It answers on no line there and covers the stick.
     #[test]
@@ -4471,8 +4552,13 @@ mod tests {
             }
             assert!(core.unserialize(&state));
             let nes = core.nes.as_ref().unwrap();
-            let left = [0, 1].map(|p| nes.expansion_device(p).is_some());
-            assert_eq!(left, [false; 2], "on port {port}, {guns} gun ports");
+            let left = [0, 1].map(|p| match nes.expansion_device(p) {
+                Some(rustynes_core::InputDevice::Zapper(gun)) => Some(gun.is_vs()),
+                _ => None,
+            });
+            // The cabinet's own if a port is a gun, and never the other.
+            let own = (guns == 1).then_some(true);
+            assert_eq!(left, [own, None], "on port {port}, {guns} gun ports");
         }
     }
 

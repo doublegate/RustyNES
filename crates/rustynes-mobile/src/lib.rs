@@ -52,7 +52,7 @@ use std::net::{SocketAddr, ToSocketAddrs, UdpSocket};
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 
-use rustynes_core::{Buttons, Emu, GenieCode, Nes, Region, VsDualSystem};
+use rustynes_core::{Buttons, DeviceInput, Emu, GenieCode, Nes, Region, VsDualSystem};
 use rustynes_gamedb::shared_save::{self, MainUnit};
 // v3.5.0 (`FE-06`) — the shared warning codes, declared to UniFFI below as a remote enum.
 pub use rustynes_core::HostWarning;
@@ -1078,7 +1078,7 @@ fn run_cabinet_frame(masks: &[AtomicU8; 4], g: &mut Inner) {
         for (p, m) in masks.iter().enumerate() {
             cab.set_buttons(p, Buttons::from_bits_truncate(m.load(Ordering::Acquire)));
         }
-        cab.settle_light_guns([false; 4]); // as in `NesController::latch_input`
+        cab.hold_devices([DeviceInput::None; 4]); // as in `NesController::latch_input`
         if clear_coin {
             cab.clear_coin();
         }
@@ -1438,10 +1438,10 @@ impl NesController {
             g.nes
                 .set_buttons(p, Buttons::from_bits_truncate(m.load(Ordering::Acquire)));
         }
-        // v3.8.4: the apps have no light gun, but a state or a movie may bring one, and
-        // it takes player 1's pad away.
+        // v3.8.4: the apps have no device beside the pads, but a state or a movie may bring
+        // one, and it covers the pad on its port.
         if g.playback.is_none() {
-            g.nes.settle_light_guns([false; 2]);
+            g.nes.hold_devices([DeviceInput::None; 2]);
         }
     }
 
@@ -5544,6 +5544,57 @@ mod tests {
                 ctrl.drain_warnings().is_empty(),
                 "a refusal queues no warning"
             );
+        }
+    }
+
+    /// v3.8.4 (fifth review on #871): nor does any other device, on either port: the apps
+    /// have pads alone. On a home console, a Vs. System and both consoles of a cabinet.
+    #[test]
+    fn no_device_of_a_state_stays() {
+        use rustynes_core::ExtraInput;
+        let gun = include_bytes!("../../../tests/roms/vs/gun.nes");
+        let mut two = gun.to_vec();
+        two[13] |= 5 << 4;
+        let home = include_bytes!("../../../tests/roms/nestest/nestest.nes");
+        for rom in [&home[..], &gun[..], &two[..]] {
+            let ctrl = NesController::new(rom.to_vec(), 48_000).unwrap();
+            for left in [
+                DeviceInput::Vaus {
+                    position: 9,
+                    fire: true,
+                },
+                DeviceInput::PowerPad(0x0F0),
+                DeviceInput::NetworkController(7),
+                DeviceInput::Zapper {
+                    x: 1,
+                    y: 2,
+                    trigger: true,
+                },
+            ] {
+                let plug = |nes: &mut Nes| {
+                    left.apply(nes, 0);
+                    left.apply(nes, 1);
+                };
+                let held = |nes: &Nes| ExtraInput::capture(nes).devices;
+                let both = |change: bool| {
+                    let two = with_cabinet(&mut ctrl.lock(), |cab| {
+                        if change {
+                            plug(cab.main_mut());
+                            plug(cab.sub_mut());
+                        }
+                        [held(cab.main()), held(cab.sub())]
+                    });
+                    two.unwrap_or_else(|| {
+                        if change {
+                            plug(&mut ctrl.lock().nes);
+                        }
+                        [held(&ctrl.lock().nes); 2]
+                    })
+                };
+                assert_ne!(both(true), [[DeviceInput::None; 2]; 2]);
+                ctrl.run_frame();
+                assert_eq!(both(false), [[DeviceInput::None; 2]; 2], "{left:?}");
+            }
         }
     }
 

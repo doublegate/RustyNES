@@ -27,7 +27,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use rustynes_core::{Buttons, Nes};
+use rustynes_core::{Buttons, DeviceInput, Nes};
 use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::*;
 use web_sys::{
@@ -535,14 +535,14 @@ fn start_raf_loop(canvas: &HtmlCanvasElement) -> Result<(), JsValue> {
                     // embed maps the keyboard solely to player 1).
                     nes.set_buttons(touch_port, touch_buttons);
                 }
-                // The devices of live play. There is no light gun here, but a state or a
-                // movie may bring one (v3.8.4). A movie that plays has its own.
-                let live = |nes: &mut Nes| {
-                    nes.settle_light_guns([false; 2]);
-                    if power_pad_active {
-                        nes.set_power_pad(1, power_pad);
-                    }
+                // The devices of live play: this embed has the Power Pad, and whatever else
+                // a state or a movie left goes (v3.8.4). A movie that plays has its own.
+                let mat = if power_pad_active {
+                    DeviceInput::PowerPad(power_pad)
+                } else {
+                    DeviceInput::None
                 };
+                let live = |nes: &mut Nes| nes.hold_devices([DeviceInput::None, mat]);
                 if !emu.movie.is_playing() {
                     live(nes);
                 }
