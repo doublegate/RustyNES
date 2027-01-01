@@ -297,6 +297,9 @@ pub struct Session {
     known: Option<u64>,
     /// The same of the copy in `localStorage`.
     local: Option<u64>,
+    /// A load found another save than this session knew, and could not keep this one's beside
+    /// it ([`Self::to_be_kept_apart`]).
+    apart: bool,
 }
 
 /// What a write to `IndexedDB` does about `localStorage`.
@@ -428,6 +431,21 @@ impl Session {
         self
     }
 
+    /// What this session could not store does not follow from what a load has found
+    /// ([`Self::is_apart_from`]), and the browser took no copy. The write that is tried again
+    /// goes beside the record, and not in its place.
+    #[must_use]
+    pub const fn to_be_kept_apart(mut self) -> Self {
+        self.apart = true;
+        self
+    }
+
+    /// See [`Self::to_be_kept_apart`].
+    #[must_use]
+    pub const fn is_kept_apart(&self) -> bool {
+        self.apart
+    }
+
     /// Whether `localStorage` has something that this session does not go on from.
     #[must_use]
     pub const fn beside(&self) -> Beside {
@@ -485,6 +503,7 @@ pub fn pick(
         local_is_older: local.is_some(),
         local_was_newer: local.is_some_and(|l| l.newer.is_some()),
         beside,
+        apart: false,
         seen: local.and_then(|l| l.newer).map_or(0, |mark| mark.seen),
         known: known.or_else(|| local.and_then(|l| l.newer)?.over),
         local: local.map(|l| print_of(Some(&l.bytes))),

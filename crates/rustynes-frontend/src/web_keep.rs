@@ -346,8 +346,7 @@ impl<S: Stores> Keeper<S> {
     async fn look(&self, key: &str, local_key: &str) -> Result<Seen<S::Db>, StoreError> {
         // Another page can move a save from one store to the other while this one reads, and
         // then it would be in neither.
-        let mut tries = 0;
-        loop {
+        for _ in 0..10 {
             let before = self.stores.local_text(local_key);
             let (indexed, db, note) = match self.stores.open().await {
                 Ok(db) => {
@@ -362,8 +361,7 @@ impl<S: Stores> Keeper<S> {
                 Err(NoDb::NotOpened) => (Indexed::NotOpened, None, None),
             };
             let text = self.stores.local_text(local_key);
-            tries += 1;
-            if text == before || tries == 3 {
+            if text == before {
                 return Ok(Seen {
                     indexed,
                     db,
@@ -372,6 +370,7 @@ impl<S: Stores> Keeper<S> {
                 });
             }
         }
+        Err("it changes while it is read".into())
     }
 
     // --- battery saves ---------------------------------------------------------------------------
@@ -462,9 +461,13 @@ impl<S: Stores> Keeper<S> {
             .filter(|held| bytes.as_deref() != Some(held))
             .filter(|_| earlier.is_none_or(|e| Session::is_apart_from(e, bytes.as_deref())));
         if let Some(held) = apart {
-            self.keep_copy(db.as_ref(), home, held, apart_key)
-                .await
-                .map_err(StoreError::Held)?;
+            let kept = self.keep_copy(db.as_ref(), home, held, apart_key).await;
+            if let Err(why) = kept {
+                if let Some(session) = self.sessions.borrow_mut().get_mut(&home) {
+                    *session = session.to_be_kept_apart();
+                }
+                return Err(StoreError::Held(why));
+            }
             self.stores.log(
                 "battery save: what was played while the store did not open is kept beside the save",
             );
@@ -609,6 +612,18 @@ impl<S: Stores> Keeper<S> {
             return false;
         };
         let db = self.stores.open().await;
+        if session.is_kept_apart() {
+            let db = match &db {
+                Ok(db) => Some(db),
+                Err(NoDb::Absent) => None,
+                Err(NoDb::NotOpened) => return false,
+            };
+            let kept = self.keep_copy(db, home, write.bytes(), apart_key).await;
+            if kept.is_ok() {
+                self.say_apart(write.bytes(), true);
+            }
+            return kept.is_ok();
+        }
         let place = session.place(db.is_ok());
         let local_key = home.local_key();
         let over = match home {
@@ -822,6 +837,8 @@ impl<S: Stores> Keeper<S> {
         let Some(bytes) = bytes else {
             return if session.missed() {
                 Err("the browser's storage did not open".into())
+            } else if unread {
+                Err("the browser's other store, which may have it, cannot be read".into())
             } else {
                 Ok(None)
             };
@@ -881,6 +898,7 @@ impl<S: Stores> Keeper<S> {
             });
             out.push(match found {
                 Ok((None, _, session)) if session.missed() => Err("it did not open".into()),
+                Ok((None, true, _)) => Err("the other store cannot be read".into()),
                 found => found.map(|(bytes, ..)| bytes),
             });
         }

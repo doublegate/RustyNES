@@ -177,6 +177,15 @@ fn the_relay_starts_with_a_secret_that_was_made() {
         let (code, out, _) = start(&[&args[0], &args[1]]);
         assert_eq!((code, out.as_str()), (Some(78), ""), "{user} {realm}");
     }
+    let user = format!("--user=me:{good}");
+    for (option, taken) in [
+        ("--external-ip=192.0.2.1/10.0.0.1", true),
+        ("--log-file=$HOME", false),
+    ] {
+        let (code, _, why) = start(&[&user, option]);
+        assert_eq!(code, Some(if taken { 0 } else { 78 }), "{option}: {why}");
+        assert!(taken || why.contains("--log-file"), "{why}");
+    }
     let (code, _, why) = start(&[&format!("--user=:{good}")]);
     assert_eq!(code, Some(78), "a secret of nobody");
     assert!(why.contains("TURN_USER"), "{why}");

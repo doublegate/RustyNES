@@ -45,6 +45,9 @@ for argument in "$@"; do
             --static-auth-secret=*[!A-Za-z0-9+/=._@:%,!-]*)
             refuse "TURN_USER, TURN_SECRET or TURN_REALM has a character that a shell would change."
             ;;
+        *[!A-Za-z0-9+/=._@:%,!-]*)
+            refuse "an option has a character that a shell would change: ${argument%%=*}"
+            ;;
     esac
     case "$argument" in
         --user=:*) refuse "TURN_USER is empty." ;;

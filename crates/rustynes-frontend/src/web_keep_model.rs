@@ -255,14 +255,26 @@ impl World {
         at == early
     }
 
-    /// The saves that are in the stores: in the two records, and beside them.
+    /// The saves that are in the stores: in the two records, and beside them. Not a copy that
+    /// the note names: it is over, and goes as soon as the browser removes it.
     fn stored(&self) -> (BTreeSet<u8>, BTreeSet<u8>) {
+        let notes = self
+            .disk
+            .indexed
+            .iter()
+            .filter(|(k, _)| kind(k) == Kind::Note);
+        let named: BTreeSet<u64> = notes.filter_map(|(_, n)| Note::from_bytes(n)?.of).collect();
+        let is_over = |text: &String| {
+            let mark = decode_local(text).1;
+            mark.is_some_and(|mark| named.contains(&mark.own))
+        };
         let (mut first, mut apart) = (BTreeSet::new(), BTreeSet::new());
         let indexed = self.disk.indexed.iter().map(|(k, v)| (kind(k), v[0]));
         let local = self
             .disk
             .local
             .iter()
+            .filter(|(_, text)| !is_over(text))
             .map(|(k, text)| (kind(k), number(text)));
         for (kind, save) in indexed.chain(local) {
             match kind {
@@ -393,17 +405,12 @@ impl World {
         self.states = self.states.split_off(self.last_state().unwrap_or(0));
         self.unsaved.retain(|state| self.states.contains(state));
         used.extend(&self.states);
-        let held = self
-            .disk
-            .indexed
-            .iter()
-            .filter(|(k, _)| kind(k) == Kind::State);
+        let held = self.disk.indexed.iter();
+        let held = held.filter(|(k, _)| kind(k) == Kind::State);
         used.extend(held.map(|(_, state)| state[0]));
-        let held = self
-            .disk
-            .local
-            .iter()
-            .filter(|(k, _)| kind(k) == Kind::State);
+        // Also one that is over.
+        let held = self.disk.local.iter();
+        let held = held.filter(|(k, _)| kind(k) != Kind::Note);
         used.extend(held.map(|(_, text)| number(text)));
         for p in &mut self.pages {
             used.extend(p.slot.names());
@@ -601,7 +608,9 @@ impl Stores for Browser {
             .get_mut(&self.scene.step.get())
         {
             let world = self.scene.world.borrow();
-            last.get_or_insert(world.last_state().map_or(0, |i| world.states[i]));
+            // With the doubt that the player has now, whatever becomes of it while this looks.
+            let sure = world.last_state().filter(|_| !world.doubt);
+            last.get_or_insert(sure.map_or(0, |i| world.states[i]));
         }
         let answer = self.scene.ask(Ask::Open, 2);
         turn(&self.scene).await;
@@ -1051,7 +1060,12 @@ async fn load(scene: Rc<Scene>, page: usize, keeper: Keep, place: InLine, step: 
     }
     match found {
         Err(why) => {
+            // A store that was not read showed nothing. With `Held` it was: what is there is
+            // known from here on, and may not be lost.
+            let unseen = scene.loads.borrow_mut().remove(&step);
+            let unseen = unseen.filter(|_| !matches!(why, StoreError::Held(_)));
             scene.page(page, |p| {
+                p.unseen.extend(unseen.into_iter().flatten());
                 p.slot.refuse(HOME, &RestoreError::Store(why));
                 p.live = 0;
             });

@@ -847,6 +847,19 @@ fn hold_live_input(nes: &mut Nes, inputs: &FrameInputs, script: ScriptInput) {
 /// What a script's `setInput` put in the place of the pads of ports 1 and 2.
 type ScriptInput = [Option<u8>; 2];
 
+/// Where a script's input is that was put in the place of the pads. It is for one frame, and a
+/// turn can run several with one latch.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum ScriptHeld {
+    /// Nowhere.
+    #[default]
+    No,
+    /// Held for the next frame.
+    ForOne,
+    /// It has had its frame: for the next one the player's own is put in again.
+    Over,
+}
+
 /// v1.1.0 beta.1 (T-110-B2) — apply turbo/autofire to one port's buttons.
 ///
 /// The `mask` buttons strobe on/off while held; all other buttons pass through.
@@ -1365,8 +1378,9 @@ pub struct EmuCore {
     /// `None` (default) leaves `latch` byte-identical. Set ONLY by the host's
     /// `pump_scripts` AFTER the script's write-gate clears (netplay / TAS replay
     /// / RA-hardcore), so a locked / replayed session is never perturbed.
-    #[cfg(any(feature = "scripting", feature = "script-wasm"))]
-    pub script_input_override: [Option<u8>; 2],
+    pub script_input_override: ScriptInput,
+    /// Where the last of them is that was put in (v3.8.4).
+    script_held: ScriptHeld,
     /// v1.6.0 "Studio" Workstream G — active A/V recorder, armed via the
     /// Tools menu. A read-only tap: when `Some`, each produced frame's
     /// framebuffer + drained audio are *copied* into the recorder AFTER the
@@ -1574,16 +1588,8 @@ pub fn boot_saved_disk(
 impl EmuCore {
     /// What a script holds down is for the game it ran with (v3.8.4): paused right after, it
     /// was still there for the first frame of the next one.
-    #[allow(
-        clippy::unused_self,
-        clippy::needless_pass_by_ref_mut,
-        clippy::missing_const_for_fn
-    )]
-    fn forget_script_input(&mut self) {
-        #[cfg(any(feature = "scripting", feature = "script-wasm"))]
-        {
-            self.script_input_override = [None, None];
-        }
+    pub(crate) const fn forget_script_input(&mut self) {
+        self.script_input_override = [None, None];
     }
 
     /// Install a freshly-loaded single-console emulator, refreshing the cached
@@ -2085,8 +2091,8 @@ impl EmuCore {
             web_battery: crate::web_battery::WebBattery::new(),
             #[cfg(not(target_arch = "wasm32"))]
             save_let_go: None,
-            #[cfg(any(feature = "scripting", feature = "script-wasm"))]
             script_input_override: [None, None],
+            script_held: ScriptHeld::default(),
             #[cfg(all(not(target_arch = "wasm32"), feature = "av-record"))]
             av_recorder: None,
             #[cfg(all(not(target_arch = "wasm32"), feature = "av-record"))]
@@ -2149,10 +2155,19 @@ impl EmuCore {
             // before the frame (`MovieUi::before_frame`). If that was its last, the frame is
             // live after all and comes back here (`Self::produce_one_frame`).
             if !self.movie.is_playing() {
-                #[cfg(any(feature = "scripting", feature = "script-wasm"))]
-                let script = core::mem::take(&mut self.script_input_override);
-                #[cfg(not(any(feature = "scripting", feature = "script-wasm")))]
-                let script = ScriptInput::default();
+                // Dropped if it was asked for before a recording was begun or hardcore came on:
+                // neither takes a script's input.
+                let asked = core::mem::take(&mut self.script_input_override);
+                let script = if self.movie.is_recording() || inputs.hardcore_blocked {
+                    ScriptInput::default()
+                } else {
+                    asked
+                };
+                self.script_held = if script == [None; 2] {
+                    ScriptHeld::No
+                } else {
+                    ScriptHeld::ForOne
+                };
                 hold_live_input(nes, inputs, script);
             }
         }
@@ -2952,6 +2967,23 @@ impl EmuCore {
                     nes.clear_coin();
                 }
             }
+            if resumed.is_none() {
+                match self.script_held {
+                    ScriptHeld::No => {}
+                    ScriptHeld::ForOne => self.script_held = ScriptHeld::Over,
+                    ScriptHeld::Over => {
+                        self.script_held = ScriptHeld::No;
+                        if !self.movie.is_playing() {
+                            let still = FrameInputs {
+                                #[cfg(not(target_arch = "wasm32"))]
+                                mouse_delta: (0, 0),
+                                ..*inputs
+                            };
+                            hold_live_input(nes, &still, ScriptInput::default());
+                        }
+                    }
+                }
+            }
             if resumed.is_some() && !branched {
                 // Its input is in; the movie's options hold for the rest of it too.
                 self.movie.hold_options(nes);
@@ -2961,10 +2993,12 @@ impl EmuCore {
                 eprintln!("rustynes: movie playback finished");
             }
             if movie_over {
-                #[cfg(any(feature = "scripting", feature = "script-wasm"))]
                 let script = core::mem::take(&mut self.script_input_override);
-                #[cfg(not(any(feature = "scripting", feature = "script-wasm")))]
-                let script = ScriptInput::default();
+                self.script_held = if script == [None; 2] {
+                    ScriptHeld::No
+                } else {
+                    ScriptHeld::Over
+                };
                 hold_live_input(nes, inputs, script);
             }
             // v3.4.0 (`T-RA-HARDCORE`) — hardcore runs the frame without Game
@@ -3850,6 +3884,7 @@ impl EmuCore {
     /// browser store, and the record is released.
     #[must_use = "the session may have been refused, to save the game"]
     pub fn start_sandboxed_session(&mut self, start: impl FnOnce(&mut Self) -> bool) -> bool {
+        self.forget_script_input();
         // v3.8.0 (CodeRabbit on #783) — if the player's progress cannot be
         // written, the session would replace the only copy of it.
         if !self.flush_battery_now() {
@@ -3884,6 +3919,7 @@ impl EmuCore {
     )]
     #[must_use = "to be handed to `release_battery_for_session`"]
     pub fn before_session(&mut self) -> BeforeSession {
+        self.forget_script_input();
         #[cfg(not(target_arch = "wasm32"))]
         if self.fds_save.is_some()
             && let Some(nes) = self.nes.as_mut()
@@ -5005,6 +5041,48 @@ pub(crate) mod tests {
         core.produce_one_frame(&inputs, &mut no_sinks());
         assert!(!core.movie.is_playing());
         assert_eq!(held(&core), (Buttons::A, Buttons::B));
+    }
+
+    /// One press is for one frame, also where a turn runs several with one latch: to catch up,
+    /// or in fast-forward (v3.8.4).
+    #[cfg(feature = "scripting")]
+    #[test]
+    fn a_scripts_buttons_are_held_for_one_frame_of_a_burst() {
+        let mut core = EmuCore::new();
+        core.set_nes(Nes::from_rom(&synth_nrom()).unwrap());
+        let mut inputs = quiet_inputs();
+        inputs.buttons[0] = Buttons::A;
+        let held =
+            |core: &EmuCore| rustynes_core::FrameInput::held_on(core.nes.as_ref().unwrap()).p1;
+        core.script_input_override = [Some(Buttons::B.bits()), None];
+        core.latch(&inputs);
+        for frame in [Buttons::B, Buttons::A, Buttons::A] {
+            core.produce_one_frame(&inputs, &mut no_sinks());
+            assert_eq!(held(&core), frame);
+        }
+    }
+
+    /// What a script asked for before it paused is not for a recording that was begun since,
+    /// or for hardcore: neither takes a script's input (v3.8.4).
+    #[cfg(feature = "scripting")]
+    #[test]
+    fn a_scripts_buttons_are_not_for_what_takes_none() {
+        let held =
+            |core: &EmuCore| rustynes_core::FrameInput::held_on(core.nes.as_ref().unwrap()).p1;
+        for hardcore in [false, true] {
+            let mut core = EmuCore::new();
+            core.set_nes(Nes::from_rom(&synth_nrom()).unwrap());
+            let mut inputs = quiet_inputs();
+            core.script_input_override = [Some(Buttons::B.bits()), None];
+            inputs.hardcore_blocked = hardcore;
+            if !hardcore {
+                let EmuCore { nes, movie, .. } = &mut core;
+                movie.start_recording_power_on(nes.as_mut().unwrap(), false);
+            }
+            core.latch(&inputs);
+            assert_eq!(held(&core), Buttons::empty(), "hardcore: {hardcore}");
+            assert_eq!(core.script_input_override, [None, None], "nor for later");
+        }
     }
 
     /// With the cabinet's gun in the place of the right stick the buttons are on `$4017`, and
