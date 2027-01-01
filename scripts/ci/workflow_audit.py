@@ -11,9 +11,9 @@ itself would show it before a release:
                       substitutes it before the shell parses the line, so quoting does
                       not help. Bind it in `env:` and read a shell variable.
   * bare-tag          A checkout of a tag by its short name. A branch of that name wins.
-  * download          A tool fetched without a pinned version, or without a checksum of the
-                      very file. Also in .github/scripts/, and by `trunk build`, which
-                      fetches two tools itself.
+  * download          A tool fetched without a pinned version, or in another form than FETCH:
+                      one step, curl and the checksum of its file. Also in the scripts, and
+                      by `trunk build`, which fetches two tools itself.
   * moving-action     An action taken from a branch.
   * deploy-ref        A job with an environment that a run by hand starts from any branch.
   * trigger-path      A workflow that runs for some paths only, and whose paths lack a script
@@ -46,6 +46,7 @@ import re
 import shlex
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -174,28 +175,6 @@ def bare_tags(name: str, text: str) -> list[str]:
 # ---- download ----------------------------------------------------------------
 
 
-def fetched_file(line: str) -> str | None:
-    """The file that a curl or wget line writes, as the line spells it."""
-    m = re.search(r"(?:\s-(?:-output|[a-zA-Z]*o)|\s-O|>)\s+(\"[^\"]+\"|[^\s\"]+)", line)
-    return m[1].strip('"') if m else None
-
-
-def checked_file(line: str) -> str | None:
-    """The file whose sum this line compares, if a wrong sum ends the step.
-
-    That is one command, which says `SUM  NAME` itself. Behind `if`, `!` or a pipe, or before
-    `||`, `&&`, `;` or `&`, the shell goes on after a wrong sum; what a file of sums holds is
-    not seen here.
-    """
-    tool = r"(?:sha256sum|shasum -a 256) -c"
-    m = re.fullmatch(rf"""(?:echo|printf) (["'])([^"']+)\1[^|;&]*\| {tool}(?: -)?""", line) or re.fullmatch(
-        rf"""{tool} - <<< ?(["'])([^"']+)\1""", line
-    )
-    # `joined_lines` leaves one of the two spaces between the sum and the name.
-    named = m and re.fullmatch(r"\S+ \*?([^\s*].*?)(?:\\n)?", m[2])
-    return named[1] if named else None
-
-
 MESSAGE = re.compile(r"""echo ("([^"`$\\]|\\.|\$(?!\())*"|'[^']*')( >&2)?""")
 
 
@@ -210,23 +189,10 @@ def downloads_in(blocks: list[tuple[int, str]]) -> list[tuple[int, str]]:
 
         # A message may name any command.
         lines = [x for x in joined_lines(script) if not MESSAGE.fullmatch(x)]
-        lines = [re.sub(r"\$\{(\w+)\}", r"$\1", x) for x in lines]
-        for at, line in enumerate(lines):
+        for line in lines:
             trunk_tools |= bool(re.fullmatch(r"bash \.github/scripts/install-trunk-tools\.sh", line))
             if re.search(r"\btrunk\b[^|;&]*\s(build|serve|watch)\b", line) and not trunk_tools:
                 bad("trunk fetches two tools; run install-trunk-tools.sh before it, in this job", line)
-            if re.search(r"\b(curl|wget)\b", line):
-                file = fetched_file(line)
-                if re.search(r"\|\s*(sudo\s+)?(tar|bash|zsh|sh|python3?|perl|ruby|node|gunzip|unzip|xz)\b", line):
-                    bad("unpacked or run as it arrives, unchecked", line)
-                elif not file or "set +e" in lines[:at]:
-                    bad("no checksum of the file it writes", line)
-                else:
-                    # The next line that names the file has to be its check.
-                    named = re.compile(rf"(?<![\w./$-]){re.escape(file)}(?![\w./-])")
-                    use = next((x for x in lines[at + 1 :] if named.search(x) or checked_file(x) == file), "")
-                    if checked_file(use) != file or "set +e" in lines[at:]:
-                        bad("no checksum of the file it writes, before the file is used", line)
             for pattern, why in FETCHERS:
                 if re.search(pattern, line):
                     bad(why, line)
@@ -237,6 +203,101 @@ def downloads_in(blocks: list[tuple[int, str]]) -> list[tuple[int, str]]:
             ):
                 bad("cargo install without a version and --locked", line)
     return found
+
+
+# The one form of a download with curl: a whole step, line by line. Its version and its checksum
+# are literals of the step, and nothing stands in front of curl or behind the script.
+FETCH = """\
+      - name: (a plain text)
+        env:
+          X_VERSION: "1.2.3"
+          X_SHA256: "(64 digits)"
+        run: |
+          set -euo pipefail                                (may be left out)
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/FILE" \\    (--retry 3 may be left out)
+            "https://github.com/OWNER/REPOSITORY/releases/download/v${X_VERSION}/..."
+          echo "$X_SHA256  $RUNNER_TEMP/FILE" | sha256sum -c -    (or shasum -a 256)
+"""
+# And what may stand around it: on these machines a step's shell is bash, which ends at an
+# error, and none of these keys changes that or lets a failed step pass.
+TOP_KEYS = re.compile(r"(name|on|permissions|concurrency|env|jobs):( .*)?")
+JOB_KEYS = re.compile(r"    ((name|needs|if|permissions|timeout-minutes|env):( .*)?|steps:|runs-on: (ubuntu-26\.04|macos-26))")
+
+
+def download_step(step: list[str]) -> tuple[str, str, list[str]] | None:
+    """Of a step in FETCH's form the file, its version and the lines behind the checksum."""
+    lines = [line for line in step if line not in ("          set -euo pipefail", "")]
+    if len(lines) < 8 or not re.fullmatch(r"      - name: [A-Za-z][^\"]*", lines[0]):
+        return None
+    version = re.fullmatch(r'          ([A-Z_]+)_VERSION: "([\w.-]+)"', lines[2])
+    begin = re.fullmatch(r'          curl -fsSL( --retry 3)? -o "\$RUNNER_TEMP/([\w.-]+)" \\', lines[5])
+    if not version or not begin or lines[1] != "        env:" or lines[4] != "        run: |":
+        return None
+    x, file = version[1], begin[2]
+    sums = [f'          echo "${x}_SHA256  $RUNNER_TEMP/{file}" | {tool} -c -' for tool in ("sha256sum", "shasum -a 256")]
+    # The version as one letter, so that the pattern has one way only to read the address.
+    address = lines[6].replace(f"${{{x}_VERSION}}", "@")
+    if (
+        re.fullmatch(rf'          {x}_SHA256: "[0-9a-f]{{64}}"', lines[3])
+        and re.fullmatch(r'            "https://github\.com/[\w-]+/[\w-]+/releases/download/v?@/[\w.@-]+"', address)
+        and lines[7] in sums
+        and all(line.startswith("          ") for line in lines[8:])
+    ):
+        return file, version[2], lines[8:]
+    return None
+
+
+def download_steps(lines: list[str]) -> tuple[list[tuple[str, str]], list[str]]:
+    """The (file, version) of each step in FETCH's form, and the lines that are in none."""
+    found, left, at = [], [], 0
+    while at < len(lines):
+        end = next((n for n in range(at + 1, len(lines)) if re.match(r" {0,6}\S", lines[n])), len(lines))
+        if step := download_step(lines[at:end]):
+            found.append(step[:2])
+            left += step[2]
+        else:
+            left += lines[at:end]
+        at = end
+    return found, left
+
+
+def curls(name: str, text: str) -> list[str]:
+    """Every line with the word curl or wget, wherever it stands, outside of FETCH's form.
+    Nothing here reads shell: a download in another form is rewritten, or FETCH is changed."""
+    lines = without_comments(text).split("\n")
+    ours = name.startswith(".github/workflows/") and "BASH_ENV" not in text
+    ours = ours and "jobs:" in lines and all(TOP_KEYS.fullmatch(line) for line in lines if line[:2].strip())
+    left: list[str] = []
+    heads = [n for n, line in enumerate(lines) if re.match(r" {0,2}\S", line)]
+    for at, end in itertools.pairwise([0, *heads, len(lines)]):
+        part = lines[at:end]
+        keys = [line for line in part[1:] if re.match(r" {3,4}\S", line)]
+        # The first key stands four deep, and so all of them do.
+        if ours and re.fullmatch(r"  [\w-]+:", "".join(part[:1])) and keys[:1] == part[1:2] and all(JOB_KEYS.fullmatch(line) for line in keys):
+            part = download_steps(part)[1]
+        left += part
+    return [
+        f"download: {name}: not in the one form that is accepted (FETCH in workflow_audit.py): `{line.strip()[:200]}`"
+        for line in left
+        if re.search(r"(?i)(?<![a-z0-9])(curl|wget)(?![a-z0-9])", line)
+    ]
+
+
+def trunk_tools(name: str, text: str, trunk_toml: str) -> list[str]:
+    """Where trunk's two tools are installed, the two steps before it have to download them, at
+    the versions of Trunk.toml, and nothing else happens in the three."""
+    tools = tomllib.loads(trunk_toml)["tools"]
+    want = [("wasm-bindgen.tar.gz", tools["wasm_bindgen"], []), ("binaryen.tar.gz", tools["wasm_opt"], [])]
+    steps = re.split(r"(?m)^(?=      - )", without_comments(text))
+    return [
+        f"download: {name}: the two steps before install-trunk-tools.sh have to be the downloads of {want}, and nothing else in the three"
+        for at, step in enumerate(steps)
+        if re.search(r"install-trunk-tools\.sh(?! --used)", step.partition("run:")[2])
+        and (
+            [download_step(x.split("\n")) for x in steps[max(at - 2, 0) : at]] != want
+            or not step.rstrip().endswith("\n        run: bash .github/scripts/install-trunk-tools.sh")
+        )
+    ]
 
 
 # Other ways to bring a program in that say nowhere what it has to be.
@@ -324,14 +385,21 @@ def glob_regex(pattern: str) -> re.Pattern[str]:
 
 def filter_list(text: str, key: str) -> list[str]:
     """The patterns under `key:` in one of ci.yml's paths-filter lists, `*shared`'s with them."""
-    m = re.search(rf"^( +){re.escape(key)}:[ ]*(?:&\w+)?\n((?:\1 +[^\n]*\n)+)", text, re.M)
+    return patterns_at(text, rf"{re.escape(key)}:[ ]*(?:&[\w-]+)?", key)
+
+
+def patterns_at(text: str, head: str, key: str, seen: tuple[str, ...] = ()) -> list[str]:
+    """The patterns under the line `head`, and under the anchors that they name."""
+    if key in seen:
+        raise ValueError(f"filter list `{key}` names itself")
+    m = re.search(rf"^( +){head}[ ]*\n((?:\1 +[^\n]*\n)+)", text, re.M)
     if not m:
-        raise ValueError(f"no filter list `{key}:`")
+        raise ValueError(f"no filter list `{key}`")
     patterns = re.findall(r"^\s*- '([^']+)'\s*$", m[2], re.M)
-    for alias in re.findall(r"^\s*- \*(\w+)\s*$", m[2], re.M):
-        patterns += filter_list(text, alias)
+    for alias in re.findall(r"^\s*- \*([\w-]+)\s*$", m[2], re.M):
+        patterns += patterns_at(text, rf"[\w-]+:[ ]*&{re.escape(alias)}", f"&{alias}", (*seen, key))
     if not patterns:
-        raise ValueError(f"filter list `{key}:` is empty")
+        raise ValueError(f"filter list `{key}` is empty")
     return patterns
 
 
@@ -749,25 +817,41 @@ def lost_failures(name: str, text: str) -> list[str]:
     ]
 
 
+def script_downloads(root: Path, run: set[str]) -> list[str]:
+    """What the scripts of .github, and those that a workflow runs, fetch: one level deep. A
+    download with curl stands in a workflow, and so does the call that unpacks trunk's tools."""
+    found = []
+    for path in sorted({*(root / ".github").glob("**/*.sh"), *(root / f for f in run if f.endswith(".sh"))}):
+        script, name = path.read_text(encoding="utf-8"), path.relative_to(root).as_posix()
+        found += [f"download: {name}: {why}" for _, why in downloads_in([(1, script)])]
+        if "install-trunk-tools.sh" in without_comments(script) and path.name != "install-trunk-tools.sh":
+            found.append(f"download: {name}: only a workflow calls install-trunk-tools.sh, behind its two downloads")
+    return found
+
+
 def audit(root: Path) -> list[str]:
     found: list[str] = []
     workflows = sorted((root / ".github").glob("workflows/*.yml"))
     actions = sorted((root / ".github").glob("actions/*/action.yml"))
     if not workflows:
         return ["no workflow found"]
+    trunk_toml = (root / "crates/rustynes-frontend/web/Trunk.toml").read_text(encoding="utf-8")
     for path in [*workflows, *actions]:
-        text, name = path.read_text(encoding="utf-8"), str(path.relative_to(root))
+        text, name = path.read_text(encoding="utf-8"), path.relative_to(root).as_posix()
         found += shell_expressions(name, text) + bare_tags(name, text)
-        found += downloads(name, text) + moving_actions(name, text)
+        found += downloads(name, text) + moving_actions(name, text) + trunk_tools(name, text, trunk_toml)
         if path in workflows:
             found += trigger_paths(name, text, root) + deploy_refs(name, text)
-    # And the scripts they run, one level deep.
     run = set().union(*(used_files(p.read_text(encoding="utf-8"), root) for p in [*workflows, *actions]))
-    for path in sorted({*(root / ".github").glob("scripts/*.sh"), *(root / f for f in run if f.endswith(".sh"))}):
-        script, name = path.read_text(encoding="utf-8"), str(path.relative_to(root))
-        found += [f"download: {name}: {why}" for _, why in downloads_in([(1, script)])]
+    found += script_downloads(root, run)
+    for path in sorted({*(root / ".github").glob("**/*"), *root.glob("scripts/**/*.sh"), *(root / f for f in run)}):
+        name = path.relative_to(root).as_posix()
+        # These two are about the word.
+        itself = name in ("scripts/ci/workflow_audit.py", "scripts/ci/test_workflow_audit.py")
+        if path.is_file() and path.suffix != ".md" and not itself:
+            found += curls(name, path.read_text(encoding="utf-8", errors="replace"))
     for path in sorted([*root.glob("scripts/**/*selftest*.sh"), *root.glob(".github/**/*selftest*.sh")]):
-        found += lost_failures(str(path.relative_to(root)), path.read_text(encoding="utf-8"))
+        found += lost_failures(path.relative_to(root).as_posix(), path.read_text(encoding="utf-8"))
     ci = (root / ".github/workflows/ci.yml").read_text(encoding="utf-8")
     gates = (root / "scripts/release-automation/run_gates.sh").read_text(encoding="utf-8")
     auto = (root / ".github/workflows/release-auto.yml").read_text(encoding="utf-8")
