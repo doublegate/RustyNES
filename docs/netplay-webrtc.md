@@ -424,6 +424,11 @@ WebSocket service) that brokers, per match, the standard WebRTC handshake:
 Each step has an end (v3.8.4). A description that the browser refuses, a connection that ICE
 gives up on, one that a player who was there first does not offer within 40 seconds, one that
 does not come about within 40 seconds of its offer, and a player that does not say within 15 seconds what it runs end the attempt with a message in the lobby.
+Since a refused description ends the attempt, one that nobody asked for must not reach the
+browser. `web_pairing.rs` is the one rule for what the page takes from the server: of two
+players the one with the lower place offers and the other one answers, each once, and
+nobody has a place before this player has been given its own. Anything else the server says
+changes nothing.
 Waiting for a player to join has no limit. Candidates that come before the description they
 belong to are kept until it is set. All this runs from a timer too, so it goes on in a tab
 that is not in front; the game does not, and a player whose partner's tab is hidden is told

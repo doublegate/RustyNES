@@ -177,6 +177,9 @@ fn the_relay_starts_with_a_secret_that_was_made() {
         let (code, out, _) = start(&[&args[0], &args[1]]);
         assert_eq!((code, out.as_str()), (Some(78), ""), "{user} {realm}");
     }
+    let (code, _, why) = start(&[&format!("--user=:{good}")]);
+    assert_eq!(code, Some(78), "a secret of nobody");
+    assert!(why.contains("TURN_USER"), "{why}");
     let (code, ..) = start(&["-c", "/conf"]);
     assert_eq!(code, Some(78), "no secret at all");
     let _ = std::fs::remove_dir_all(&bin);

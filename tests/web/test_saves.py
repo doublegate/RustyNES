@@ -148,6 +148,23 @@ REFUSED_WRITES = """(own) => {
     }
   };
 }"""
+# Another page's save: it is put into localStorage while the first save of this one is on its way
+# to IndexedDB. `window.__theirs` is its bytes then.
+ANOTHER_PAGE = """() => {
+  const put = IDBObjectStore.prototype.put;
+  window.__theirs = null;
+  IDBObjectStore.prototype.put = function (value, key) {
+    if (!window.__theirs && /:battery$/.test(key)) {
+      const name = Object.keys(localStorage).find((k) => k.includes("battery"));
+      const now = localStorage.getItem(name), from = now.lastIndexOf(":") + 1;
+      const bytes = Array.from(atob(now.slice(from)), (c) => c.charCodeAt(0));
+      bytes[1] ^= 0x55;
+      localStorage.setItem(name, now.slice(0, from) + btoa(String.fromCharCode(...bytes)));
+      window.__theirs = bytes;
+    }
+    return put.apply(this, arguments);
+  };
+}"""
 AUDIO = """const Made = window.AudioContext;
 window.AudioContext = class extends Made {
   constructor(...args) { super(...args); window.__audio = this; window.__asked = 0; }
@@ -219,11 +236,26 @@ CHATTY_SERVER = """() => {
       };
       const left = (slot) => say(`{"type":"peer-left","slot":${slot}}`);
       const came = (slot) => say(`{"type":"peer-joined","slot":${slot}}`);
+      const offer = (from) => say(`{"type":"offer","from":${from},"to":0,"sdp":"none"}`);
+      const answer = (from) => say(`{"type":"answer","from":${from},"to":0,"sdp":"none"}`);
       this.addEventListener("open", () => { left(1); came(1); came(0); });
+      // This one is called before the page's own handler; what `after` says comes after that.
+      const after = (what) => setTimeout(what, 0);
       this.addEventListener("message", (e) => {
-        const said = JSON.parse(e.data);
-        if (said.type === "joined") { left(255); left(7); left(said.slot); came(said.slot); came(200); }
-        if (said.type === "peer-joined") came(said.slot);
+        const said = JSON.parse(e.data), { type, slot, from } = said;
+        if (type === "joined") {
+          left(slot); came(slot);
+          after(() => { left(255); left(7); left(slot); came(slot); came(200); });
+          // Who was there before this player offers, and nobody else does.
+          if (slot > 0) after(() => came(slot - 1));
+          else after(() => { offer(1); answer(1); });
+        }
+        if (type === "peer-joined") { came(slot); after(() => offer(slot)); }
+        // The same once more, at once and when the first has been taken in.
+        if (type === "offer" || type === "answer") {
+          after(() => say(e.data));
+          setTimeout(() => { say(e.data); answer(from); offer(from); }, 300);
+        }
       });
     }
   };
@@ -722,6 +754,30 @@ class Saves(unittest.TestCase):
         self.assertEqual(p.local()[1], kept, "and it stays")
 
     @photographed
+    def test_a_save_of_another_page_is_not_removed_unseen(self) -> None:
+        """v3.8.4. The newer copy could not be read at first. It is kept beside the record before
+        the next save, and another page writes a save of its own there in the meantime."""
+        p = self.player("solo")
+        p.load(self.rom)
+        p.play_until(2)
+        p.store(opens=False)
+        p.press_until(lambda: p.local() is not None, "a save in the other store")
+        p.page.wait_for_timeout(1500)
+        first = p.local()[1]
+        p.open()
+        p.store(opens=True, local_fails=("getItem",))
+        p.load(self.rom)
+        p.store(opens=True)
+        p.page.evaluate(ANOTHER_PAGE)
+        p.press_until(lambda: p.page.evaluate("() => window.__theirs") is not None, "a save")
+        theirs = p.page.evaluate("() => window.__theirs")
+        self.assertNotEqual(theirs, first)
+        p.page.wait_for_timeout(1500)
+        kept = self.beside(p)
+        self.assertIn(first, kept)
+        self.assertIn(theirs, [*kept, (p.local() or [None, None])[1]])
+
+    @photographed
     def test_a_copy_that_cannot_be_removed_does_not_come_back(self) -> None:
         """v3.8.4. The save goes on in IndexedDB, and the browser keeps the older copy."""
         p = self.player("solo")
@@ -1002,8 +1058,9 @@ class Saves(unittest.TestCase):
 
     @photographed
     def test_a_match_begins_though_the_server_says_too_much(self) -> None:
-        """v3.8.4. A place that no room has, one before this player has its own, its own, and each
-        player who comes twice. The attempt ended with "player 0 left", or a leg to nobody."""
+        """v3.8.4. A place that no room has, one before this player has its own, its own, each
+        player who comes twice, offers and answers that are not that player's to make, and each
+        real one again. The attempt ended with "player 0 left", or with a refused description."""
         with self.server() as (_, url):
             host, guest = self.pair()
             for p in (host, guest):

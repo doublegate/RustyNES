@@ -674,6 +674,52 @@ mod tests {
         assert!(!read.is_apart_from(read, true));
     }
 
+    /// What is kept beside the record leaves nothing behind in the session that goes on from
+    /// the record: of every session that a read can give and of every two of them, none is
+    /// both apart from the other and taken on in its place.
+    #[test]
+    fn a_session_is_never_both_apart_and_gone_on_from() {
+        let mut all = Vec::new();
+        for indexed in [
+            Indexed::Absent,
+            Indexed::NotOpened,
+            Indexed::Read(None),
+            Indexed::Read(Some(vec![1])),
+        ] {
+            for l in [
+                Ok(None),
+                local(2, false),
+                local(2, true),
+                Err(StoreError::Shut),
+                Err(StoreError::Unread("no".into())),
+                Err(StoreError::Unusable("no".into())),
+            ] {
+                let Ok((_, s)) = pick(indexed.clone(), l) else {
+                    continue;
+                };
+                // And after a write, wherever it can go.
+                for can_open in [false, true] {
+                    for settled in [false, true] {
+                        let mut later = s;
+                        later.stored(s.place(can_open), settled);
+                        all.push(later);
+                    }
+                }
+                all.push(s);
+            }
+        }
+        let mut apart = 0;
+        for now in &all {
+            for earlier in &all {
+                if now.is_apart_from(*earlier, true) {
+                    apart += 1;
+                    assert_eq!(now.going_on_from(Some(*earlier)), *now, "{earlier:?}");
+                }
+            }
+        }
+        assert!(apart > 100, "{apart}");
+    }
+
     /// `IndexedDB` went away after it had been read, and came back.
     #[test]
     fn a_copy_that_follows_from_the_record_is_found_again() {

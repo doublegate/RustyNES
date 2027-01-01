@@ -16,10 +16,10 @@
 //! **What is verified:** this module COMPILES on `wasm32-unknown-unknown` for
 //! both the `wasm-winit` and `wasm-canvas` frontends, and the signaling +
 //! offer/answer/ICE mesh wiring is structurally complete (the pure N-peer
-//! signaling *protocol* is unit-tested in `rustynes_netplay::signaling`). A full
-//! browser session is **documented-pending**: it needs the signaling server
-//! deployed + N real browsers/tabs, which cannot be exercised headlessly. So
-//! there is deliberately no end-to-end browser test here.
+//! signaling *protocol* is unit-tested in `rustynes_netplay::signaling`, and what the page
+//! takes from the server in `web_pairing`). Matches of two players run in Chromium and
+//! Firefox on one machine (`tests/web/test_saves.py`, since v3.8.3). Larger rooms, and two
+//! machines with a network between them, are pending.
 //!
 //! # Flow (N players)
 //!
@@ -70,6 +70,8 @@ use web_sys::{
 };
 use web_time::Instant;
 
+use crate::web_pairing::{Pairing, Seat, Stage, expected, peer_of};
+
 /// How long a player who has joined may take until there is a connection to it. A browser
 /// itself gives up on a pair without a way to each other after about half of this.
 const CONNECT_LIMIT: Duration = Duration::from_secs(40);
@@ -113,6 +115,8 @@ struct PeerLeg {
     /// session missed what a faster player had already said. Until the gate takes it.
     link: Option<WebRtcTransport>,
     since: Instant,
+    /// Which of the descriptions have gone over the line to the server.
+    pairing: Pairing,
     /// The other side's description is set, so candidates can be added.
     described: bool,
     /// The handlers of `pc` and the channel, which live as long as they do.
@@ -204,17 +208,23 @@ impl Shared {
         self.max_players.clamp(2, 4)
     }
 
-    /// Whether another player of this room can have this place. Nobody has one before this
-    /// player knows its own.
-    fn has_place(&self, peer: u8) -> bool {
-        self.joined.is_some() && peer < self.players() && peer != self.slot
+    /// Whether this attempt takes `msg` from the server ([`expected`]).
+    fn expects(&self, msg: &SignalMessage) -> bool {
+        let stage = match self.phase {
+            BrowserNetplayPhase::Connecting => Stage::Connecting,
+            BrowserNetplayPhase::InGame => Stage::Playing,
+            BrowserNetplayPhase::Idle | BrowserNetplayPhase::Error => Stage::Over,
+        };
+        let seat = self.joined.map(|_| Seat {
+            slot: self.slot,
+            players: self.players(),
+        });
+        let leg = peer_of(msg).and_then(|peer| self.legs.get(&peer));
+        expected(msg, stage, seat, leg.map(|leg| leg.pairing))
     }
 
-    /// The server's word for this player's place, once: the connections are made by it.
+    /// The server's word for this player's place.
     fn take_place(&mut self, slot: u8, max_players: u8) {
-        if self.joined.is_some() {
-            return;
-        }
         self.slot = slot;
         self.max_players = max_players;
         self.joined = Some(Instant::now());
@@ -346,6 +356,9 @@ pub struct BrowserNetplay {
     // Kept alive for the connection's lifetime (never read directly): dropping
     // the socket / closures would tear down signaling.
     keepalive_socket: Option<WebSocket>,
+    /// The line to the server of an attempt that this player ended by refusing somebody. It is
+    /// open for a moment longer ([`farewell`]), and keeps the place in the room.
+    parting: Option<WebSocket>,
     keepalive_closures: Vec<Closure<dyn FnMut(JsValue)>>,
 }
 
@@ -362,6 +375,7 @@ impl BrowserNetplay {
             cleared_ram: false,
             config: SessionConfig::default(),
             keepalive_socket: None,
+            parting: None,
             keepalive_closures: Vec::new(),
         }
     }
@@ -447,6 +461,9 @@ impl BrowserNetplay {
         ice_servers: &[String],
         turn_credentials_url: Option<&str>,
     ) -> Result<(), JsValue> {
+        if let Some(ws) = self.parting.take() {
+            let _ = ws.close(); // the same room may be asked for again
+        }
         let stun: Vec<IceServer> = ice_servers.iter().map(|u| IceServer::from_url(u)).collect();
         let generation = {
             let mut s = self.shared.borrow_mut();
@@ -668,6 +685,7 @@ impl BrowserNetplay {
             ws.set_onerror(None);
             ws.set_onclose(None);
             if let Some((gate, legs)) = refused {
+                self.parting = Some(ws.clone());
                 wasm_bindgen_futures::spawn_local(farewell(gate, legs, ws));
             } else {
                 let _ = ws.close();
@@ -915,26 +933,7 @@ impl Drop for ClearTimerOnDrop {
 /// - `Answer { from, .. }` / `Candidate { from, .. }`: feed the leg to peer
 ///   `from`.
 fn handle_signal(ws: &WebSocket, shared: &Rc<RefCell<Shared>>, msg: SignalMessage) {
-    // In a match only another way to somebody who is in it is of use: a player who comes
-    // now is not of it, and one whose line to the server broke is still playing.
-    let (phase, generation) = {
-        let s = shared.borrow();
-        (s.phase, s.generation)
-    };
-    let candidate = matches!(msg, SignalMessage::Candidate { .. });
-    let peer = match &msg {
-        SignalMessage::PeerJoined { slot } | SignalMessage::PeerLeft { slot } => Some(*slot),
-        SignalMessage::Offer { from, .. }
-        | SignalMessage::Answer { from, .. }
-        | SignalMessage::Candidate { from, .. } => Some(*from),
-        _ => None,
-    };
-    if peer.is_some_and(|peer| !shared.borrow().has_place(peer)) {
-        return; // of nobody that this room can have
-    }
-    if phase != BrowserNetplayPhase::Connecting
-        && !(candidate && phase == BrowserNetplayPhase::InGame)
-    {
+    if !shared.borrow().expects(&msg) {
         return;
     }
     match msg {
@@ -954,9 +953,16 @@ fn handle_signal(ws: &WebSocket, shared: &Rc<RefCell<Shared>>, msg: SignalMessag
         SignalMessage::Answer {
             from: peer, sdp, ..
         } => {
-            if let Some(pc) = leg_pc(shared, peer) {
-                spawn_set_remote_answer(pc, shared, generation, peer, sdp);
-            }
+            let (pc, generation) = {
+                let mut s = shared.borrow_mut();
+                let generation = s.generation;
+                let Some(leg) = s.legs.get_mut(&peer) else {
+                    return;
+                };
+                leg.pairing = Pairing::Agreed; // now, and not when the browser has taken it
+                (leg.pc.clone(), generation)
+            };
+            spawn_set_remote_answer(pc, shared, generation, peer, sdp);
         }
         SignalMessage::Candidate {
             from: peer,
@@ -974,7 +980,7 @@ fn handle_signal(ws: &WebSocket, shared: &Rc<RefCell<Shared>>, msg: SignalMessag
             let described = s.legs.get(&peer).filter(|l| l.described);
             if let Some(pc) = described.map(|l| l.pc.clone()) {
                 add_ice_candidate(&pc, &candidate);
-            } else if usize::from(peer) < rustynes_netplay::MAX_PLAYERS {
+            } else {
                 let early = s.early.entry(peer).or_default();
                 if early.len() < MAX_EARLY_CANDIDATES {
                     early.push(candidate);
@@ -1017,17 +1023,14 @@ fn handle_signal(ws: &WebSocket, shared: &Rc<RefCell<Shared>>, msg: SignalMessag
     }
 }
 
-/// The `RtcPeerConnection` for the leg to `peer`, if it exists.
-fn leg_pc(shared: &Rc<RefCell<Shared>>, peer: u8) -> Option<RtcPeerConnection> {
-    shared.borrow().legs.get(&peer).map(|l| l.pc.clone())
-}
-
-/// Create (or reuse) the peer connection to `peer`, wiring its ICE trickle to
+/// Create the peer connection to `peer`, wiring its ICE trickle to
 /// the signaling relay with the `{ from: our_slot, to: peer }` routing.
-fn ensure_leg(ws: &WebSocket, shared: &Rc<RefCell<Shared>>, peer: u8) -> Option<RtcPeerConnection> {
-    if let Some(pc) = leg_pc(shared, peer) {
-        return Some(pc);
-    }
+fn new_leg(
+    ws: &WebSocket,
+    shared: &Rc<RefCell<Shared>>,
+    peer: u8,
+    pairing: Pairing,
+) -> Option<RtcPeerConnection> {
     let (ice_servers, our_slot) = {
         let s = shared.borrow();
         (s.ice_servers.clone(), s.slot)
@@ -1062,6 +1065,7 @@ fn ensure_leg(ws: &WebSocket, shared: &Rc<RefCell<Shared>>, peer: u8) -> Option<
             channel: None,
             link: None,
             since: Instant::now(),
+            pairing,
             described: false,
             handlers: vec![on_ice],
             wired: None,
@@ -1072,10 +1076,7 @@ fn ensure_leg(ws: &WebSocket, shared: &Rc<RefCell<Shared>>, peer: u8) -> Option<
 
 /// Lower-slot side of a pair: create a data channel to `peer` + send an offer.
 fn offer_to_peer(ws: &WebSocket, shared: &Rc<RefCell<Shared>>, peer: u8) {
-    if leg_pc(shared, peer).is_some() {
-        return; // It came once. The channel of a second offer would take the first one's place.
-    }
-    let Some(pc) = ensure_leg(ws, shared, peer) else {
+    let Some(pc) = new_leg(ws, shared, peer, Pairing::Offered) else {
         return;
     };
     let channel = create_unreliable_channel(&pc);
@@ -1085,7 +1086,7 @@ fn offer_to_peer(ws: &WebSocket, shared: &Rc<RefCell<Shared>>, peer: u8) {
 
 /// Higher-slot side of a pair: adopt the remote data channel + send an answer.
 fn answer_to_peer(ws: &WebSocket, shared: &Rc<RefCell<Shared>>, peer: u8, offer_sdp: String) {
-    let Some(pc) = ensure_leg(ws, shared, peer) else {
+    let Some(pc) = new_leg(ws, shared, peer, Pairing::Agreed) else {
         return;
     };
     wire_ondatachannel(&pc, shared, peer);

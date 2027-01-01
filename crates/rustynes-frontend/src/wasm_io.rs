@@ -106,7 +106,7 @@ pub fn local_read(key: &str) -> Result<Option<Local>, StoreError> {
 }
 
 /// The text under `key`, whatever it is.
-fn local_text(key: &str) -> Result<Option<String>, StoreError> {
+pub(crate) fn local_text(key: &str) -> Result<Option<String>, StoreError> {
     let Some(storage) = local_storage()? else {
         return Ok(None);
     };

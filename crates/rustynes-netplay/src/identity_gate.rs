@@ -93,17 +93,23 @@ impl<T: Transport> IdentityGate<T> {
         gate
     }
 
-    /// Our `Sync`, to every peer that is not known to have it.
+    /// Our `Sync`, to every peer.
     ///
     /// For a host that ends the attempt because of what a peer said: the peer is to learn the
-    /// reason too, and not only that somebody left.
+    /// reason too, and not only that somebody left. Also one that plays: v3.8.3 began without
+    /// having heard from anybody.
     pub fn say_ours(&mut self) {
+        self.say(|_| true);
+    }
+
+    /// Our `Sync`, to those of whom `to` says so.
+    fn say(&mut self, to: fn(&Link<T>) -> bool) {
         let sync = NetMessage::Sync {
             magic: NetMessage::SYNC_MAGIC,
             identity: self.identity,
             key_share: [0; KEY_SHARE_LEN],
         };
-        for link in self.links.iter_mut().filter(|l| !l.plays) {
+        for link in self.links.iter_mut().filter(|l| to(l)) {
             link.transport.send(&sync);
         }
     }
@@ -113,7 +119,7 @@ impl<T: Transport> IdentityGate<T> {
         let now = (self.clock)();
         if now.saturating_duration_since(self.said) >= RESEND {
             self.said = now;
-            self.say_ours();
+            self.say(|link| !link.plays);
         }
     }
 
@@ -321,6 +327,40 @@ mod tests {
             assert_eq!([refused[0], refused[1], refused[3]], [Some(2); 3]);
             assert!(refused[2].is_some());
         }
+    }
+
+    /// A player of v3.8.3 has no gate and plays at once. That is no sign that it has our
+    /// `Sync`, which it needs to say why there is no match.
+    #[test]
+    fn a_refused_player_hears_why_though_it_already_plays() {
+        let ours = SessionIdentity::new(ROM, [1; 32]);
+        let mut old = ours;
+        old.epoch -= 1;
+        let (x, mut theirs) = MemoryTransport::pair(LinkConditions::fixed_latency(0), 1);
+        let mut gate = IdentityGate {
+            said: clock(),
+            clock,
+            ..IdentityGate::new(ours, [(1, x)])
+        };
+        theirs.poll();
+        theirs.send(&NetMessage::Quality {
+            frame_advantage: 0,
+            ping_ms: 0,
+        });
+        gate.tick().expect("it has not said what it runs");
+        pass(RESEND);
+        gate.tick().expect("nor now");
+        assert!(theirs.poll().is_empty(), "one that plays is not told again");
+        theirs.send(&NetMessage::Sync {
+            magic: NetMessage::SYNC_MAGIC,
+            identity: old,
+            key_share: [0; KEY_SHARE_LEN],
+        });
+        gate.tick().expect_err("another version");
+        theirs.poll();
+        gate.say_ours();
+        let heard = theirs.poll();
+        assert!(matches!(heard[..], [NetMessage::Sync { identity, .. }] if identity == ours));
     }
 
     /// The first player is through and plays while the second has not heard from it: the

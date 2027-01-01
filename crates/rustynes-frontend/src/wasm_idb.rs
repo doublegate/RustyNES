@@ -59,9 +59,11 @@ use web_sys::{
 };
 
 use crate::save_state::hex_sha256;
-use crate::wasm_io::{local_read, local_remove, local_set_aside, local_write, log};
+use crate::wasm_io::{local_read, local_remove, local_set_aside, local_text, local_write, log};
 use crate::web_battery::{Home, apart_key, longer_key};
-use crate::web_store::{Copies, Indexed, Local, Mark, Note, Place, Session, StoreError, pick};
+use crate::web_store::{
+    Copies, Indexed, Local, Mark, Note, Place, Session, StoreError, decode_local, pick,
+};
 
 /// IndexedDB database name.
 const DB_NAME: &str = "rustynes";
@@ -335,19 +337,43 @@ async fn local_copy(
     copy.map(|l| l.map(|l| l.unless_over(note)))
 }
 
+/// Which copy in `localStorage` [`retire_copy`] is about.
+enum Older {
+    /// The one that is there.
+    Whatever,
+    /// The one of this text, or none, and no other: another page may have saved since.
+    This(Option<String>),
+    /// One that could not be read, or is damaged. It stays.
+    Unseen,
+}
+
 /// Something later than `localStorage`'s copy is stored at `key`: remove it, or note that it
-/// is over, so that it does not come first at the next visit. Without `remove` only the note.
+/// is over, so that it does not come first at the next visit.
 /// Returns the number of the note, if one was made.
+///
+/// # Errors
+///
+/// It could not be noted, or the copy there is not the one that `older` names. That one is
+/// then neither removed nor noted.
 async fn retire_copy(
     db: &Db,
     key: &str,
     local_key: &str,
-    remove: bool,
+    older: &Older,
 ) -> Result<Option<u64>, String> {
+    // Nothing waits between the look and the removal, so nothing comes between.
+    let (remove, named) = match older {
+        Older::Whatever => (true, local_text(local_key).ok().flatten()),
+        Older::This(text) => match local_text(local_key) {
+            Ok(now) if now != *text => return Err("another page has saved there".into()),
+            now => (now.is_ok(), text.clone()),
+        },
+        Older::Unseen => (false, None),
+    };
     if remove && local_remove(local_key) {
         return Ok(None);
     }
-    let copy = local_read(local_key).ok().flatten().and_then(|l| l.newer);
+    let copy = named.and_then(|text| decode_local(&text).1);
     let last = note_of(db, key).await.map_err(|why| why.to_string())?;
     let note = last.next(copy);
     write_record(db, &over_key(key), &note.to_bytes(), Over::Anything).await?;
@@ -392,7 +418,7 @@ pub async fn put_state(rom_sha256: [u8; 32], slot: u8, blob: Vec<u8>) -> Result<
         local_read(&local_key),
         Err(StoreError::Shut | StoreError::Unread(_))
     );
-    let noted = match retire_copy(&db, &key, &local_key, true).await {
+    let noted = match retire_copy(&db, &key, &local_key, &Older::Whatever).await {
         Ok(noted) => noted.is_some(),
         Err(why) => {
             log(&format!("save state: an older one stays ({why})"));
@@ -660,30 +686,35 @@ async fn keep_copy(
 /// `localStorage` did not say what it holds when this game's record was read ([`Copies::Find`]).
 /// Keep what it holds by now beside the record. The write that follows is then later.
 ///
-/// Returns whether the copy there may be removed afterwards. What it still does not say, or
+/// Returns the copy that may be removed afterwards. What it still does not say, or
 /// is damaged, stays where it is.
-async fn find_copy(db: &Db, home: Home) -> Result<bool, String> {
-    let copy = match local_copy(Some(db), &home.key(), &home.local_key()).await {
-        Ok(Some(copy)) => copy,
-        Ok(None) => return Ok(true),
-        Err(_) => return Ok(false),
+async fn find_copy(db: &Db, home: Home) -> Result<Older, String> {
+    let Ok(text) = local_text(&home.local_key()) else {
+        return Ok(Older::Unseen);
+    };
+    let Some(value) = &text else {
+        return Ok(Older::This(None));
+    };
+    let Some(own) = crate::wasm_io::base64_decode(decode_local(value).0) else {
+        return Ok(Older::Unseen);
     };
     if read_record(db, &home.key())
         .await
         .map_err(|why| why.to_string())?
-        == Some(copy.bytes.clone())
+        .as_ref()
+        == Some(&own)
     {
-        return Ok(true);
+        return Ok(Older::This(text));
     }
     // Said once, and not again when the write that follows fails and is tried again.
-    if keep_copy(Some(db), home, &copy.bytes, apart_key).await? {
+    if keep_copy(Some(db), home, &own, apart_key).await? {
         push_battery_notice(
             "The browser's other store has a save of this game that could not be read when the \
              game was loaded. It is kept beside this one"
                 .into(),
         );
     }
-    Ok(true)
+    Ok(Older::This(text))
 }
 
 /// The game goes on from the read of `home` that `session` came with.
@@ -766,13 +797,23 @@ async fn put_indexed(
     over: Over,
     copies: Copies,
 ) -> Result<(bool, Option<u64>), String> {
-    let remove = copies != Copies::Find || find_copy(db, home).await?;
+    let mut older = match copies {
+        Copies::Find => find_copy(db, home).await?,
+        Copies::Leave | Copies::Retire => Older::Whatever,
+    };
     write_record(db, &home.key(), bytes, over).await?;
     if copies == Copies::Leave {
         return Ok((true, None));
     }
     // The save is stored whatever becomes of the copy, and the next write tries again.
-    let retired = retire_copy(db, &home.key(), &home.local_key(), remove).await;
+    let mut retired = retire_copy(db, &home.key(), &home.local_key(), &older).await;
+    if retired.is_err() && copies == Copies::Find {
+        // What another page has put there since is kept as well, and then this is later.
+        if let Ok(found) = find_copy(db, home).await {
+            older = found;
+            retired = retire_copy(db, &home.key(), &home.local_key(), &older).await;
+        }
+    }
     if let Err(why) = &retired {
         log(&format!(
             "battery save: an older copy stays in localStorage ({why})"

@@ -8206,6 +8206,12 @@ impl App {
         };
         match cmd {
             ControlCmd::Pause => self.set_paused(true),
+            // As on the desktop: a state in another slot would be stored where nothing shows it.
+            ControlCmd::SaveState(slot) | ControlCmd::LoadState(slot)
+                if *slot >= crate::save_state::NUM_SLOTS =>
+            {
+                Self::wasm_console_warn(&format!("[script] there is no slot {slot}"));
+            }
             ControlCmd::SaveState(slot) => self.handle_save_state_wasm(*slot),
             ControlCmd::LoadState(slot) => {
                 if !writes_locked {
@@ -18394,6 +18400,13 @@ mod tests {
             prod.contains("crate::wasm_idb::take_state_notices()"),
             "nothing shows the queued outcomes"
         );
+        // v3.8.4 — a script names a slot that there is, or none.
+        let (_, script) = prod
+            .split_once("fn apply_script_control_wasm(")
+            .expect("there");
+        let refused = script.find("if *slot >= crate::save_state::NUM_SLOTS");
+        let saved = script.find("self.handle_save_state_wasm(");
+        assert!(refused.is_some() && refused < saved);
         // v3.8.3 — a state that was read is loaded where nothing has taken the
         // timeline in the meantime, and nowhere else.
         let body = |of: &str| {
