@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# old_files.py puts the checkout to build against in place of @SRC@.
+[package]
+name = "old-files-driver"
+version = "0.0.0"
+edition = "2024"
+[workspace]
+[dependencies]
+rustynes-core = { path = "@SRC@/crates/rustynes-core" }
+rustynes-frontend = { path = "@SRC@/crates/rustynes-frontend" }
+rustynes-mobile = { path = "@SRC@/crates/rustynes-mobile" }
+[profile.dev]
+debug = 0
+opt-level = 1

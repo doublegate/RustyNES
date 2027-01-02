@@ -1538,6 +1538,145 @@ fn no_serialize_reallocates_the_buffer_sized_at_load() {
     );
 }
 
+/// An NES 2.0 image with a battery, of `prg` x 16 KiB of PRG-ROM and `chr` x 8 KiB of CHR-ROM.
+/// Each 8 KiB bank is the same program, which counts in work RAM and through `$6000-$60FF`.
+fn battery_image(mapper: u16, submapper: u8, prg: u8, chr: u8, ram: u8) -> &'static [u8] {
+    let [lo, hi] = mapper.to_le_bytes();
+    let mut rom = b"NES\x1A".to_vec();
+    rom.extend_from_slice(&[prg, chr, lo << 4 | 0x02, lo & 0xF0 | 0x08]);
+    rom.extend_from_slice(&[submapper << 4 | hi, 0, ram, if chr == 0 { 7 } else { 0 }]);
+    rom.resize(16, 0);
+    let mut bank = vec![0xEAu8; 0x2000];
+    // INC $10 / LDX $10 / TXA / STA $6000,X / JMP $E000
+    bank[..11].copy_from_slice(&[
+        0xE6, 0x10, 0xA6, 0x10, 0x8A, 0x9D, 0x00, 0x60, 0x4C, 0x00, 0xE0,
+    ]);
+    bank[0x1F00] = 0x40;
+    bank[0x1FFA..].copy_from_slice(&[0x00, 0xFF, 0x00, 0xE0, 0x00, 0xFF]);
+    for _ in 0..usize::from(prg) * 2 {
+        rom.extend_from_slice(&bank);
+    }
+    rom.resize(rom.len() + usize::from(chr) * 0x2000, 0);
+    Box::leak(rom.into_boxed_slice())
+}
+
+/// Change every byte of the save RAM, as a game or a `.srm` may.
+fn change_all_of_the_save() {
+    let len = memory_size(RETRO_MEMORY_SAVE_RAM);
+    let at = memory_data(RETRO_MEMORY_SAVE_RAM).cast::<u8>();
+    if len > 0 {
+        // SAFETY: the core keeps the save-RAM buffer alive and in place while the game is
+        // loaded, its size was just asked, every caller holds `frontend()`, and the slice ends
+        // with this block.
+        let save = unsafe { std::slice::from_raw_parts_mut(at, len) };
+        for byte in save {
+            *byte ^= 0xFF;
+        }
+    }
+}
+
+/// v3.8.4. A frontend asks once how large a state is. Whatever a game has written since, its
+/// state fits, and comes back: on every board, with all of its save changed.
+#[test]
+fn the_state_of_every_board_fits_whatever_was_written() {
+    let _frontend = frontend();
+    let mut boards = Vec::new();
+    for mapper in 0..1024u16 {
+        // The first shape that the board takes.
+        for (submapper, prg, chr, ram) in [
+            (0, 8, 16, 0x70),
+            (0, 8, 0, 0x70),
+            (0, 2, 1, 0x70),
+            (0, 2, 2, 0x70),
+            (0, 2, 4, 0x70),
+            (0, 16, 0, 0x70),
+            (0, 32, 0, 0),
+            (1, 32, 0, 0),
+        ] {
+            if !load(battery_image(mapper, submapper, prg, chr, ram), true) {
+                continue;
+            }
+            let size = serialize_size();
+            run_frame();
+            assert!(
+                serialize(&mut vec![0; size]),
+                "mapper {mapper}: at the start"
+            );
+            change_all_of_the_save();
+            for _ in 0..3 {
+                run_frame();
+            }
+            assert_eq!(serialize_size(), size, "mapper {mapper}: one size");
+            let mut state = vec![0; size];
+            assert!(
+                serialize(&mut state),
+                "mapper {mapper}, {prg}/{chr}: no room"
+            );
+            assert!(unserialize(&state), "mapper {mapper}");
+            unload();
+            boards.push(mapper);
+        }
+    }
+    boards.dedup();
+    assert!(boards.len() > 250, "{} boards", boards.len());
+    assert!([30, 111, 595].iter().all(|flash| boards.contains(flash)));
+}
+
+/// The same of a disk, at each frame while the game writes to it and after.
+#[test]
+fn the_state_of_a_disk_game_fits_while_it_writes() {
+    let _frontend = frontend();
+    let disk = synthetic_disk(2);
+    let file = synthetic_disk_save(disk);
+    let _ = std::fs::remove_file(&file);
+    assert!(load(disk, true));
+    let size = serialize_size();
+    let fits = (0..20).all(|_| {
+        run_frame();
+        serialize(&mut vec![0; size]) && serialize_size() == size
+    });
+    let wrote = contains(&state(), DISK_MARKER);
+    unload();
+    let _ = std::fs::remove_file(&file);
+    assert!(fits);
+    assert!(wrote, "fixture: the disk was written");
+}
+
+/// States from before v3.8.4 have no room for the flash chip behind them. One loads at its own
+/// length, and also if a frontend fills it up with zeros to the size it was told.
+#[test]
+fn a_shorter_flash_state_loads() {
+    let _frontend = frontend();
+    for (mapper, submapper, prg) in [(111, 0, 2), (30, 1, 32)] {
+        assert!(load(battery_image(mapper, submapper, prg, 0, 0), true));
+        run_frame();
+        let mut state = vec![0; serialize_size()];
+        assert!(serialize(&mut state));
+        // The state, the zeros of the room for devices, and the record, as they were.
+        let chip = usize::from(prg) * 0x4000;
+        let record = state.split_off(state.len() - crate::options::STATE_TRAILER_LEN);
+        assert!(state[state.len() - chip..].iter().all(|&byte| byte == 0));
+        state.truncate(state.len() - chip);
+        state.extend_from_slice(&record);
+        let now = system_ram_copy();
+        run_frame();
+        assert_ne!(system_ram_copy(), now, "fixture: the program counts");
+        assert!(unserialize(&state), "mapper {mapper}");
+        assert_eq!(system_ram_copy(), now, "mapper {mapper}");
+        run_frame();
+        state.resize(serialize_size(), 0);
+        assert!(unserialize(&state), "mapper {mapper}: filled up");
+        assert_eq!(system_ram_copy(), now, "mapper {mapper}: filled up");
+        unload();
+    }
+}
+
+/// The 2 KiB of work RAM as they are now.
+fn system_ram_copy() -> Vec<u8> {
+    // SAFETY: the pointer is the core's work RAM, 2 KiB long, alive while the game is loaded.
+    unsafe { std::slice::from_raw_parts(system_ram().cast::<u8>(), 0x800).to_vec() }
+}
+
 /// A copy of nestest with its header edited by `edit`, leaked so `load` can
 /// hand the frontend a `'static` buffer (one small leak per test).
 fn nestest_with(edit: impl FnOnce(&mut Vec<u8>)) -> &'static [u8] {

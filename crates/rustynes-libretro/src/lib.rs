@@ -1023,6 +1023,23 @@ fn save_all_ram(nes: &mut Nes) {
     }
 }
 
+/// How much a state can grow by what the game saves (v3.8.4): the whole chip of a board that
+/// writes its own PRG flash, and 0 for every other one.
+///
+/// Such a board's state has the 4 KiB sectors that differ from the image, and none do when the
+/// game is loaded. Until v3.8.4 there was no room for any, so once the game had saved, or its
+/// `.srm` had been loaded, no state could be made: no save state, rewind or run-ahead.
+///
+/// These boards, mappers 30, 111 and 595, are the ones that keep count of changes to their save
+/// ([`Nes::is_save_data_dirty`]), because it is as large as the chip.
+/// `abi_tests::the_state_of_every_board_fits_whatever_was_written` finds one that does not.
+fn flash_room(nes: &Nes) -> usize {
+    match nes.is_save_data_dirty() {
+        Some(_) => nes.save_data().len(),
+        None => 0,
+    }
+}
+
 /// The database step of [`apply_vs_database`], split out so a test can hand
 /// it an entry without a commercial dump.
 const fn apply_vs_entry(nes: &mut Nes, entry: Option<rustynes_core::vs_db::VsDbEntry>) {
@@ -1903,8 +1920,9 @@ impl RustyNesLibretro {
             if nes.mirroring_override() != base {
                 nes.set_mirroring_override(base);
             }
-            self.serialize_size = self.serialize_buffer.len() + HEADROOM + STATE_TRAILER_LEN;
-            self.serialize_buffer.reserve(HEADROOM);
+            let room = HEADROOM + flash_room(nes);
+            self.serialize_size = self.serialize_buffer.len() + room + STATE_TRAILER_LEN;
+            self.serialize_buffer.reserve(room);
         } else if let Some(dual) = self.dual.as_mut() {
             // `snapshot_into` clears the buffer itself.
             dual.snapshot_into(&mut self.serialize_buffer);

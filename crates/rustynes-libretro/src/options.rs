@@ -548,7 +548,7 @@ impl OptionValues {
 /// `Ok((state, None))` for a state with no record, which is every state
 /// written before v3.6.0: the whole slice is handed to the core, as before,
 /// and the options stay as the menu has them. A record is recognised by its
-/// magic in the last [`STATE_TRAILER_LEN`] bytes; an old single-console
+/// magic in the last [`STATE_TRAILER_LEN`] bytes, zeros behind them not counted; an old single-console
 /// state ends in zero padding there and a cabinet's in section data, so
 /// neither can be mistaken for one. A record that is recognised but invalid
 /// refuses the whole state.
@@ -557,17 +557,29 @@ impl OptionValues {
 ///
 /// What is wrong with a recognised but invalid record.
 pub fn split_state(slice: &[u8]) -> Result<(&[u8], Option<OptionValues>), &'static str> {
-    let Some(at) = slice.len().checked_sub(STATE_TRAILER_LEN) else {
+    let Some(at) = record_at(slice) else {
         return Ok((slice, None));
     };
-    let (state, tail) = slice.split_at(at);
-    let Ok(tail) = <&[u8; STATE_TRAILER_LEN]>::try_from(tail) else {
+    let Some(record) = slice[at..].first_chunk() else {
         return Ok((slice, None));
     };
-    if &tail[..8] != TRAILER_MAGIC {
-        return Ok((slice, None));
+    OptionValues::from_trailer(record).map(|o| (&slice[..at], Some(o)))
+}
+
+/// Where the record begins: [`STATE_TRAILER_LEN`] bytes before the end, or before the zeros that
+/// a frontend put behind a state of an older version, whose size was smaller (v3.8.4).
+fn record_at(slice: &[u8]) -> Option<usize> {
+    let is_record = |&at: &usize| slice[at..].starts_with(TRAILER_MAGIC);
+    let last = slice.len().checked_sub(STATE_TRAILER_LEN)?;
+    if is_record(&last) {
+        return Some(last);
     }
-    OptionValues::from_trailer(tail).map(|o| (state, Some(o)))
+    // The record itself ends with zeros, and its ninth byte is not one.
+    let end = slice.iter().rposition(|&byte| byte != 0)? + 1;
+    let first = end.saturating_sub(STATE_TRAILER_LEN);
+    (first..end.saturating_sub(TRAILER_MAGIC.len()).min(last))
+        .rev()
+        .find(is_record)
 }
 
 /// A `'static` table of raw pointers. The pointers lead only to `'static`

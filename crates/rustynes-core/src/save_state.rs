@@ -595,7 +595,11 @@ impl<'a> Iterator for SectionIter<'a> {
         if self.src[self.pos] == 0 {
             let at = self.pos;
             self.pos = self.src.len();
-            if self.src[at..].iter().all(|&b| b == 0) {
+            // In blocks, which the compiler turns into wide compares: behind a flash board's
+            // state the libretro core has up to 512 KiB of them, and run-ahead loads a state
+            // every frame (v3.8.4).
+            let zeros = |block: &[u8]| block.iter().fold(0, |any, &b| any | b) == 0;
+            if self.src[at..].chunks(256).all(zeros) {
                 return None;
             }
             return Some(Err(SnapshotError::SectionInvalid {
