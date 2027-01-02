@@ -952,7 +952,10 @@ impl Episode {
             }
             assert!(!ready.is_empty(), "every step waits for another one");
             let can = |page: usize, act: Act| {
-                self.acts < steps && page < bounds.pages && self.scene.world.borrow().can(page, act)
+                self.acts < steps
+                    && page < bounds.pages
+                    && bounds.lets(steps - self.acts, page, act)
+                    && self.scene.world.borrow().can(page, act)
             };
             let acts: Vec<_> = (0..bounds.pages)
                 .flat_map(|page| bounds.acts.iter().map(move |act| (page, *act)))
@@ -1162,6 +1165,15 @@ struct Bounds {
     turns: u8,
     pages: usize,
     acts: &'static [Act],
+    /// The acts in the order in which they are begun, if only these are to be tried.
+    only: &'static [(usize, Act)],
+}
+
+impl Bounds {
+    /// Whether `page` may begin `act` with `left` acts to go.
+    fn lets(&self, left: usize, page: usize, act: Act) -> bool {
+        self.only.is_empty() || self.only[self.only.len() - left] == (page, act)
+    }
 }
 
 /// A sequence, from its last episode back.
@@ -1169,6 +1181,8 @@ struct Trail {
     page: usize,
     act: Act,
     given: Vec<u8>,
+    /// The acts that were left before it.
+    steps: usize,
     before: Option<Arc<Self>>,
 }
 
@@ -1194,7 +1208,7 @@ fn tell(trail: Option<&Trail>, bounds: Bounds, out: &mut String) -> World {
         faults: bounds.faults,
         turns: bounds.turns,
     };
-    let ended = Episode::new(before, answers).run(trail.page, trail.act, 99, bounds);
+    let ended = Episode::new(before, answers).run(trail.page, trail.act, trail.steps, bounds);
     say(trail.page, trail.act, &ended.log, out);
     ended.result.map(World::small).expect("it went well")
 }
@@ -1207,7 +1221,8 @@ fn say(page: usize, act: Act, log: &[String], out: &mut String) {
 fn onward(at: &At, bounds: Bounds, next: &mut Vec<At>, wrong: &mut Vec<(usize, String)>) {
     for page in 0..bounds.pages {
         let acts = bounds.acts.iter().copied();
-        for act in acts.filter(|act| at.world.can(page, *act)) {
+        let may = |act: &Act| at.world.can(page, *act) && bounds.lets(at.steps, page, *act);
+        for act in acts.filter(may) {
             let mut given = Some(Vec::new());
             while let Some(answers) = given {
                 let answers = Answers {
@@ -1229,6 +1244,7 @@ fn onward(at: &At, bounds: Bounds, next: &mut Vec<At>, wrong: &mut Vec<(usize, S
                             page,
                             act,
                             given: asked.iter().map(|(.., a)| *a).collect(),
+                            steps: at.steps,
                             before: at.trail.clone(),
                         })),
                     }),
@@ -1292,7 +1308,12 @@ fn search(bounds: Bounds) -> Result<usize, Vec<String>> {
                 let left = (at.faults, at.turns, at.steps);
                 let seen = known.entry(at.world.clone()).or_default();
                 let covers = |a: &(u8, u8, usize), b: &(u8, u8, usize)| {
-                    a.0 >= b.0 && a.1 >= b.1 && a.2 >= b.2
+                    let steps = if bounds.only.is_empty() {
+                        a.2 >= b.2
+                    } else {
+                        a.2 == b.2 // what comes next is another act
+                    };
+                    a.0 >= b.0 && a.1 >= b.1 && steps
                 };
                 if seen.iter().any(|s| covers(s, &left)) {
                     continue;
@@ -1330,6 +1351,7 @@ const fn bounds(steps: usize, faults: u8, turns: u8, pages: usize, acts: &'stati
         turns,
         pages,
         acts,
+        only: &[],
     }
 }
 
@@ -1351,6 +1373,43 @@ fn a_slot_gives_the_last_state_or_says_why_not() {
     holds(bounds(5, 3, 1, 1, STATES));
     holds(bounds(4, 2, 1, 2, STATES));
     holds(bounds(3, 2, 2, 2, STATES));
+}
+
+/// A sequence that a search too long for every run has found.
+fn holds_in(only: &'static [(usize, Act)], faults: u8) {
+    let all = bounds(only.len(), faults, 1, 2, &[]);
+    for acts in [SAVES, STATES] {
+        if acts.contains(&only[0].1) {
+            holds(Bounds { acts, only, ..all });
+        }
+    }
+}
+
+/// The save is not stored. While the game is loaded again, the other page saves, and the
+/// browser takes no copy of the first one. The next try replaced the other page's.
+#[test]
+fn a_save_that_is_to_be_kept_apart_stays_apart() {
+    use Act::{Leave, Open, Return, Save, Tick};
+    const ONLY: &[(usize, Act)] = &[
+        (0, Open),
+        (1, Open),
+        (0, Save),
+        (0, Return),
+        (1, Save),
+        (0, Leave),
+        (0, Tick),
+    ];
+    holds_in(ONLY, 2);
+}
+
+/// Two reads fail, and then the other page moves the state from one store to the other
+/// between two more. The slot was said to be empty.
+#[test]
+fn a_state_that_is_moved_while_it_is_looked_for_is_found() {
+    holds_in(
+        &[(0, Act::PutState), (0, Act::GetState), (1, Act::GetState)],
+        3,
+    );
 }
 
 /// Further than every run can go, by hand: `WEB_KEEP_BOUNDS="5,2,2,1;6,1,1,2"`, each the

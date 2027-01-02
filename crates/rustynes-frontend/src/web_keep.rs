@@ -837,8 +837,6 @@ impl<S: Stores> Keeper<S> {
         let Some(bytes) = bytes else {
             return if session.missed() {
                 Err("the browser's storage did not open".into())
-            } else if unread {
-                Err("the browser's other store, which may have it, cannot be read".into())
             } else {
                 Ok(None)
             };
@@ -898,7 +896,6 @@ impl<S: Stores> Keeper<S> {
             });
             out.push(match found {
                 Ok((None, _, session)) if session.missed() => Err("it did not open".into()),
-                Ok((None, true, _)) => Err("the other store cannot be read".into()),
                 found => found.map(|(bytes, ..)| bytes),
             });
         }
