@@ -808,15 +808,14 @@ class Saves(unittest.TestCase):
         p.open()
         p.load(self.rom)
         p.starts_with(now)
+        # The copy is over, and goes as soon as the browser removes it.
+        p.until(lambda: p.local() is None, "the older copy to go", 20)
+        self.assertEqual(self.beside(p), [])
         # What is played after that comes first, though the clock has been set back.
         p.page.evaluate("() => { const now = Date.now; Date.now = () => now() - 3600e3; }")
         p.store(opens=False)
-        # The copy that is over goes to another name, and the new one takes its place.
-        copy = lambda: next(  # noqa: E731
-            save for _, save in p.page.evaluate(LOCAL) if len(save) > 1 and save[1] != kept
-        )
-        p.press_until(lambda: len(p.page.evaluate(LOCAL)) == 2, "a save after the note")
-        newest = p.settled(copy)[1]
+        p.press_until(lambda: p.local() is not None, "a save after the note")
+        newest = p.settled(lambda: p.local()[1][1])
         self.assertGreater(newest, now)
         p.open()
         p.load(self.rom)
