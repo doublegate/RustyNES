@@ -42,7 +42,7 @@ use wasm_bindgen::closure::Closure;
 use web_sys::{MessageEvent, RtcDataChannel};
 
 use crate::message::NetMessage;
-use crate::transport::Transport;
+use crate::transport::{Transport, take_in};
 
 /// The shared inbound queue an `onmessage` callback fills and
 /// [`WebRtcTransport::poll`] drains. `Rc<RefCell<…>>` because the callback (a
@@ -89,7 +89,7 @@ impl WebRtcTransport {
             if let Ok(buf) = evt.data().dyn_into::<js_sys::ArrayBuffer>() {
                 let bytes = js_sys::Uint8Array::new(&buf).to_vec();
                 if let Some(msg) = NetMessage::from_bytes(&bytes) {
-                    inbox_cb.borrow_mut().push_back(msg);
+                    take_in(&mut inbox_cb.borrow_mut(), msg);
                 }
                 // A malformed payload is silently dropped — same policy as the
                 // UDP transport's `from_bytes` rejection.
@@ -109,6 +109,14 @@ impl WebRtcTransport {
     #[must_use]
     pub const fn channel(&self) -> &RtcDataChannel {
         &self.channel
+    }
+}
+
+/// The browser must not call a handler that is gone: what was under way when the transport
+/// went would (v3.8.4).
+impl Drop for WebRtcTransport {
+    fn drop(&mut self) {
+        self.channel.set_onmessage(None);
     }
 }
 
@@ -168,7 +176,7 @@ impl WebRtcMeshTransport {
                 if let Ok(buf) = evt.data().dyn_into::<js_sys::ArrayBuffer>() {
                     let bytes = js_sys::Uint8Array::new(&buf).to_vec();
                     if let Some(msg) = NetMessage::from_bytes(&bytes) {
-                        inbox_cb.borrow_mut().push_back(msg);
+                        take_in(&mut inbox_cb.borrow_mut(), msg);
                     }
                 }
             }) as Box<dyn FnMut(MessageEvent)>);
@@ -186,6 +194,15 @@ impl WebRtcMeshTransport {
     #[must_use]
     pub const fn peer_count(&self) -> usize {
         self.channels.len()
+    }
+}
+
+/// As for [`WebRtcTransport`] (v3.8.4).
+impl Drop for WebRtcMeshTransport {
+    fn drop(&mut self) {
+        for channel in &self.channels {
+            channel.set_onmessage(None);
+        }
     }
 }
 

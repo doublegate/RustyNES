@@ -156,6 +156,37 @@ pub fn drain_audio(dual: &mut VsDualSystem) -> Vec<f32> {
     dual.main_mut().drain_audio()
 }
 
+/// How many console frames an animation callback owes, by the clock (v3.8.4).
+#[derive(Debug, Default)]
+pub struct FramePace {
+    last: Option<web_time::Instant>,
+    owed: core::time::Duration,
+}
+
+impl FramePace {
+    /// More than this at once is not made up for: the page was not in front.
+    const MOST: u32 = 4;
+
+    /// The frames that are due at `now` for a console whose frame takes `period`; one while
+    /// there is no console, which then does nothing.
+    pub fn due(&mut self, now: web_time::Instant, period: Option<core::time::Duration>) -> u32 {
+        let last = self.last.replace(now);
+        let (Some(period), Some(last)) = (period.filter(|p| !p.is_zero()), last) else {
+            self.owed = core::time::Duration::ZERO;
+            return 1;
+        };
+        self.owed += now.saturating_duration_since(last);
+        for frames in 0..=Self::MOST {
+            let Some(rest) = self.owed.checked_sub(period) else {
+                return frames;
+            };
+            self.owed = rest;
+        }
+        self.owed = core::time::Duration::ZERO;
+        Self::MOST
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -330,5 +361,31 @@ mod tests {
             dual.main_mut().drain_audio().is_empty(),
             "nothing left over"
         );
+    }
+
+    /// v3.8.4: the console keeps its speed on every display, and does not race after a pause.
+    #[test]
+    fn frames_go_by_the_clock_and_not_by_the_display() {
+        use core::time::Duration;
+        let ntsc = Duration::from_nanos(16_639_267);
+        let pal = Duration::from_nanos(19_997_194);
+        for (period, frames) in [(ntsc, 601), (pal, 500)] {
+            for hz in [30_u32, 60, 75, 120, 240] {
+                let mut pace = FramePace::default();
+                let start = web_time::Instant::now();
+                let ran: u32 = (0..=hz * 10)
+                    .map(|i| start + Duration::from_secs_f64(f64::from(i) / f64::from(hz)))
+                    .map(|now| pace.due(now, Some(period)))
+                    .sum();
+                assert!(ran.abs_diff(frames) <= 2, "{hz} Hz: {ran} for {frames}");
+            }
+        }
+        let mut pace = FramePace::default();
+        let start = web_time::Instant::now();
+        pace.due(start, Some(ntsc));
+        let back = start + Duration::from_secs(60);
+        assert_eq!(pace.due(back, Some(ntsc)), FramePace::MOST);
+        assert_eq!(pace.due(back, Some(ntsc)), 0, "the rest is let go");
+        assert_eq!(pace.due(back, None), 1);
     }
 }

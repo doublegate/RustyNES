@@ -20,7 +20,7 @@ import harness
 from playwright.sync_api import Error, sync_playwright
 
 OLD_WORKER = Path(__file__).parent / "fixtures" / "sw-v2.js"
-CACHE = "rustynes-shell-v3"
+CACHE = "rustynes-shell-v4"
 B, C = "b" * 16, "c" * 16
 
 # Cache name -> [the script hash its page names, the names of its other files].
@@ -69,8 +69,10 @@ class ServiceWorker(unittest.TestCase):
 
     # --- what a scenario is made of ---------------------------------------------------------------
 
-    def runs(self, page=None, timeout: int = 60000) -> bool:
-        """Whether the program in the page starts (the script and the wasm both arrived)."""
+    def runs(self, page=None, timeout: int = 180000) -> bool:
+        """Whether the program in the page starts (the script and the wasm both arrived).
+
+        The browser compiles all of it: 65 s were measured on a machine at load 62."""
         try:
             (page or self.page).wait_for_function(
                 "() => window.rustynesStarted === true && !!window.wasmBindings", timeout=timeout
@@ -216,6 +218,26 @@ class ServiceWorker(unittest.TestCase):
         self.site.faults.down = True
         self.sees(self.b)
 
+    def test_a_late_answer_does_not_bring_an_older_version_back(self) -> None:
+        """v3.8.4. The first visit's page is on its way for so long that the next visit has made
+        the version deployed meanwhile ready. A browser holds a second request for an address
+        back while the first is open, Chromium for 20 seconds, so it takes longer than that."""
+        if harness.BROWSER == "firefox":
+            self.skipTest("Firefox holds it back until the first has ended: they come in order")
+        self.first_visit()
+        self.site.faults.shell_held, self.site.faults.shell_delay = True, 40
+        asked = time.monotonic()
+        self.sees(self.a)
+        self.site.faults.shell_held, self.site.faults.shell_delay = False, 0
+        self.site.build = self.b
+        self.visit()
+        self.ready(self.b)
+        before = time.monotonic() - asked
+        self.assertLess(before, 38, "the later answer has to come first")
+        self.page.wait_for_timeout((45 - before) * 1000)
+        self.site.faults.down = True
+        self.sees(self.b)
+
     def test_a_visit_broken_off_keeps_the_complete_version(self) -> None:
         self.first_visit()
         self.site.build = self.b
@@ -326,8 +348,11 @@ class ServiceWorker(unittest.TestCase):
                     self.first_visit()
                     setattr(self.site.faults, fault, 40)
                     began = time.monotonic()
-                    self.sees(self.a, query)
+                    self.visit(query)
+                    self.assertEqual(self.shown(), self.a.script)
+                    # Of the page alone: a busy machine takes long to start the program.
                     self.assertLess(time.monotonic() - began, 30, "it waited for the server")
+                    self.assertTrue(self.runs(), "the page's program did not start")
 
     def test_a_redirected_page_is_kept_with_its_headers(self) -> None:
         # Compressed, as most hosts send it: what is kept is not.
@@ -353,8 +378,12 @@ class ServiceWorker(unittest.TestCase):
         # 192.0.2.1 is an address for documentation: if this broke, nobody would get the request.
         want = {"chromium": "ERR_NAME_NOT_RESOLVED", "firefox": "PROXY_CONNECTION_REFUSED"}
         for host in ("192.0.2.1", "rustynes.invalid"):
+            # A page for each: Firefox still loads the error page of the first when goto returns,
+            # and says of the second only that the one interrupted the other.
+            page = self.context.new_page()
             with self.assertRaisesRegex(Error, want[harness.BROWSER]):
-                self.page.goto(f"http://{host}/", timeout=60000)
+                page.goto(f"http://{host}/", timeout=60000)
+            page.close()
 
     # --- from the worker before v3.8.0 ----------------------------------------------------------------
 

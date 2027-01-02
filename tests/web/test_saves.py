@@ -118,12 +118,65 @@ IDBFactory.prototype.open = function () {
   if (window.__refused) throw new DOMException("refused by the test", "UnknownError");
   return window.__open.apply(this, arguments);
 };"""
+# A localStorage of which the test can order each part to fail: `window.__local` names the calls
+# that do. This file's own reads go past it.
+LOCAL_FAULTS = """window.__local = [];
+window.__get = Storage.prototype.getItem;
+for (const name of ["getItem", "setItem", "removeItem"]) {
+  const real = Storage.prototype[name];
+  Storage.prototype[name] = function () {
+    if (window.__local.includes(name)) throw new DOMException("refused by the test", "UnknownError");
+    return real.apply(this, arguments);
+  };
+}"""
 # The battery save in localStorage: [whether it says that it is newer, its bytes].
 LOCAL = """() => Object.keys(localStorage).filter((k) => k.includes("battery")).map((k) => {
-  const value = localStorage.getItem(k), newer = value.startsWith("newer:");
-  const bytes = atob(newer ? value.slice(6) : value);
+  const value = window.__get.call(localStorage, k), newer = value.startsWith("newer:");
+  const bytes = atob(value.slice(value.lastIndexOf(":") + 1));
   return [newer, Array.from(bytes, (c) => c.charCodeAt(0))];
 })"""
+# The bytes of the last save under `own` that localStorage did not take, as `window.__lost`.
+REFUSED_WRITES = """(own) => {
+  const failing = Storage.prototype.setItem;
+  Storage.prototype.setItem = function (key, value) {
+    try { return failing.apply(this, arguments); } catch (e) {
+      if (key === own) {
+        const bytes = atob(value.slice(value.lastIndexOf(":") + 1));
+        window.__lost = Array.from(bytes, (c) => c.charCodeAt(0));
+      }
+      throw e;
+    }
+  };
+}"""
+# Another page's save: it is put into localStorage while the first save of this one is on its way
+# to IndexedDB. `window.__theirs` is its bytes then. localStorage is read again from that save
+# on, and not by the clock: the game writes to its save memory when it starts, so the first save
+# comes by itself, sooner or later after the load.
+ANOTHER_PAGE = """() => {
+  const get = IDBObjectStore.prototype.get, open = IDBFactory.prototype.open;
+  let loaded = false;
+  IDBObjectStore.prototype.get = function (key) {
+    loaded ||= /:battery$/.test(key);
+    return get.apply(this, arguments);
+  };
+  IDBFactory.prototype.open = function () {
+    if (loaded) window.__local = [];
+    return open.apply(this, arguments);
+  };
+  const put = IDBObjectStore.prototype.put;
+  window.__theirs = null;
+  IDBObjectStore.prototype.put = function (value, key) {
+    if (!window.__theirs && /:battery$/.test(key)) {
+      const name = Object.keys(localStorage).find((k) => k.includes("battery"));
+      const now = localStorage.getItem(name), from = now.lastIndexOf(":") + 1;
+      const bytes = Array.from(atob(now.slice(from)), (c) => c.charCodeAt(0));
+      bytes[1] ^= 0x55;
+      localStorage.setItem(name, now.slice(0, from) + btoa(String.fromCharCode(...bytes)));
+      window.__theirs = bytes;
+    }
+    return put.apply(this, arguments);
+  };
+}"""
 AUDIO = """const Made = window.AudioContext;
 window.AudioContext = class extends Made {
   constructor(...args) { super(...args); window.__audio = this; window.__asked = 0; }
@@ -139,6 +192,86 @@ window.__sounds = async () => {
   own.close().catch(() => {});
   return state === "running";
 };"""
+# Faults of a connection between two players, ordered before the page connects: `__lose` of its
+# first words about what it runs are lost, as its channel may lose any; `__epoch` makes it say that
+# it is of another emulation epoch; `__refuse` names a step of connecting that its browser refuses;
+# `__late` holds back the other one's description, in ms; `__stuck` is a connection that failed.
+# `__room` is the room it has asked the signalling server for, until it leaves.
+RTC_FAULTS = """window.__room = null;
+const line = WebSocket.prototype.send, hang = WebSocket.prototype.close;
+WebSocket.prototype.send = function (text) {
+  const said = String(text).match(/"type":"join","room":"([^"]*)"/);
+  if (said) window.__room = said[1];
+  return line.call(this, text);
+};
+WebSocket.prototype.close = function (...args) {
+  window.__room = null;
+  return hang.apply(this, args);
+};
+window.__lose = 0; window.__words = 0;
+const say = RTCDataChannel.prototype.send;
+RTCDataChannel.prototype.send = function (data) {
+  const bytes = new Uint8Array(data.buffer ? data.slice().buffer : data.slice(0));
+  if (bytes[0] === 2) {  // what this player runs
+    window.__words++;
+    if (window.__lose-- > 0) return;
+    if (window.__epoch) bytes[5] ^= 0x40;
+    return say.call(this, bytes);
+  }
+  return say.call(this, data);
+};
+const peer = RTCPeerConnection.prototype;
+for (const name of ["createOffer", "createAnswer", "setLocalDescription", "setRemoteDescription"]) {
+  const real = peer[name];
+  peer[name] = async function (...args) {
+    if (window.__refuse === name) throw new DOMException("ordered by the test", "OperationError");
+    if (window.__late && name === "setRemoteDescription") {
+      await new Promise((r) => setTimeout(r, window.__late));
+    }
+    return real.apply(this, args);
+  };
+}
+const state = Object.getOwnPropertyDescriptor(peer, "iceConnectionState").get;
+Object.defineProperty(peer, "iceConnectionState", {
+  get() { return window.__stuck ? "failed" : state.call(this); },
+});"""
+# A signalling server that says more than it should; the page's own handler gets it.
+CHATTY_SERVER = """() => {
+  const Real = window.WebSocket;
+  window.__extra = 0;
+  window.WebSocket = class extends Real {
+    constructor(...args) {
+      super(...args);
+      const say = (text) => {
+        window.__extra++;
+        this.onmessage?.(new MessageEvent("message", { data: text }));
+      };
+      const left = (slot) => say(`{"type":"peer-left","slot":${slot}}`);
+      const came = (slot) => say(`{"type":"peer-joined","slot":${slot}}`);
+      const offer = (from) => say(`{"type":"offer","from":${from},"to":0,"sdp":"none"}`);
+      const answer = (from) => say(`{"type":"answer","from":${from},"to":0,"sdp":"none"}`);
+      this.addEventListener("open", () => { left(1); came(1); came(0); });
+      // This one is called before the page's own handler; what `after` says comes after that.
+      const after = (what) => setTimeout(what, 0);
+      this.addEventListener("message", (e) => {
+        const said = JSON.parse(e.data), { type, slot, from } = said;
+        if (type === "joined") {
+          left(slot); came(slot);
+          after(() => { left(255); left(7); left(slot); came(slot); came(200); });
+          // Who was there before this player offers, and nobody else does.
+          if (slot > 0) after(() => came(slot - 1));
+          else after(() => { offer(1); answer(1); });
+        }
+        if (type === "peer-joined") { came(slot); after(() => offer(slot)); }
+        // The same once more, at once and when the first has been taken in.
+        if (type === "offer" || type === "answer") {
+          after(() => say(e.data));
+          setTimeout(() => { say(e.data); answer(from); offer(from); }, 300);
+        }
+      });
+    }
+  };
+}"""
 NO_GRAPHICS = "wgpu init failed"  # what the page logs, and then goes on without a picture
 
 
@@ -155,17 +288,21 @@ class Player:
         self.test, self.name, self.log = test, name, []
         self.context = test.browser.new_context(viewport={"width": 1280, "height": 1000})
         self.page = self.context.new_page()
+        self.page.set_default_timeout(180000)  # of each single step, on a busy machine
         self.page.add_init_script(WEBGL2_ONLY)
         self.page.add_init_script(REFUSABLE)
+        self.page.add_init_script(LOCAL_FAULTS)
         self.page.add_init_script(AUDIO)
+        self.page.add_init_script(RTC_FAULTS)
         self.page.on("console", lambda m: self.log.append(m.text))
         self.open()
 
     def open(self) -> None:
         self.log.clear()  # what an earlier page said is not about this one
         self.page.goto(self.test.site.url)
+        # The browser compiles the whole emulator: 65 s were measured on a machine at load 62.
         self.page.wait_for_function(
-            "() => window.rustynesStarted === true && !!window.wasmBindings", timeout=60000
+            "() => window.rustynesStarted === true && !!window.wasmBindings", timeout=180000
         )
         self.until(lambda: self.page.evaluate("() => !!window.__surface"), "a WebGL2 context")
         self.page.wait_for_timeout(1500)
@@ -176,6 +313,18 @@ class Player:
         self.page.wait_for_timeout(1500)
         self.click(CLOSE_WELCOME)
 
+    def switch(self, rom: Path) -> None:
+        """Load a game on the page as it is, after another."""
+        self.log.clear()
+        self.load(rom)
+
+    def store(self, *, opens: bool, local_fails: tuple[str, ...] = ()) -> None:
+        """Whether the page can open IndexedDB from now on, and which calls of localStorage fail."""
+        self.page.evaluate(
+            "([refused, local]) => { window.__refused = refused; window.__local = local; }",
+            [not opens, list(local_fails)],
+        )
+
     def until(self, met, what: str, seconds: int = 60) -> None:
         for _ in range(seconds * 4):
             if met():
@@ -185,28 +334,47 @@ class Player:
             self.page.wait_for_timeout(250)
         self.test.fail(f"{self.name}: waited {seconds} s for {what}; console: {self.log[-12:]}")
 
+    def drawn(self, frames: int = 3) -> None:
+        """Wait until the page has drawn some pictures more. It reads the pointer and the keys when
+        it draws one, so on a machine that draws two a second a click of a fixed time is lost, and
+        with the one that opens a window everything that is typed into it."""
+        self.page.evaluate(
+            """(n) => new Promise((done) => {
+              const next = () => (n-- > 0 ? requestAnimationFrame(next) : done());
+              next();
+            })""",
+            frames,
+        )
+
     def click(self, at: tuple[int, int]) -> None:
         box = self.page.locator("canvas").first.bounding_box()
         self.page.mouse.move(box["x"] + at[0], box["y"] + at[1])
         self.page.wait_for_timeout(120)
+        self.drawn()
+        # Let go at once: egui takes both out of one picture, and a button that is held for more
+        # than 0.8 s, which can be one picture here, for no click.
         self.page.mouse.down()
-        self.page.wait_for_timeout(120)  # egui reads the pointer once a frame
         self.page.mouse.up()
         self.page.wait_for_timeout(400)
+        self.drawn()
 
     def type(self, at: tuple[int, int], text: str) -> None:
         self.click(at)
         self.page.keyboard.press("Control+A")  # over what an earlier try left
         self.page.wait_for_timeout(200)
+        self.drawn()
         self.page.keyboard.type(text, delay=40)
+        self.drawn()
 
     def press_a(self, times: int) -> None:
         self.click(CLOSE_WELCOME)
         for _ in range(times):
             self.page.keyboard.down("z")
             self.page.wait_for_timeout(300)
+            self.drawn()
             self.page.keyboard.up("z")
             self.page.wait_for_timeout(300)
+            self.drawn()
 
     def save(self) -> list[int] | None:
         saves = self.page.evaluate(SAVES)
@@ -217,6 +385,17 @@ class Player:
         kept = self.page.evaluate(LOCAL)
         self.test.assertLessEqual(len(kept), 1, f"{self.name}: {kept}")
         return kept[0] if kept else None
+
+    def settled(self, read):
+        """What `read` gives once it stays the same: a slow machine writes the last save late."""
+        last, since = read(), 0
+        for _ in range(120):
+            self.page.wait_for_timeout(250)
+            now = read()
+            last, since = now, since + 1 if now == last else 0
+            if since == 16:
+                return now
+        self.test.fail(f"{self.name}: it goes on changing, {last} by now; {self.log[-12:]}")
 
     def press_until(self, met, what: str) -> None:
         """Press A, which makes a save, until `met`; a press can be lost on a slow machine."""
@@ -286,6 +465,9 @@ class Player:
             self.press_a(1)
             presses += 1
             self.changes_from(saved)
+        # The page looks for a changed save every so many frames, and not seconds.
+        if self.count() == saved:
+            self.changes_from(saved, 40)
         now = self.count() or 0
         self.test.assertTrue(
             saved < now <= saved + presses,
@@ -293,13 +475,32 @@ class Player:
         )
 
     def lobby(self, url: str, room: str, join: bool) -> None:
-        self.click(TOOLS_MENU)
-        self.click(NETPLAY_ITEM)
-        self.type(URL_FIELD, url)
-        self.type(ROOM_FIELD, room)
-        if join:
-            self.click(JOIN_ROLE)
-        self.click(CONNECT)
+        """Ask for `room`. A click can be lost on a machine that draws a picture in two seconds, so
+        what counts is what the page has said to the server."""
+        for _ in range(4):
+            ended = len(self.ended())
+            self.click(TOOLS_MENU)
+            self.click(NETPLAY_ITEM)
+            self.type(URL_FIELD, url)
+            self.type(ROOM_FIELD, room)
+            if join:
+                self.click(JOIN_ROLE)
+            self.click(CONNECT)
+            for _ in range(20):
+                if self.page.evaluate("() => window.__room") == room:
+                    return
+                if len(self.ended()) > ended:  # it has asked, and that is over already
+                    return
+                self.page.wait_for_timeout(250)
+            self.leave()  # a room with a letter less
+        self.test.fail(f"{self.name}: the lobby did not ask for {room}; {self.log[-12:]}")
+
+    def leave(self) -> None:
+        for _ in range(4):
+            if self.page.evaluate("() => window.__room") is None:
+                return
+            self.click(LEAVE)
+            self.click(LEAVE_LOWER)
 
     def ended(self) -> list[str]:
         """Why its session ended, if it did."""
@@ -501,6 +702,169 @@ class Saves(unittest.TestCase):
         p.starts_with(kept[1])
         self.assertIsNone(p.local(), "the copy went when its successor was stored")
 
+    def beside(self, p: Player) -> list[list[int]]:
+        """What IndexedDB keeps beside the game's save."""
+        records = p.page.evaluate(RECORDS)
+        return [v for k, v in sorted(records.items()) if ":battery:apart" in k]
+
+    @photographed
+    def test_play_that_could_be_stored_nowhere_does_not_replace_the_save(self) -> None:
+        """v3.8.4. Neither store takes what is played, so the page holds it in memory. When the
+        game is opened again on the same page, the browser has the save the first one never saw."""
+        other = self.rom.with_name("other.nes")
+        other.write_bytes(harness.battery_rom(2))
+        p = self.player("solo")
+        p.load(self.rom)
+        saved = p.play_until(3)
+        before = p.save()
+        p.open()
+        p.store(opens=False, local_fails=("setItem",))
+        p.load(self.rom)
+        own = hashlib.sha256(harness.battery_rom()[16:]).hexdigest() + ":battery"
+        p.page.evaluate(REFUSED_WRITES, "rustynes-battery-" + own.split(":")[0])
+        p.press_a(2)
+        p.until(lambda: any("not stored" in x for x in p.log), "a save that is refused")
+        p.switch(other)
+        p.store(opens=True, local_fails=("setItem",))
+        p.switch(self.rom)
+        p.until(lambda: len(self.beside(p)) == 1, "a copy beside the save", 20)
+        record = lambda: p.page.evaluate(RECORDS)[own]  # noqa: E731
+        refused = p.page.evaluate("() => window.__lost")
+        self.assertEqual(self.beside(p)[0], refused, "all of what was played without the save")
+        self.assertEqual(refused[0], 0x5A)
+        self.assertTrue(0 < refused[1] < saved, refused[:2])
+        p.until(lambda: record()[2] == saved, "the game to have found its save", 20)
+        self.assertEqual(record()[:2], before[:2])
+        p.press_until(lambda: record()[1] > saved, "saving to go on from there")
+
+    @photographed
+    def test_a_newer_copy_that_cannot_be_read_is_not_lost(self) -> None:
+        """v3.8.4. localStorage has a newer save than IndexedDB and does not say so."""
+        p = self.player("solo")
+        p.load(self.rom)
+        saved = p.play_until(2)
+        p.store(opens=False)
+        p.press_until(lambda: p.local() is not None, "a save in the other store")
+        p.page.wait_for_timeout(1500)
+        kept = p.local()[1]
+        self.assertGreater(kept[1], saved)
+        p.open()
+        p.store(opens=True, local_fails=("getItem",))
+        p.load(self.rom)
+        p.starts_with(saved)
+        p.goes_on_from(saved)
+        self.assertEqual(p.local()[1], kept, "it is still there")
+        # The browser says what it holds again: it is kept, and what is played goes on.
+        p.store(opens=True)
+        have = p.count()
+        p.press_until(lambda: p.count() > have, "the next save")
+        # What IndexedDB noted while it could not be read makes the copy the older one.
+        now = p.count()
+        p.open()
+        p.load(self.rom)
+        p.starts_with(now)
+        # It does not follow from that record, nor the record from it.
+        self.assertIn(kept, self.beside(p))
+        self.assertIsNone(p.local())
+
+    @photographed
+    def test_a_save_of_another_page_is_not_removed_unseen(self) -> None:
+        """v3.8.4. The newer copy could not be read at first. It is kept beside the record before
+        the next save, and another page writes a save of its own there in the meantime."""
+        p = self.player("solo")
+        p.load(self.rom)
+        p.play_until(2)
+        p.store(opens=False)
+        p.press_until(lambda: p.local() is not None, "a save in the other store")
+        p.page.wait_for_timeout(1500)
+        first = p.local()[1]
+        p.open()
+        p.store(opens=True, local_fails=("getItem",))
+        p.page.evaluate(ANOTHER_PAGE)
+        p.load(self.rom)
+        p.press_until(lambda: p.page.evaluate("() => window.__theirs") is not None, "a save")
+        theirs = p.page.evaluate("() => window.__theirs")
+        self.assertNotEqual(theirs, first)
+        p.page.wait_for_timeout(1500)
+        kept = self.beside(p)
+        self.assertIn(first, kept)
+        self.assertIn(theirs, [*kept, (p.local() or [None, None])[1]])
+
+    @photographed
+    def test_a_copy_that_cannot_be_removed_does_not_come_back(self) -> None:
+        """v3.8.4. The save goes on in IndexedDB, and the browser keeps the older copy."""
+        p = self.player("solo")
+        p.load(self.rom)
+        saved = p.play_until(2)
+        p.store(opens=False)
+        p.press_until(lambda: p.local() is not None, "a save in the other store")
+        kept = p.settled(lambda: p.local()[1][1])
+        p.open()
+        p.store(opens=True, local_fails=("removeItem",))
+        p.load(self.rom)
+        p.press_until(lambda: (p.count() or 0) > max(kept, saved), "a later save")
+        now = p.settled(p.count)
+        self.assertEqual(p.local()[1][1], kept)
+        p.open()
+        p.load(self.rom)
+        p.starts_with(now)
+        # The copy is over, and goes as soon as the browser removes it.
+        p.until(lambda: p.local() is None, "the older copy to go", 20)
+        self.assertEqual(self.beside(p), [])
+        # What is played after that comes first, though the clock has been set back.
+        p.page.evaluate("() => { const now = Date.now; Date.now = () => now() - 3600e3; }")
+        p.store(opens=False)
+        p.press_until(lambda: p.local() is not None, "a save after the note")
+        newest = p.settled(lambda: p.local()[1][1])
+        self.assertGreater(newest, now)
+        p.open()
+        p.load(self.rom)
+        p.starts_with(newest)
+
+    @photographed
+    def test_a_save_the_game_did_not_take_is_moved_and_not_written_over(self) -> None:
+        """v3.8.4. An old copy without the mark is in localStorage. It is kept beside the record
+        when the game is loaded, and the place is free for what is played while IndexedDB does not
+        open."""
+        p = self.player("solo")
+        p.load(self.rom)
+        p.play_until(2)
+        key = "rustynes-battery-" + hashlib.sha256(harness.battery_rom()[16:]).hexdigest()
+        p.page.evaluate("(k) => localStorage.setItem(k, btoa('old'))", key)
+        p.open()
+        p.load(self.rom)
+        value = lambda k: p.page.evaluate("(k) => localStorage.getItem(k)", k)  # noqa: E731
+        p.until(lambda: value(key) is None, "the old copy to go", 20)
+        self.assertEqual(self.beside(p), [list(b"old")])
+        p.store(opens=False)
+        p.press_until(lambda: (value(key) or "").startswith("newer:"), "a save in the other store")
+        p.store(opens=True)
+        self.assertEqual(self.beside(p), [list(b"old")])
+
+    @photographed
+    def test_a_state_goes_over_a_copy_that_cannot_be_removed(self) -> None:
+        """v3.8.4. The same for a save state: IndexedDB notes when it had something later."""
+        p = self.player("solo")
+        p.load(self.rom)
+        p.store(opens=False)
+        states = "() => Object.entries(localStorage).filter(([k]) => k.includes('-slot'))"
+        press = lambda: (p.click(CLOSE_WELCOME), p.page.keyboard.press("F1"))  # noqa: E731
+        press()
+        p.until(lambda: len(p.page.evaluate(states)) == 1, "a state in the other store", 20)
+        own = int(p.page.evaluate(states)[0][1].split(":")[1].split(".")[1])
+        p.store(opens=True, local_fails=("removeItem",))
+        press()
+        notes = lambda: [  # noqa: E731
+            v for k, v in p.page.evaluate(RECORDS).items() if k.endswith(":slot0:local-over")
+        ]
+        p.until(lambda: len(notes()) == 1, "the note", 20)
+        note = [int.from_bytes(bytes(notes()[0][n : n + 8]), "little") for n in (0, 8)]
+        self.assertEqual(note, [1, own], "the first note, about that copy")
+        # Once the browser removes it, it is gone.
+        p.store(opens=True)
+        press()
+        p.until(lambda: p.page.evaluate(states) == [], "the copy to go", 20)
+
     @photographed
     def test_stopped_sound_starts_again_at_a_click(self) -> None:
         p = self.player("solo")
@@ -566,6 +930,21 @@ class Saves(unittest.TestCase):
             "rustynes_touch_set_power_pad_active true", page.evaluate("() => window.__said")
         )
 
+    @contextlib.contextmanager
+    def server(self):
+        """The signalling server, running: its process and its address."""
+        server = os.environ.get("RUSTYNES_SIGNALING")
+        if not server:
+            if os.environ.get("RUSTYNES_WEB_ALL"):
+                self.fail("RUSTYNES_SIGNALING is not set")
+            self.skipTest("RUSTYNES_SIGNALING is not set")
+        process, address = self.signalling(server)
+        try:
+            yield process, f"ws://{address}/"
+        finally:
+            process.kill()
+            process.wait()
+
     def signalling(self, server: str) -> tuple[subprocess.Popen, str]:
         """The server, listening. Another program can take the free port first, so three tries."""
         for _ in range(3):
@@ -598,26 +977,19 @@ class Saves(unittest.TestCase):
                     return
                 host.page.wait_for_timeout(250)
             for p in (host, guest):
-                p.click(LEAVE)
-                p.click(LEAVE_LOWER)
+                p.leave()
         self.fail(f"no session; consoles: {host.log[-12:]} {guest.log[-12:]}")
 
     @photographed
     def test_a_netplay_session_leaves_both_saves_alone(self) -> None:
-        server = os.environ.get("RUSTYNES_SIGNALING")
-        if not server:
-            if os.environ.get("RUSTYNES_WEB_ALL"):
-                self.fail("RUSTYNES_SIGNALING is not set")
-            self.skipTest("RUSTYNES_SIGNALING is not set")
-        signalling, address = self.signalling(server)
-        try:
+        with self.server() as (signalling, url):
             host, guest = self.player("host"), self.player("guest")
             guest.load(self.rom)
             guest_saved = guest.play_until(3)
             host.load(self.rom)
             host_saved = host.play_until(guest_saved + 2)  # never the same number
             before = [host.save(), guest.save()]
-            self.meet(host, guest, f"ws://{address}/")
+            self.meet(host, guest, url)
             # The server has done its part, and a match does not end with it (v3.8.3).
             signalling.kill()
             host.press_a(3)
@@ -627,7 +999,7 @@ class Saves(unittest.TestCase):
             self.assertEqual([p.ended() for p in (host, guest)], [[], []])
             host.click(LEAVE)
             # Nobody else can say so now: the connection itself does.
-            guest.until(lambda: guest.ended() == ["peer 0 left"], "the host's leaving")
+            guest.until(lambda: guest.ended() == ["player 1 left"], "the host's leaving")
             guest.click(LEAVE)
             guest.click(LEAVE_LOWER)  # the host's leaving may have reached it first
             host.page.wait_for_timeout(4000)
@@ -640,9 +1012,125 @@ class Saves(unittest.TestCase):
             # Saving goes on from there.
             host.goes_on_from(host_saved)
             guest.goes_on_from(guest_saved)
-        finally:
-            signalling.kill()
-            signalling.wait()
+
+    def pair(self) -> tuple[Player, Player]:
+        """Two players with a game each, and a save in it."""
+        host, guest = self.player("host"), self.player("guest")
+        for p in (host, guest):
+            p.load(self.rom)
+            p.play_until(2)
+        return host, guest
+
+    def connect(self, host: Player, guest: Player, url: str, met, seconds: int = 30) -> None:
+        """Both press Connect until `met`: a slow machine can lose a click or a letter."""
+        for room in ("r1", "r2", "r3"):
+            for p in (host, guest):
+                p.lobby(url, room, join=p is guest)
+            for _ in range(4 * seconds):
+                if met():
+                    return
+                host.page.wait_for_timeout(250)
+            for p in (host, guest):
+                p.leave()
+        self.fail(f"it did not come to that; consoles: {host.log[-12:]} {guest.log[-12:]}")
+
+    @photographed
+    def test_players_of_two_versions_do_not_begin(self) -> None:
+        """v3.8.4. One is of another emulation epoch, and what it says first is lost, as a channel
+        that sends nothing twice may lose it. Both are told, before either's save is touched."""
+        with self.server() as (_, url):
+            host, guest = self.pair()
+            before = [host.save(), guest.save()]
+            for p in (host, guest):
+                # Each hears of the other what it would from another version.
+                p.page.evaluate("() => { window.__lose = 2; window.__epoch = true; }")
+            self.connect(host, guest, url, lambda: host.ended() and guest.ended())
+            self.assertIn("player 2: ", host.ended()[0])
+            self.assertIn("emulates differently", host.ended()[0])
+            self.assertFalse(host.in_session() or guest.in_session())
+            self.assertEqual([host.save(), guest.save()], before)
+            # The game goes on, and goes on being saved.
+            have = host.count()
+            host.goes_on_from(have)
+
+    @photographed
+    def test_a_match_begins_though_the_first_words_are_lost(self) -> None:
+        """v3.8.4. And what one says goes out until the other has it, also from a session."""
+        with self.server() as (_, url):
+            host, guest = self.pair()
+            host.page.evaluate("() => { window.__lose = 6; }")
+            # The descriptions come late too, so the candidates are there before them.
+            for p in (host, guest):
+                p.page.evaluate("() => { window.__late = 1500; }")
+            self.connect(host, guest, url, lambda: host.in_session() and guest.in_session())
+            self.assertGreater(host.page.evaluate("() => window.__words"), 6)
+            said = lambda p: p.page.evaluate("() => window.__words")  # noqa: E731
+            host.page.wait_for_timeout(3000)
+            words = [said(host), said(guest)]
+            host.page.wait_for_timeout(2000)
+            self.assertEqual([said(host), said(guest)], words, "both have it and say it no more")
+            self.assertEqual([host.ended(), guest.ended()], [[], []])
+            self.assertFalse([x for x in host.log + guest.log if "candidate" in x])
+
+    @photographed
+    def test_a_match_begins_though_the_server_says_too_much(self) -> None:
+        """v3.8.4. A place that no room has, one before this player has its own, its own, each
+        player who comes twice, offers and answers that are not that player's to make, and each
+        real one again. The attempt ended with "player 0 left", or with a refused description."""
+        with self.server() as (_, url):
+            host, guest = self.pair()
+            for p in (host, guest):
+                p.page.evaluate(CHATTY_SERVER)
+            self.connect(host, guest, url, lambda: host.in_session() and guest.in_session())
+            for p in (host, guest):
+                self.assertGreater(p.page.evaluate("() => window.__extra"), 4)
+                self.assertEqual(p.ended(), [])
+            host.page.wait_for_timeout(2000)
+            self.assertTrue(host.in_session() and guest.in_session())
+
+    @photographed
+    def test_a_connection_that_cannot_be_made_ends_with_a_word(self) -> None:
+        """v3.8.4. Until then the game stood still for good while the server's line was open."""
+        with self.server() as (_, url):
+            host, guest = self.pair()
+            for order, why in [
+                ("window.__refuse = 'setRemoteDescription'", "does not take the other one's"),
+                ("window.__refuse = 'createAnswer'", "makes no answer"),
+                (
+                    "window.__refuse = ''; window.__late = 60000; window.__stuck = true",
+                    "came about",
+                ),
+            ]:
+                with self.subTest(order=order):
+                    # The lobby as it is when a page has just begun: what it says of an
+                    # attempt that failed moves the buttons.
+                    for p in (host, guest):
+                        p.open()
+                        p.load(self.rom)
+                    guest.page.evaluate(f"() => {{ {order}; }}")
+                    self.connect(host, guest, url, lambda: guest.ended() and host.ended())
+                    self.assertIn("no connection to player 1", guest.ended()[0])
+                    self.assertIn(why, guest.ended()[0])
+                    have = guest.count()
+                    guest.goes_on_from(have)
+
+    @photographed
+    def test_a_player_who_offers_no_connection_is_not_waited_for_for_ever(self) -> None:
+        """v3.8.4. The one who came later hears nothing of it, and has to end by itself."""
+        with self.server() as (_, url):
+            host, guest = self.pair()
+            host.page.evaluate(
+                """() => {
+                  const send = WebSocket.prototype.send;
+                  WebSocket.prototype.send = function (text) {
+                    if (!String(text).includes('"offer"')) send.call(this, text);
+                  };
+                }"""
+            )
+            told = lambda: any("it offers none" in why for why in guest.ended())  # noqa: E731
+            self.connect(host, guest, url, told, seconds=60)
+            have = guest.count()
+            guest.goes_on_from(have)
 
 
 if __name__ == "__main__":

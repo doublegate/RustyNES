@@ -18,6 +18,20 @@ use std::rc::Rc;
 use crate::message::NetMessage;
 use crate::rng::SplitMix64;
 
+/// How many messages of a data channel wait to be taken in. A match takes them at every frame;
+/// a room that waits for another player takes none, and has no limit to its waiting.
+#[cfg(any(test, target_arch = "wasm32"))]
+pub(crate) const MAX_INBOX: usize = 1024;
+
+/// Queue `msg`, or lose it when the queue is full, as a socket would: whatever matters is sent
+/// again by the one who said it.
+#[cfg(any(test, target_arch = "wasm32"))]
+pub(crate) fn take_in(inbox: &mut VecDeque<NetMessage>, msg: NetMessage) {
+    if inbox.len() < MAX_INBOX {
+        inbox.push_back(msg);
+    }
+}
+
 /// A bidirectional message channel to the remote peer.
 ///
 /// Network-agnostic: the session only ever `send`s and `poll`s. An
@@ -341,6 +355,23 @@ impl Transport for MeshTransport {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// v3.8.4: a player is connected and talks while the room waits for another, without a limit.
+    #[test]
+    fn a_queue_that_nobody_empties_has_an_end() {
+        let mut inbox = VecDeque::new();
+        let ping = |ping_ms| NetMessage::Quality {
+            ping_ms,
+            frame_advantage: 0,
+        };
+        for n in 0..3 * u32::try_from(MAX_INBOX).unwrap() {
+            take_in(&mut inbox, ping(n));
+        }
+        assert_eq!(inbox.len(), MAX_INBOX);
+        assert_eq!(inbox.pop_front(), Some(ping(0)));
+        take_in(&mut inbox, ping(7));
+        assert_eq!(inbox.pop_back(), Some(ping(7)));
+    }
 
     #[test]
     fn perfect_link_delivers_next_poll() {

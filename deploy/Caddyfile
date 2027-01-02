@@ -26,8 +26,9 @@
 	# `Upgrade: websocket` header. So proxy *only* real WebSocket upgrades to it;
 	# a plain browser page-visit (e.g. opening https://<DOMAIN>/ to accept the
 	# self-signed cert) would otherwise be forwarded, rejected, and surface as a
-	# confusing 502. Everything that is NOT a WebSocket upgrade gets a friendly
-	# health response instead.
+	# confusing 502. Everything that is NOT a WebSocket upgrade gets a short text
+	# instead, which says that Caddy and the certificate work, and nothing of the
+	# relay behind it (README.md has the check of that).
 	@websocket {
 		header Connection *Upgrade*
 		header Upgrade websocket
@@ -37,7 +38,7 @@
 		reverse_proxy signaling:9000
 	}
 	handle {
-		respond "RustyNES signaling server is up. Use this URL (as wss://) as the signaling server in the emulator's browser-netplay lobby. This page is only the health endpoint." 200
+		respond "The front of the RustyNES signaling server is up (this page does not ask the server itself). Use this URL (as wss://) as the signaling server in the emulator's browser-netplay lobby." 200
 	}
 
 	# Local/self-signed CA when DOMAIN=localhost (skip ACME). For a real domain,

@@ -141,6 +141,12 @@ pub mod session_policy;
 /// itself is in `wasm_idb`.
 #[cfg(any(target_arch = "wasm32", test))]
 pub mod web_battery;
+/// v3.8.4 — what a read or a write of a save does in the two stores, step by step.
+#[cfg(any(target_arch = "wasm32", test))]
+pub mod web_keep;
+/// v3.8.4 — which message of the signalling server a browser match takes, from whom and when.
+#[cfg(any(target_arch = "wasm32", test))]
+pub mod web_pairing;
 /// v3.8.3 — which of the browser's two stores holds a player's newest bytes.
 ///
 /// And where the next write goes. Compiled like `web_battery`, for the same reason.

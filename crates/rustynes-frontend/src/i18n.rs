@@ -392,8 +392,6 @@ catalog! {
     LobbyTitle => "Netplay (browser)", Some("Juego en red (navegador)");
     LobbyPressLeave => "The game stands still: press Leave to go on", Some("El juego está detenido: pulsa Salir para seguir");
     LobbyConnecting => "Connecting (signaling + WebRTC handshake)...", Some("Conectando (señalización + negociación WebRTC)...");
-    LobbyRoleHost => "host", Some("anfitrión");
-    LobbyRoleJoiner => "joiner", Some("invitado");
     LobbySignalingServer => "Signaling server", Some("Servidor de señalización");
     LobbyRoom => "room:", Some("sala:");
     LobbyCodeHint => "lobby code", Some("código de sala");

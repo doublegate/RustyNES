@@ -144,6 +144,7 @@ export async function handleRa(request: Request, env: Env, ip: string, cors: str
     return json(admission.status, { Success: false, Error: message }, { ...h, "Retry-After": String(admission.retryAfter) });
   }
   let resp: Response;
+  let text: string;
   try {
     resp = await fetch(`${upstream}/dorequest.php`, {
       method: "POST",
@@ -152,12 +153,14 @@ export async function handleRa(request: Request, env: Env, ip: string, cors: str
       redirect: "manual",
       signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
     });
+    // Here as well (v3.8.4): the connection can end, or the time be up, between the headers
+    // and the end of the body. That was the Worker's own error page, without CORS headers.
+    text = await resp.text();
   } catch {
     return json(502, { Success: false, Error: "RetroAchievements could not be reached." }, h);
   }
   // Forward the real status and body (a 401 for a bad password is meaningful
   // to rcheevos), never upstream headers such as Set-Cookie.
-  const text = await resp.text();
   return new Response(text, {
     status: resp.status,
     headers: {

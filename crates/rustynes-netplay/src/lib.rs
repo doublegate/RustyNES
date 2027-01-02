@@ -105,6 +105,8 @@ pub mod edge;
 // v3.7.0 (`T-NETPLAY-DESYNC-FORENSICS`) — opt-in desync forensics: per-frame
 // section digests, the first diverging frame, and a byte-level report.
 pub mod forensics;
+// v3.8.4 — every peer of a browser match says what it runs before the first frame.
+pub mod identity_gate;
 pub mod message;
 pub mod rng;
 pub mod session;
@@ -191,11 +193,12 @@ pub use forensics::{
     FORENSICS_DEADLINE, ForensicReport, ForensicsConfig, ForensicsStatus, NO_PEER_STATE,
     SECTION_ORDER, SectionDiff, SectionDigests, StateLocation, section_digests,
 };
+pub use identity_gate::{GateState, IdentityGate};
 #[cfg(not(target_arch = "wasm32"))]
 pub use mesh_net::{MeshError, MeshHost, MeshJoiner, UdpMeshTransport};
 pub use message::{
-    IdentityMismatch, KEY_SHARE_LEN, NetMessage, PROTOCOL_VERSION, SessionIdentity, SyncVerdict,
-    emulator_mismatch_text, fnv1a64,
+    CONFIG_MISMATCH_TEXT, IdentityMismatch, KEY_SHARE_LEN, NetMessage, PROTOCOL_VERSION,
+    SessionIdentity, SyncVerdict, emulator_mismatch_text, fnv1a64,
 };
 #[cfg(all(not(target_arch = "wasm32"), feature = "netplay-client"))]
 pub use nat_connect::{NatConfig, NatConnect, NatPhase, parse_room_code};

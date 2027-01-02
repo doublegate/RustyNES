@@ -94,6 +94,21 @@ describe("forwarding", () => {
     expect((await post("r=ping&u=player&t=tok")).status).toBe(502);
   });
 
+  it("an answer that breaks off after its headers is a 502 too", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async () => {
+      const body = new ReadableStream({
+        pull(c) {
+          c.error(new TypeError("connection lost"));
+        },
+      });
+      return new Response(body, { status: 200, headers: { "Content-Type": "application/json" } });
+    });
+    const resp = await post("r=ping&u=player&t=tok");
+    expect(resp.status).toBe(502);
+    expect(resp.headers.get("Access-Control-Allow-Origin")).toBe(PAGES);
+    expect(await resp.json()).toMatchObject({ Success: false });
+  });
+
   it("answers the CORS preflight for the Pages origin", async () => {
     const resp = await exports.default.fetch("https://hosted.test/ra/dorequest.php", {
       method: "OPTIONS",

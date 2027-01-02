@@ -16,10 +16,10 @@
 //! **What is verified:** this module COMPILES on `wasm32-unknown-unknown` for
 //! both the `wasm-winit` and `wasm-canvas` frontends, and the signaling +
 //! offer/answer/ICE mesh wiring is structurally complete (the pure N-peer
-//! signaling *protocol* is unit-tested in `rustynes_netplay::signaling`). A full
-//! browser session is **documented-pending**: it needs the signaling server
-//! deployed + N real browsers/tabs, which cannot be exercised headlessly. So
-//! there is deliberately no end-to-end browser test here.
+//! signaling *protocol* is unit-tested in `rustynes_netplay::signaling`, and what the page
+//! takes from the server in `web_pairing`). Matches of two players run in Chromium and
+//! Firefox on one machine (`tests/web/test_saves.py`, since v3.8.3). Larger rooms, and two
+//! machines with a network between them, are pending.
 //!
 //! # Flow (N players)
 //!
@@ -33,10 +33,16 @@
 //!    `peer-joined`, the existing peer creates an `RtcDataChannel` + offer to the
 //!    newcomer; the newcomer answers each inbound offer. Offers / answers / ICE
 //!    candidates are routed peer-to-peer by `{ from, to }` slot through the relay.
-//! 4. When **all `max_players - 1`** data channels are open they are bundled into
-//!    a [`WebRtcMeshTransport`] and handed to a [`RollbackSession`]; thereafter
+//! 4. When **all `max_players - 1`** data channels are open, every player says what it
+//!    runs (v3.8.4, [`IdentityGate`]): ROM, settings and emulation epoch, as in the native
+//!    handshake. One that differs ends the attempt with the reason.
+//! 5. The gate is then the transport of a [`RollbackSession`]; thereafter
 //!    [`BrowserNetplay::tick`] drives the session each rAF frame, exactly like
 //!    the native path drives it.
+//!
+//! Steps 2 to 4 go on in a tab that is not in front, which gets no frames: a timer drives
+//! them (`Shared::step`). Each has an end, with a message, if the other side does not do
+//! its part.
 //!
 //! All callbacks use the **safe** `Closure::wrap` / `JsCast` web-sys patterns;
 //! `#![forbid(unsafe_code)]` holds across the crate.
@@ -46,12 +52,13 @@
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
+use std::time::Duration;
 
 use rustynes_core::{Buttons, Nes};
 use rustynes_netplay::hosted::{HostedIce, HostedIceError, IceServer};
 use rustynes_netplay::{
-    AdvanceOutcome, NetplayError, RollbackSession, SessionConfig, SignalMessage,
-    WebRtcMeshTransport,
+    GateState, IdentityGate, NetplayError, RollbackSession, SessionConfig, SessionIdentity,
+    SignalMessage, WebRtcTransport,
 };
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::{JsCast, JsValue};
@@ -61,6 +68,22 @@ use web_sys::{
     RtcIceCandidateInit, RtcPeerConnection, RtcPeerConnectionIceEvent, RtcSdpType,
     RtcSessionDescriptionInit, WebSocket,
 };
+use web_time::Instant;
+
+use crate::web_pairing::{Pairing, Seat, Stage, expected, peer_of};
+
+/// How long a player who has joined may take until there is a connection to it. A browser
+/// itself gives up on a pair without a way to each other after about half of this.
+const CONNECT_LIMIT: Duration = Duration::from_secs(40);
+/// How long everybody may take to say what they run, once all are connected.
+const IDENTITY_LIMIT: Duration = Duration::from_secs(15);
+/// How often [`Shared::step`] runs without a frame. A browser makes that once a second in a
+/// tab that is not in front.
+const STEP_MS: i32 = 200;
+/// How long a match stands still until the player is told that it waits for another one.
+const STALL_SAID: Duration = Duration::from_secs(2);
+/// How many candidates of one player are kept until its description has come.
+const MAX_EARLY_CANDIDATES: usize = 64;
 
 /// `console.log` shim (no extra web-sys feature needed).
 fn log(msg: &str) {
@@ -86,7 +109,51 @@ pub enum BrowserNetplayPhase {
 /// slot, plus its data channel once `onopen` fires.
 struct PeerLeg {
     pc: RtcPeerConnection,
+    /// Set once the data channel has opened.
     channel: Option<RtcDataChannel>,
+    /// Receives from the moment there is a channel (v3.8.4): one that began with the
+    /// session missed what a faster player had already said. Until the gate takes it.
+    link: Option<WebRtcTransport>,
+    since: Instant,
+    /// Which of the descriptions have gone over the line to the server.
+    pairing: Pairing,
+    /// The other side's description is set, so candidates can be added.
+    described: bool,
+    /// The handlers of `pc` and the channel, which live as long as they do.
+    handlers: Vec<Closure<dyn FnMut(JsValue)>>,
+    /// The channel, open or not, to take its handler off.
+    wired: Option<RtcDataChannel>,
+}
+
+impl PeerLeg {
+    fn is_open(&self) -> bool {
+        let open = |c: &RtcDataChannel| c.ready_state() == web_sys::RtcDataChannelState::Open;
+        self.channel.as_ref().is_some_and(open)
+    }
+
+    /// The browser has given up on a way to this player.
+    fn has_failed(&self) -> bool {
+        self.pc.ice_connection_state() == web_sys::RtcIceConnectionState::Failed
+    }
+}
+
+/// Nothing calls a handler after this, so the handlers can go.
+impl Drop for PeerLeg {
+    fn drop(&mut self) {
+        self.pc.set_onicecandidate(None);
+        self.pc.set_ondatachannel(None);
+        if let Some(channel) = &self.wired {
+            channel.set_onopen(None);
+        }
+        self.pc.close();
+    }
+}
+
+/// A candidate as the server relays it.
+struct Candidate {
+    text: String,
+    sdp_mid: String,
+    m_line: u32,
 }
 
 /// Shared connection state mutated by the (async) signaling + WebRTC callbacks
@@ -102,6 +169,18 @@ struct Shared {
     /// One leg per *other* peer, keyed by that peer's slot. Built lazily as
     /// offers/peer-joined nudges arrive.
     legs: BTreeMap<u8, PeerLeg>,
+    /// Candidates that came before the description they belong to, by player (v3.8.4). A
+    /// browser refuses them then, and until v3.8.4 they were lost.
+    early: BTreeMap<u8, Vec<Candidate>>,
+    /// When this player got its place. The players before it are there and make the
+    /// connection to it ([`Shared::missing`]).
+    joined: Option<Instant>,
+    /// Asks every player what it runs, once all are connected, and when that began.
+    gate: Option<(IdentityGate<WebRtcTransport>, Instant)>,
+    /// Every player runs the same machine: the next tick begins the session.
+    agreed: bool,
+    /// One does not, and may not know yet ([`farewell`]).
+    refused: bool,
     /// The ICE servers (STUN, and TURN with credentials when the hosted
     /// service supplied them) for each new peer connection.
     ice_servers: Vec<IceServer>,
@@ -122,9 +201,106 @@ struct Shared {
 }
 
 impl Shared {
-    /// How many peer data channels are open so far.
-    fn open_channel_count(&self) -> usize {
-        self.legs.values().filter(|l| l.channel.is_some()).count()
+    /// The room's number of players, which the first of them chose: it is not what a
+    /// guest had set in its own window (v3.8.3). With the guest's, it began alone with
+    /// the first other player or waited for one that no room had.
+    fn players(&self) -> u8 {
+        self.max_players.clamp(2, 4)
+    }
+
+    /// Whether this attempt takes `msg` from the server ([`expected`]).
+    fn expects(&self, msg: &SignalMessage) -> bool {
+        let stage = match self.phase {
+            BrowserNetplayPhase::Connecting => Stage::Connecting,
+            BrowserNetplayPhase::InGame => Stage::Playing,
+            BrowserNetplayPhase::Idle | BrowserNetplayPhase::Error => Stage::Over,
+        };
+        let seat = self.joined.map(|_| Seat {
+            slot: self.slot,
+            players: self.players(),
+        });
+        let leg = peer_of(msg).and_then(|peer| self.legs.get(&peer));
+        expected(msg, stage, seat, leg.map(|leg| leg.pairing))
+    }
+
+    /// The server's word for this player's place.
+    fn take_place(&mut self, slot: u8, max_players: u8) {
+        self.slot = slot;
+        self.max_players = max_players;
+        self.joined = Some(Instant::now());
+        if slot >= self.players() || self.players() != max_players {
+            // The session takes both for granted.
+            self.end("the server gave this player a place that the room does not have".into());
+        }
+    }
+
+    /// v3.8.4 — the part of connecting that needs no console: whether everybody is
+    /// connected, runs the same, and does so in time. Whatever does not ends the attempt
+    /// with a message. Until v3.8.4 each of these waited for ever.
+    fn step(&mut self, identity: SessionIdentity) {
+        if self.phase != BrowserNetplayPhase::Connecting {
+            return;
+        }
+        // What a player said comes before that it left: a refusal says why.
+        let never = |l: &PeerLeg| {
+            l.channel.is_none() && (l.has_failed() || l.since.elapsed() > CONNECT_LIMIT)
+        };
+        if let Err(why) = self.ask(identity) {
+            self.end(why);
+        } else if let Some(slot) = self.missing() {
+            self.end(format!(
+                "no connection to player {} came about: it offers none",
+                slot + 1
+            ));
+        } else if let Some((&slot, _)) = self.legs.iter().find(|(_, l)| never(l)) {
+            self.end(format!("no connection to player {} came about", slot + 1));
+        } else if let Some(slot) = self.gone() {
+            self.end(format!("player {} left", slot + 1));
+        }
+    }
+
+    /// A player who was here first and has offered no connection in all that time. One that
+    /// comes later is waited for as long as it takes.
+    fn missing(&self) -> Option<u8> {
+        let late = self.joined.is_some_and(|at| at.elapsed() > CONNECT_LIMIT);
+        (0..self.slot).find(|slot| late && !self.legs.contains_key(slot))
+    }
+
+    /// Make the gate when everybody is connected, and hear what has come.
+    fn ask(&mut self, identity: SessionIdentity) -> Result<(), String> {
+        let others = usize::from(self.players() - 1);
+        if self.gate.is_none() {
+            if self.legs.values().filter(|l| l.is_open()).count() != others {
+                return Ok(());
+            }
+            let links = self.legs.iter_mut();
+            let links: Vec<_> = links
+                .filter_map(|(&s, l)| Some((s, l.link.take()?)))
+                .collect();
+            self.gate = Some((IdentityGate::new(identity, links), Instant::now()));
+        }
+        let Some((gate, since)) = self.gate.as_mut() else {
+            return Ok(());
+        };
+        match gate.tick() {
+            Ok(GateState::Open) => self.agreed = true,
+            Ok(GateState::Waiting(slot)) if since.elapsed() > IDENTITY_LIMIT => {
+                return Err(format!("player {} did not say what it runs", slot + 1));
+            }
+            Ok(GateState::Waiting(_)) => {}
+            Err((slot, why)) => {
+                self.refused = true;
+                return Err(format!("player {}: {}", slot + 1, describe_err(&why)));
+            }
+        }
+        Ok(())
+    }
+
+    /// v3.8.4 — the browser would not take a step of connecting to `peer`.
+    fn negotiation_failed(&mut self, generation: u64, peer: u8, what: &str) {
+        if self.generation == generation && self.phase == BrowserNetplayPhase::Connecting {
+            self.end(format!("no connection to player {}: {what}", peer + 1));
+        }
     }
 
     /// v3.8.3 — the server has done its part once every player is connected to every
@@ -144,16 +320,18 @@ impl Shared {
 
     /// A player whose connection has ended, if any. This, and not the server's word, says
     /// that somebody left a match: the server only knows who still talks to the server.
+    ///
+    /// While connecting, a channel that is not there yet is no player who left.
     fn gone(&self) -> Option<u8> {
+        let connecting = self.phase == BrowserNetplayPhase::Connecting;
         self.legs.iter().find_map(|(&slot, leg)| {
-            let closed = leg.channel.as_ref().is_none_or(|c| {
+            let closed = leg.channel.as_ref().map_or(!connecting, |c| {
                 matches!(
                     c.ready_state(),
                     web_sys::RtcDataChannelState::Closing | web_sys::RtcDataChannelState::Closed
                 )
             });
-            let failed = leg.pc.ice_connection_state() == web_sys::RtcIceConnectionState::Failed;
-            (closed || failed).then_some(slot)
+            (closed || leg.has_failed()).then_some(slot)
         })
     }
 }
@@ -167,7 +345,11 @@ pub struct BrowserNetplay {
     shared: Rc<RefCell<Shared>>,
     identity: rustynes_netplay::SessionIdentity,
     /// The rollback session, once every data channel is open.
-    session: Option<RollbackSession<WebRtcMeshTransport>>,
+    session: Option<RollbackSession<IdentityGate<WebRtcTransport>>>,
+    /// Since when the match stands still, if it does ([`Self::waits`]).
+    stalled: Option<Instant>,
+    /// Runs [`Shared::step`] while there is no session yet.
+    timer: Option<StepTimer>,
     /// Whether a session has cleared the console's save RAM ([`Self::has_cleared_ram`]).
     cleared_ram: bool,
     config: SessionConfig,
@@ -185,6 +367,8 @@ impl BrowserNetplay {
             shared: Rc::new(RefCell::new(Shared::default())),
             identity,
             session: None,
+            stalled: None,
+            timer: None,
             cleared_ram: false,
             config: SessionConfig::default(),
             keepalive_socket: None,
@@ -211,6 +395,23 @@ impl BrowserNetplay {
     #[must_use]
     pub fn is_active(&self) -> bool {
         !matches!(self.phase(), BrowserNetplayPhase::Idle)
+    }
+
+    /// v3.8.4 — this player's place (from 0) and the room's number of players, while a
+    /// session runs. The server gives the place; what the player asked for in the lobby may
+    /// have been another.
+    #[must_use]
+    pub fn seat(&self) -> Option<(u8, u8)> {
+        let s = self.session.as_ref()?;
+        Some((s.local_player(), s.num_players()))
+    }
+
+    /// v3.8.4 — whether the match has been standing still for a while, because another
+    /// player's part has not come. A tab that is not in front plays nothing.
+    #[must_use]
+    pub fn waits(&self) -> bool {
+        self.stalled
+            .is_some_and(|since| since.elapsed() > STALL_SAID)
     }
 
     /// A copy of the latest status message.
@@ -256,7 +457,10 @@ impl BrowserNetplay {
         ice_servers: &[String],
         turn_credentials_url: Option<&str>,
     ) -> Result<(), JsValue> {
-        let stun: Vec<IceServer> = ice_servers.iter().map(|u| IceServer::from_url(u)).collect();
+        if let Some(ws) = PARTING.take() {
+            let _ = ws.close(); // the same room may be asked for again
+        }
+        let stun = configured_servers(ice_servers);
         let generation = {
             let mut s = self.shared.borrow_mut();
             s.generation = s.generation.wrapping_add(1);
@@ -366,6 +570,8 @@ impl BrowserNetplay {
             });
         }
 
+        self.timer = start_timer(&self.shared, self.identity);
+
         // Keep everything alive.
         self.keepalive_closures
             .extend([on_message, on_open, on_error, on_close]);
@@ -376,72 +582,62 @@ impl BrowserNetplay {
     /// Per-frame hook, called from the wasm produce path in place of
     /// `run_frame` while [`is_active`](Self::is_active).
     ///
-    /// - **Idle**: returns `false` (the caller runs the single-player frame).
-    /// - **Connecting**: promotes to a session the first frame *all*
-    ///   `max_players - 1` data channels are open; otherwise produces nothing.
-    /// - **`InGame`**: feeds `local_buttons`, advances the session, returns
-    ///   whether a frame was produced.
+    /// - **Connecting**: begins the session once every other player is connected
+    ///   and runs the same machine; otherwise produces nothing.
+    /// - **`InGame`**: feeds `local_buttons` and advances the session.
     ///
-    /// Returns `true` if netplay consumed this tick (so the caller must NOT also
-    /// call `nes.run_frame()`).
+    /// The caller must not run a frame of its own while [`Self::is_active`].
+    ///
+    /// Returns whether a frame ran (v3.8.4; before, every tick counted as one). A session
+    /// that waits for another player runs none.
     pub fn tick(&mut self, nes: &mut Nes, local_buttons: Buttons) -> bool {
         match self.phase() {
-            BrowserNetplayPhase::Idle => false,
-            BrowserNetplayPhase::Error => true,
+            BrowserNetplayPhase::Idle | BrowserNetplayPhase::Error => false,
             BrowserNetplayPhase::Connecting => {
+                self.shared.borrow_mut().step(self.identity);
                 self.try_promote(nes);
-                true
+                false
             }
             BrowserNetplayPhase::InGame => {
                 let gone = self.shared.borrow().gone();
                 if let Some(slot) = gone {
-                    let why = format!("peer {slot} left");
+                    let why = format!("player {} left", slot + 1);
                     self.shared.borrow_mut().end(why);
-                    return true;
+                    return false;
                 }
-                if let Some(session) = self.session.as_mut() {
-                    session.add_local_input(local_buttons);
-                    match session.advance(nes) {
-                        Ok(AdvanceOutcome { .. }) => {}
-                        Err(e) => {
-                            self.shared.borrow_mut().end(describe_err(&e));
+                let Some(session) = self.session.as_mut() else {
+                    return false;
+                };
+                session.add_local_input(local_buttons);
+                match session.advance(nes) {
+                    Ok(outcome) => {
+                        if outcome.produced_frame {
+                            self.stalled = None;
+                        } else {
+                            self.stalled.get_or_insert_with(Instant::now);
                         }
+                        outcome.produced_frame
+                    }
+                    Err(e) => {
+                        self.shared.borrow_mut().end(describe_err(&e));
+                        false
                     }
                 }
-                true
             }
         }
     }
 
-    /// Once every peer leg's data channel is open, bundle them into a
-    /// [`WebRtcMeshTransport`] and start the session.
+    /// Once every other player is connected and runs the same machine, start the session.
     fn try_promote(&mut self, nes: &mut Nes) {
-        // The room's number of players, which the first of them chose: it is not what a
-        // guest had set in its own window (v3.8.3). With the guest's, it began alone with
-        // the first other player or waited for one that no room had.
-        let (ready, slot, players) = {
-            let s = self.shared.borrow();
-            let players = s.max_players.clamp(2, 4);
-            let others = usize::from(players - 1);
-            (s.open_channel_count() == others, s.slot, players)
-        };
-        if !ready {
-            return;
-        }
-        if slot >= players {
-            // The server's word, and the session takes it for granted.
-            let why = "the server gave this player a place that the room does not have";
-            self.shared.borrow_mut().end(why.into());
-            return;
-        }
-        // Take the open channels in slot order (deterministic ordering is
-        // irrelevant — each NetMessage carries its own player field).
-        let channels: Vec<RtcDataChannel> = {
+        let (gate, slot, players) = {
             let mut s = self.shared.borrow_mut();
-            s.legs
-                .values_mut()
-                .filter_map(|l| l.channel.clone())
-                .collect()
+            if s.phase != BrowserNetplayPhase::Connecting || !s.agreed {
+                return;
+            }
+            let Some((gate, _)) = s.gate.take() else {
+                return;
+            };
+            (gate, s.slot, s.players())
         };
         // CRITICAL for cross-peer determinism: both peers were running the ROM
         // single-player (for a DIFFERENT number of frames each) before the
@@ -459,36 +655,42 @@ impl BrowserNetplay {
         // (`App::produce_one_frame_browser_netplay`).
         self.cleared_ram = true;
         rustynes_core::power_on_for_movie(nes);
-        let transport = WebRtcMeshTransport::new(channels);
         let mut cfg = self.config;
         cfg.local_player = slot;
         cfg.num_players = players;
-        self.session = Some(RollbackSession::new(cfg, transport, self.identity));
+        self.session = Some(RollbackSession::new(cfg, gate, self.identity));
         self.shared.borrow_mut().phase = BrowserNetplayPhase::InGame;
+        self.timer = None;
         log("browser netplay: mesh complete, session started");
     }
 
     /// Tear the session down and return to single-player.
     pub fn leave(&mut self) {
         self.session = None;
+        self.stalled = None;
+        let refused = {
+            let mut s = self.shared.borrow_mut();
+            let gate = s.gate.take().filter(|_| s.refused);
+            gate.map(|(gate, _)| (gate, std::mem::take(&mut s.legs)))
+        };
+        self.timer = None;
         if let Some(ws) = self.keepalive_socket.take() {
             // Its handlers go with this session, and must not be called after.
             ws.set_onmessage(None);
             ws.set_onopen(None);
             ws.set_onerror(None);
             ws.set_onclose(None);
-            let _ = ws.close();
-        }
-        // Close every peer connection, then drop the shared state.
-        {
-            let s = self.shared.borrow();
-            for leg in s.legs.values() {
-                leg.pc.close();
+            if let Some((gate, legs)) = refused {
+                PARTING.set(Some(ws.clone()));
+                wasm_bindgen_futures::spawn_local(farewell(gate, legs, ws));
+            } else {
+                let _ = ws.close();
             }
         }
         self.keepalive_closures.clear();
         // Reset everything but the generation, which moves on so a fetch
-        // started by the session just left cannot match the next one.
+        // started by the session just left cannot match the next one. Each leg closes its
+        // connection as it goes.
         let mut s = self.shared.borrow_mut();
         let next = s.generation.wrapping_add(1);
         *s = Shared {
@@ -496,6 +698,78 @@ impl BrowserNetplay {
             ..Shared::default()
         };
     }
+}
+
+/// The servers of the settings, without those that no browser takes.
+fn configured_servers(entries: &[String]) -> Vec<IceServer> {
+    let server = |url: &String| {
+        let server = IceServer::from_entry(url);
+        if server.is_none() {
+            // Not the entry itself, which may have a credential in it.
+            log("browser netplay: a relay of the list has no user, credential or host");
+        }
+        server
+    };
+    entries.iter().filter_map(server).collect()
+}
+
+thread_local! {
+    /// The line to the server of an attempt that this player ended by refusing somebody. It is
+    /// open for a moment longer ([`farewell`]), and keeps the place in the room. Each attempt
+    /// has a driver of its own, so this is the page's.
+    static PARTING: RefCell<Option<WebSocket>> = const { RefCell::new(None) };
+}
+
+/// This player has refused another one, and is gone. The other one hears for a moment longer
+/// what this one runs, so that it can say the same, and not only that somebody left.
+#[allow(clippy::future_not_send)] // one thread, as `fetch_hosted_ice`
+async fn farewell(
+    mut gate: IdentityGate<WebRtcTransport>,
+    legs: BTreeMap<u8, PeerLeg>,
+    ws: WebSocket,
+) {
+    for _ in 0..10 {
+        gate.say_ours();
+        let pause = js_sys::Promise::new(&mut |resolve, _| {
+            let set = web_sys::window().map(|w| {
+                w.set_timeout_with_callback_and_timeout_and_arguments_0(&resolve, STEP_MS)
+            });
+            if !matches!(set, Some(Ok(_))) {
+                let _ = resolve.call0(&JsValue::UNDEFINED); // no pause, rather than no end
+            }
+        });
+        let _ = JsFuture::from(pause).await;
+    }
+    drop((gate, legs));
+    let _ = ws.close();
+}
+
+/// An interval of the page and its handler, which must not go before it.
+struct StepTimer {
+    id: i32,
+    _step: Closure<dyn FnMut()>,
+}
+
+impl Drop for StepTimer {
+    fn drop(&mut self) {
+        if let Some(window) = web_sys::window() {
+            window.clear_interval_with_handle(self.id);
+        }
+    }
+}
+
+/// What of connecting needs no console goes on without frames too.
+fn start_timer(shared: &Rc<RefCell<Shared>>, identity: SessionIdentity) -> Option<StepTimer> {
+    let shared = Rc::clone(shared);
+    let step = Closure::<dyn FnMut()>::new(move || shared.borrow_mut().step(identity));
+    let window = web_sys::window()?;
+    let id = window
+        .set_interval_with_callback_and_timeout_and_arguments_0(
+            step.as_ref().unchecked_ref(),
+            STEP_MS,
+        )
+        .ok()?;
+    Some(StepTimer { id, _step: step })
 }
 
 /// Build an `RtcPeerConnection` with the configured STUN/TURN servers for ICE.
@@ -675,20 +949,12 @@ impl Drop for ClearTimerOnDrop {
 /// - `Answer { from, .. }` / `Candidate { from, .. }`: feed the leg to peer
 ///   `from`.
 fn handle_signal(ws: &WebSocket, shared: &Rc<RefCell<Shared>>, msg: SignalMessage) {
-    // In a match only another way to somebody who is in it is of use: a player who comes
-    // now is not of it, and one whose line to the server broke is still playing.
-    let phase = shared.borrow().phase;
-    let candidate = matches!(msg, SignalMessage::Candidate { .. });
-    if phase != BrowserNetplayPhase::Connecting
-        && !(candidate && phase == BrowserNetplayPhase::InGame)
-    {
+    if !shared.borrow().expects(&msg) {
         return;
     }
     match msg {
         SignalMessage::Joined { slot, max_players } => {
-            let mut s = shared.borrow_mut();
-            s.slot = slot;
-            s.max_players = max_players;
+            shared.borrow_mut().take_place(slot, max_players);
         }
         SignalMessage::PeerJoined { slot: peer } => {
             // We are the existing (lower) peer: create the leg + offer to `peer`.
@@ -703,9 +969,16 @@ fn handle_signal(ws: &WebSocket, shared: &Rc<RefCell<Shared>>, msg: SignalMessag
         SignalMessage::Answer {
             from: peer, sdp, ..
         } => {
-            if let Some(pc) = leg_pc(shared, peer) {
-                spawn_set_remote_answer(pc, sdp);
-            }
+            let (pc, generation) = {
+                let mut s = shared.borrow_mut();
+                let generation = s.generation;
+                let Some(leg) = s.legs.get_mut(&peer) else {
+                    return;
+                };
+                leg.pairing = Pairing::Agreed; // now, and not when the browser has taken it
+                (leg.pc.clone(), generation)
+            };
+            spawn_set_remote_answer(pc, shared, generation, peer, sdp);
         }
         SignalMessage::Candidate {
             from: peer,
@@ -714,12 +987,24 @@ fn handle_signal(ws: &WebSocket, shared: &Rc<RefCell<Shared>>, msg: SignalMessag
             sdp_m_line_index,
             ..
         } => {
-            if let Some(pc) = leg_pc(shared, peer) {
-                add_ice_candidate(&pc, &candidate, &sdp_mid, sdp_m_line_index);
+            let candidate = Candidate {
+                text: candidate,
+                sdp_mid,
+                m_line: sdp_m_line_index,
+            };
+            let mut s = shared.borrow_mut();
+            let described = s.legs.get(&peer).filter(|l| l.described);
+            if let Some(pc) = described.map(|l| l.pc.clone()) {
+                add_ice_candidate(&pc, &candidate);
+            } else {
+                let early = s.early.entry(peer).or_default();
+                if early.len() < MAX_EARLY_CANDIDATES {
+                    early.push(candidate);
+                }
             }
         }
         SignalMessage::PeerLeft { slot } => {
-            shared.borrow_mut().end(format!("peer {slot} left"));
+            shared.borrow_mut().end(format!("player {} left", slot + 1));
         }
         SignalMessage::Error { reason } => {
             shared.borrow_mut().end(reason);
@@ -733,9 +1018,8 @@ fn handle_signal(ws: &WebSocket, shared: &Rc<RefCell<Shared>>, msg: SignalMessag
             max_players,
         } => {
             let mut s = shared.borrow_mut();
-            s.slot = slot;
-            s.max_players = max_players;
             s.message = format!("matched into room {room}");
+            s.take_place(slot, max_players);
         }
         // v2.2.0 "Capstone": the lobby directory reply. The browser lobby-browse
         // UI is not wired yet, so record the open-room count for display; the
@@ -755,25 +1039,21 @@ fn handle_signal(ws: &WebSocket, shared: &Rc<RefCell<Shared>>, msg: SignalMessag
     }
 }
 
-/// The `RtcPeerConnection` for the leg to `peer`, if it exists.
-fn leg_pc(shared: &Rc<RefCell<Shared>>, peer: u8) -> Option<RtcPeerConnection> {
-    shared.borrow().legs.get(&peer).map(|l| l.pc.clone())
-}
-
-/// Create (or reuse) the peer connection to `peer`, wiring its ICE trickle to
+/// Create the peer connection to `peer`, wiring its ICE trickle to
 /// the signaling relay with the `{ from: our_slot, to: peer }` routing.
-fn ensure_leg(ws: &WebSocket, shared: &Rc<RefCell<Shared>>, peer: u8) -> Option<RtcPeerConnection> {
-    if let Some(pc) = leg_pc(shared, peer) {
-        return Some(pc);
-    }
+fn new_leg(
+    ws: &WebSocket,
+    shared: &Rc<RefCell<Shared>>,
+    peer: u8,
+    pairing: Pairing,
+) -> Option<RtcPeerConnection> {
     let (ice_servers, our_slot) = {
         let s = shared.borrow();
         (s.ice_servers.clone(), s.slot)
     };
     let Ok(pc) = new_peer_connection(&ice_servers) else {
-        let mut s = shared.borrow_mut();
-        s.phase = BrowserNetplayPhase::Error;
-        s.message = "failed to create peer connection".to_string();
+        let why = "the browser made no peer connection";
+        shared.borrow_mut().end(why.to_string());
         return None;
     };
 
@@ -793,14 +1073,18 @@ fn ensure_leg(ws: &WebSocket, shared: &Rc<RefCell<Shared>>, peer: u8) -> Option<
         }
     }));
     pc.set_onicecandidate(Some(on_ice.as_ref().unchecked_ref()));
-    // Session-lifetime closure: leak it (consistent with the existing skeleton).
-    on_ice.forget();
 
     shared.borrow_mut().legs.insert(
         peer,
         PeerLeg {
             pc: pc.clone(),
             channel: None,
+            link: None,
+            since: Instant::now(),
+            pairing,
+            described: false,
+            handlers: vec![on_ice],
+            wired: None,
         },
     );
     Some(pc)
@@ -808,23 +1092,21 @@ fn ensure_leg(ws: &WebSocket, shared: &Rc<RefCell<Shared>>, peer: u8) -> Option<
 
 /// Lower-slot side of a pair: create a data channel to `peer` + send an offer.
 fn offer_to_peer(ws: &WebSocket, shared: &Rc<RefCell<Shared>>, peer: u8) {
-    let Some(pc) = ensure_leg(ws, shared, peer) else {
+    let Some(pc) = new_leg(ws, shared, peer, Pairing::Offered) else {
         return;
     };
     let channel = create_unreliable_channel(&pc);
     wire_channel_open(&channel, shared, peer);
-    let our_slot = shared.borrow().slot;
-    spawn_offer(pc, ws.clone(), our_slot, peer);
+    spawn_offer(pc, ws.clone(), Rc::clone(shared), peer);
 }
 
 /// Higher-slot side of a pair: adopt the remote data channel + send an answer.
 fn answer_to_peer(ws: &WebSocket, shared: &Rc<RefCell<Shared>>, peer: u8, offer_sdp: String) {
-    let Some(pc) = ensure_leg(ws, shared, peer) else {
+    let Some(pc) = new_leg(ws, shared, peer, Pairing::Agreed) else {
         return;
     };
     wire_ondatachannel(&pc, shared, peer);
-    let our_slot = shared.borrow().slot;
-    spawn_answer(pc, ws.clone(), our_slot, peer, offer_sdp);
+    spawn_answer(pc, ws.clone(), Rc::clone(shared), peer, offer_sdp);
 }
 
 /// Create an unreliable + unordered data channel (matching UDP semantics the
@@ -837,117 +1119,203 @@ fn create_unreliable_channel(pc: &RtcPeerConnection) -> RtcDataChannel {
 }
 
 /// Install the `onopen` handler that stashes the open channel into the leg for
-/// `peer`, so the next [`BrowserNetplay::try_promote`] can bundle it.
+/// `peer`, and begin to receive.
 fn wire_channel_open(channel: &RtcDataChannel, shared: &Rc<RefCell<Shared>>, peer: u8) {
-    channel.set_binary_type(web_sys::RtcDataChannelType::Arraybuffer);
-    let shared = Rc::clone(shared);
+    let weak = Rc::downgrade(shared);
+    let generation = shared.borrow().generation;
     let chan = channel.clone();
     let on_open = Closure::<dyn FnMut(JsValue)>::wrap(Box::new(move |_ev: JsValue| {
-        if let Some(leg) = shared.borrow_mut().legs.get_mut(&peer) {
+        let Some(shared) = weak.upgrade() else {
+            return;
+        };
+        let mut s = shared.borrow_mut();
+        if s.generation == generation
+            && let Some(leg) = s.legs.get_mut(&peer)
+        {
             leg.channel = Some(chan.clone());
         }
     }));
     channel.set_onopen(Some(on_open.as_ref().unchecked_ref()));
-    on_open.forget();
+    if let Some(leg) = shared.borrow_mut().legs.get_mut(&peer) {
+        // Nothing would be told of one that is open already.
+        if channel.ready_state() == web_sys::RtcDataChannelState::Open {
+            leg.channel = Some(channel.clone());
+        }
+        leg.link = Some(WebRtcTransport::new(channel.clone()));
+        leg.wired = Some(channel.clone());
+        leg.handlers.push(on_open);
+    }
 }
 
 /// The answerer's `ondatachannel`: the remote peer created the channel, so we
-/// adopt it for the leg to `peer` when it arrives.
+/// adopt it for the leg to `peer` when it arrives. One is what a player has.
 fn wire_ondatachannel(pc: &RtcPeerConnection, shared: &Rc<RefCell<Shared>>, peer: u8) {
-    let shared = Rc::clone(shared);
+    let weak = Rc::downgrade(shared);
+    let generation = shared.borrow().generation;
     let on_dc = Closure::<dyn FnMut(JsValue)>::wrap(Box::new(move |ev: JsValue| {
         let ev: web_sys::RtcDataChannelEvent = ev.unchecked_into();
-        let channel = ev.channel();
-        wire_channel_open(&channel, &shared, peer);
+        let Some(shared) = weak.upgrade() else {
+            return;
+        };
+        // Of this attempt: the legs of a refused one stay for a moment ([`farewell`]).
+        let first = {
+            let s = shared.borrow();
+            let leg = s.legs.get(&peer).filter(|_| s.generation == generation);
+            leg.is_some_and(|l| l.wired.is_none())
+        };
+        if first {
+            wire_channel_open(&ev.channel(), &shared, peer);
+        }
     }));
     pc.set_ondatachannel(Some(on_dc.as_ref().unchecked_ref()));
-    on_dc.forget();
+    if let Some(leg) = shared.borrow_mut().legs.get_mut(&peer) {
+        leg.handlers.push(on_dc);
+    }
+}
+
+/// Run `steps` of connecting to `peer`. One that the browser refuses ends the attempt, with
+/// a message (v3.8.4); until then it waited for ever.
+fn negotiate(
+    shared: Rc<RefCell<Shared>>,
+    peer: u8,
+    steps: impl Future<Output = Result<(), &'static str>> + 'static,
+) {
+    let generation = shared.borrow().generation;
+    wasm_bindgen_futures::spawn_local(async move {
+        if let Err(what) = steps.await {
+            shared
+                .borrow_mut()
+                .negotiation_failed(generation, peer, what);
+        }
+    });
+}
+
+/// Set `sdp` as this side's description.
+#[allow(clippy::future_not_send)] // one thread, as `fetch_hosted_ice`
+async fn describe_ourselves(
+    pc: &RtcPeerConnection,
+    kind: RtcSdpType,
+    sdp: &str,
+) -> Result<(), &'static str> {
+    let desc = RtcSessionDescriptionInit::new(kind);
+    desc.set_sdp(sdp);
+    let set = JsFuture::from(pc.set_local_description(&desc)).await;
+    set.map(|_| ())
+        .map_err(|_| "this browser does not take its own description")
+}
+
+/// Set the other side's description, and add the candidates that came before it.
+#[allow(clippy::future_not_send)] // one thread, as `fetch_hosted_ice`
+async fn describe_peer(
+    pc: &RtcPeerConnection,
+    shared: &Rc<RefCell<Shared>>,
+    generation: u64,
+    peer: u8,
+    kind: RtcSdpType,
+    sdp: &str,
+) -> Result<(), &'static str> {
+    let desc = RtcSessionDescriptionInit::new(kind);
+    desc.set_sdp(sdp);
+    let set = JsFuture::from(pc.set_remote_description(&desc)).await;
+    set.map_err(|_| "this browser does not take the other one's description")?;
+    let early = {
+        let mut s = shared.borrow_mut();
+        if s.generation != generation {
+            return Ok(());
+        }
+        if let Some(leg) = s.legs.get_mut(&peer) {
+            leg.described = true;
+        }
+        s.early.remove(&peer).unwrap_or_default()
+    };
+    for candidate in &early {
+        add_ice_candidate(pc, candidate);
+    }
+    Ok(())
 }
 
 /// Lower slot: `createOffer` -> `setLocalDescription` -> send the offer SDP to
 /// `peer` (with `{ from: our_slot, to: peer }` routing).
-fn spawn_offer(pc: RtcPeerConnection, ws: WebSocket, our_slot: u8, peer: u8) {
-    wasm_bindgen_futures::spawn_local(async move {
-        let Ok(offer) = JsFuture::from(pc.create_offer()).await else {
-            return;
+fn spawn_offer(pc: RtcPeerConnection, ws: WebSocket, shared: Rc<RefCell<Shared>>, peer: u8) {
+    let from = shared.borrow().slot;
+    negotiate(shared, peer, async move {
+        let offer = JsFuture::from(pc.create_offer()).await;
+        let sdp = sdp_of(&offer.map_err(|_| "this browser makes no offer")?);
+        describe_ourselves(&pc, RtcSdpType::Offer, &sdp).await?;
+        let offer = SignalMessage::Offer {
+            from,
+            to: peer,
+            sdp,
         };
-        let sdp = sdp_of(&offer);
-        let desc = RtcSessionDescriptionInit::new(RtcSdpType::Offer);
-        desc.set_sdp(&sdp);
-        if JsFuture::from(pc.set_local_description(&desc))
-            .await
-            .is_err()
-        {
-            return;
-        }
-        let _ = ws.send_with_str(
-            &SignalMessage::Offer {
-                from: our_slot,
-                to: peer,
-                sdp,
-            }
-            .to_json(),
-        );
+        // A socket that is closed says so itself.
+        let _ = ws.send_with_str(&offer.to_json());
+        Ok(())
     });
 }
 
 /// Higher slot: on an inbound offer from `peer`, `setRemoteDescription` ->
 /// `createAnswer` -> `setLocalDescription` -> send the answer SDP back.
-fn spawn_answer(pc: RtcPeerConnection, ws: WebSocket, our_slot: u8, peer: u8, offer_sdp: String) {
-    wasm_bindgen_futures::spawn_local(async move {
-        let remote = RtcSessionDescriptionInit::new(RtcSdpType::Offer);
-        remote.set_sdp(&offer_sdp);
-        if JsFuture::from(pc.set_remote_description(&remote))
-            .await
-            .is_err()
-        {
-            return;
-        }
-        let Ok(answer) = JsFuture::from(pc.create_answer()).await else {
-            return;
+fn spawn_answer(
+    pc: RtcPeerConnection,
+    ws: WebSocket,
+    shared: Rc<RefCell<Shared>>,
+    peer: u8,
+    offer_sdp: String,
+) {
+    let (from, generation) = {
+        let s = shared.borrow();
+        (s.slot, s.generation)
+    };
+    let of = Rc::clone(&shared);
+    negotiate(shared, peer, async move {
+        let offer = RtcSdpType::Offer;
+        describe_peer(&pc, &of, generation, peer, offer, &offer_sdp).await?;
+        let answer = JsFuture::from(pc.create_answer()).await;
+        let sdp = sdp_of(&answer.map_err(|_| "this browser makes no answer")?);
+        describe_ourselves(&pc, RtcSdpType::Answer, &sdp).await?;
+        let answer = SignalMessage::Answer {
+            from,
+            to: peer,
+            sdp,
         };
-        let sdp = sdp_of(&answer);
-        let desc = RtcSessionDescriptionInit::new(RtcSdpType::Answer);
-        desc.set_sdp(&sdp);
-        if JsFuture::from(pc.set_local_description(&desc))
-            .await
-            .is_err()
-        {
-            return;
-        }
-        let _ = ws.send_with_str(
-            &SignalMessage::Answer {
-                from: our_slot,
-                to: peer,
-                sdp,
-            }
-            .to_json(),
-        );
+        let _ = ws.send_with_str(&answer.to_json());
+        Ok(())
     });
 }
 
 /// Lower slot: on the inbound answer, `setRemoteDescription`.
-fn spawn_set_remote_answer(pc: RtcPeerConnection, answer_sdp: String) {
-    wasm_bindgen_futures::spawn_local(async move {
-        let remote = RtcSessionDescriptionInit::new(RtcSdpType::Answer);
-        remote.set_sdp(&answer_sdp);
-        let _ = JsFuture::from(pc.set_remote_description(&remote)).await;
+fn spawn_set_remote_answer(
+    pc: RtcPeerConnection,
+    shared: &Rc<RefCell<Shared>>,
+    generation: u64,
+    peer: u8,
+    answer_sdp: String,
+) {
+    let of = Rc::clone(shared);
+    negotiate(Rc::clone(shared), peer, async move {
+        let answer = RtcSdpType::Answer;
+        describe_peer(&pc, &of, generation, peer, answer, &answer_sdp).await
     });
 }
 
-/// Feed one trickled ICE candidate to the peer connection.
-fn add_ice_candidate(pc: &RtcPeerConnection, candidate: &str, sdp_mid: &str, m_line: u32) {
-    let init = RtcIceCandidateInit::new(candidate);
-    if !sdp_mid.is_empty() {
-        init.set_sdp_mid(Some(sdp_mid));
+/// Feed one trickled ICE candidate to the peer connection. One that the browser does not
+/// take is no end: it is one way of several, and that none is left says the connection.
+fn add_ice_candidate(pc: &RtcPeerConnection, one: &Candidate) {
+    let init = RtcIceCandidateInit::new(&one.text);
+    if !one.sdp_mid.is_empty() {
+        init.set_sdp_mid(Some(&one.sdp_mid));
     }
-    init.set_sdp_m_line_index(Some(u16::try_from(m_line).unwrap_or(0)));
-    if let Ok(cand) = RtcIceCandidate::new(&init) {
-        let promise = pc.add_ice_candidate_with_opt_rtc_ice_candidate(Some(&cand));
-        wasm_bindgen_futures::spawn_local(async move {
-            let _ = JsFuture::from(promise).await;
-        });
-    }
+    init.set_sdp_m_line_index(Some(u16::try_from(one.m_line).unwrap_or(0)));
+    let Ok(cand) = RtcIceCandidate::new(&init) else {
+        log("browser netplay: a candidate that is none");
+        return;
+    };
+    let promise = pc.add_ice_candidate_with_opt_rtc_ice_candidate(Some(&cand));
+    wasm_bindgen_futures::spawn_local(async move {
+        if JsFuture::from(promise).await.is_err() {
+            log("browser netplay: the browser did not take a candidate");
+        }
+    });
 }
 
 /// Pull the `sdp` string out of an `RtcSessionDescription`-shaped `JsValue`.

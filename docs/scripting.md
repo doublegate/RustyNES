@@ -51,8 +51,8 @@ What the piccolo backend supports vs. not:
 | `memory:peek` / `peek_ppu` / `read_chr` / `read_palette` / `read_oam` / `read_range` | yes (snapshot) *(v2.1.10)* | yes (live) |
 | `memory:poke` | yes — gated + **deferred** *(v2.1.10)* | yes — gated, live |
 | `emu.write` | yes — gated + **deferred** (applied after the frame's callbacks; the snapshot is updated so a same-frame read sees it) | yes — gated, live |
-| `emu.pause` / `saveState` / `loadState` | queued | applied |
-| `emu.setInput` | queued + gated (not yet applied on wasm) | applied |
+| `emu.pause` / `saveState` / `loadState` | applied *(v3.8.4; dropped before)*; a state is loaded when the browser has read it | applied |
+| `emu.setInput` | applied, gated *(v3.8.4; dropped before)* | applied |
 | `emu.onExec` / `onRead` / `onWrite` | **no-op** (native-only) | yes |
 | `emu.onNmi` / `onIrq` | **no-op** (native-only) | yes |
 | `emu.addEventCallback` (`reset` / `spriteZeroHit` / `codeBreak` / `startFrame` / …) | **no-op** (registers cleanly, never fires; native-only) | yes |

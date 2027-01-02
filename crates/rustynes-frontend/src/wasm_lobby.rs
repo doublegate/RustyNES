@@ -68,6 +68,8 @@ pub struct WasmLobbyState {
     phase: BrowserNetplayPhase,
     /// Latest status message pushed by the `App`.
     message: String,
+    /// v3.8.4 — the place (from 0) and the number of players that the session runs with.
+    seat: Option<(u8, u8)>,
     /// v3.8.0 — a connection or session has the console. Not so once a connection
     /// has failed and the game runs on; its error is still shown.
     pub session: bool,
@@ -85,6 +87,7 @@ impl Default for WasmLobbyState {
             request: None,
             phase: BrowserNetplayPhase::Idle,
             message: String::new(),
+            seat: None,
             session: false,
         }
     }
@@ -102,6 +105,11 @@ impl WasmLobbyState {
     pub fn set_status(&mut self, phase: BrowserNetplayPhase, message: String) {
         self.phase = phase;
         self.message = message;
+    }
+
+    /// v3.8.4 — where the player sits in the session, which the server decided.
+    pub fn set_seat(&mut self, seat: Option<(u8, u8)>) {
+        self.seat = seat;
     }
 
     /// Seed the editable fields from config once (signaling URL + player count).
@@ -161,15 +169,16 @@ fn body(ui: &mut egui::Ui, state: &mut WasmLobbyState, config: &mut crate::confi
             }
         }
         InGame => {
-            let role = if state.host {
-                crate::t!(LobbyRoleHost)
-            } else {
-                crate::t!(LobbyRoleJoiner)
-            };
+            // Not what this window asked for: the server gives the places, and the room has
+            // the size that its first player chose (v3.8.4).
+            let (slot, players) = state.seat.unwrap_or((0, state.num_players));
             ui.colored_label(
                 egui::Color32::from_rgb(0x40, 0xC0, 0x40),
-                crate::tf!(LobbyInGame, state.num_players, role),
+                crate::tf!(LobbyInGame, players, format!("P{}", slot + 1)),
             );
+            if !state.message.is_empty() {
+                ui.label(egui::RichText::new(&state.message).weak());
+            }
         }
         Error => {
             ui.colored_label(

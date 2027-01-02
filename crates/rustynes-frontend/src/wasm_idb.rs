@@ -50,6 +50,8 @@
 // `future_not_send` rather than fake-`Send` the JS handles.
 #![allow(clippy::doc_markdown, clippy::future_not_send)]
 
+use std::rc::Rc;
+
 use crate::ui_shell::StatusMessage;
 use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::*;
@@ -61,7 +63,8 @@ use web_sys::{
 use crate::save_state::hex_sha256;
 use crate::wasm_io::log;
 use crate::web_battery::Home;
-use crate::web_store::{Indexed, Local, Place, Session, StoreError, pick};
+use crate::web_keep::{Found, InLine, Keeper, NoDb, Over, Stores};
+use crate::web_store::{Session, StoreError};
 
 /// IndexedDB database name.
 const DB_NAME: &str = "rustynes";
@@ -171,20 +174,14 @@ impl Drop for Db {
     }
 }
 
-/// Why there is no connection to IndexedDB.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum NoDb {
-    /// This page has no IndexedDB at all.
-    Absent,
-    /// It has, and it did not open.
-    NotOpened,
-}
-
 /// Open (and, on first use / version bump, create the object store of) the
 /// `rustynes` IndexedDB database.
 async fn open_db() -> Result<Db, NoDb> {
-    let factory = web_sys::window()
-        .and_then(|w| w.indexed_db().ok().flatten())
+    let window = web_sys::window().ok_or(NoDb::Absent)?;
+    // A browser that throws here has one, and does not let this page use it now (v3.8.4).
+    let factory = window
+        .indexed_db()
+        .map_err(|_| NoDb::NotOpened)?
         .ok_or(NoDb::Absent)?;
     let open_req: IdbOpenDbRequest = factory
         .open_with_u32(DB_NAME, DB_VERSION)
@@ -251,18 +248,6 @@ async fn stored_bytes(store: &IdbObjectStore, key: &str) -> Result<Option<Vec<u8
         .map_err(|_| StoreError::Unusable("not a byte array".into()))
 }
 
-/// What a write may take the place of.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Over {
-    /// Whatever is there.
-    Anything,
-    /// Nothing: a record that is there already stays, and that is an error.
-    Nothing,
-    /// Nothing, or a record as long as the new one. Another one stays, and that is an error:
-    /// it is damaged, or not what it is taken for (the Datach's memory, v3.8.3).
-    SameLength,
-}
-
 /// Store raw bytes under each key (no base64: IndexedDB is binary-safe), all of them in one
 /// transaction: all are stored or none, and what [`Over`] asks is asked in it.
 ///
@@ -304,90 +289,154 @@ async fn write_record(db: &Db, key: &str, bytes: &[u8], over: Over) -> Result<()
     write_records(db, &[(key, bytes, over)]).await
 }
 
-/// What IndexedDB says of `key`, and the connection if there is one.
-async fn read_indexed(key: &str) -> Result<(Indexed, Option<Db>), StoreError> {
-    match open_db().await {
-        Ok(db) => Ok((Indexed::Read(read_record(&db, key).await?), Some(db))),
-        Err(NoDb::Absent) => Ok((Indexed::Absent, None)),
-        Err(NoDb::NotOpened) => Ok((Indexed::NotOpened, None)),
+/// `bytes` as the browser's stores take them, for [`Keeper`].
+struct Browser;
+
+impl Stores for Browser {
+    type Db = Db;
+
+    async fn open(&self) -> Result<Db, NoDb> {
+        open_db().await
     }
+
+    async fn read_both(
+        &self,
+        db: &Db,
+        key: &str,
+        other: &str,
+    ) -> Result<(Option<Vec<u8>>, Option<Vec<u8>>), StoreError> {
+        let (_tx, store) = begin(db, IdbTransactionMode::Readonly)?;
+        let first = stored_bytes(&store, key).await?;
+        Ok((first, stored_bytes(&store, other).await?))
+    }
+
+    async fn amend(
+        &self,
+        db: &Db,
+        key: &str,
+        change: impl FnOnce(Option<Vec<u8>>) -> Vec<u8>,
+    ) -> Result<Vec<u8>, String> {
+        let (tx, store) = begin(db, IdbTransactionMode::Readwrite)?;
+        // Nothing but requests of `store` may be waited for here: the browser ends a
+        // transaction that has none.
+        let last = stored_bytes(&store, key)
+            .await
+            .map_err(|why| why.to_string())?;
+        let new = change(last);
+        let value = js_sys::Uint8Array::from(new.as_slice());
+        store
+            .put_with_key(value.as_ref(), &JsValue::from_str(key))
+            .map_err(|_| "IndexedDB write failed")?;
+        committed(&tx).await?;
+        Ok(new)
+    }
+
+    async fn read(&self, db: &Db, key: &str) -> Result<Option<Vec<u8>>, StoreError> {
+        read_record(db, key).await
+    }
+
+    async fn write(&self, db: &Db, key: &str, bytes: &[u8], over: Over) -> Result<(), String> {
+        write_record(db, key, bytes, over).await
+    }
+
+    fn has_local(&self) -> bool {
+        crate::wasm_io::has_local_storage()
+    }
+
+    fn local_text(&self, key: &str) -> Result<Option<String>, StoreError> {
+        crate::wasm_io::local_text(key)
+    }
+
+    fn local_put(&self, key: &str, text: &str) -> Result<(), String> {
+        crate::wasm_io::local_put(key, text)
+    }
+
+    fn local_remove(&self, key: &str) -> bool {
+        crate::wasm_io::local_remove(key)
+    }
+
+    fn encode(&self, bytes: &[u8]) -> Option<String> {
+        // `btoa` that is not there gives "". Storing that would report success and be a
+        // record of nothing (CodeRabbit on #577).
+        Some(crate::wasm_io::base64_encode(bytes)).filter(|s| bytes.is_empty() || !s.is_empty())
+    }
+
+    fn decode(&self, text: &str) -> Option<Vec<u8>> {
+        crate::wasm_io::base64_decode(text)
+    }
+
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // positive, below 2^53
+    fn number(&self) -> u64 {
+        1 + (js_sys::Math::random() * 9e15) as u64
+    }
+
+    fn log(&self, what: &str) {
+        log(what);
+    }
+
+    fn tell(&self, what: String) {
+        push_battery_notice(what);
+    }
+}
+
+thread_local! {
+    /// What this page knows of its saves, and every step it takes with them.
+    static KEEPER: Rc<Keeper<Browser>> = Rc::new(Keeper::new(Browser));
+}
+
+/// The same, to be held while the browser works.
+fn keeper() -> Rc<Keeper<Browser>> {
+    KEEPER.with(Rc::clone)
 }
 
 /// Persist `blob` to the IDB slot keyed by the ROM SHA-256 + `slot`.
 ///
 /// Async: logs any browser failure. Callers drive this from a gesture
-/// handler via `spawn_local`.
+/// handler via `spawn_local`. Its turn with this slot is taken at the call, so a state that is
+/// saved or loaded after it comes after it.
 ///
 /// # Errors
 ///
 /// v2.9.9 (NF-19): a short reason when the state was NOT stored, so the
 /// caller can show it (the outcome used to reach the browser console only).
-pub async fn put_state(rom_sha256: [u8; 32], slot: u8, blob: Vec<u8>) -> Result<(), String> {
-    let local_key = crate::wasm_io::save_state_key(&rom_sha256, slot);
-    let Ok(db) = open_db().await else {
-        log("save state: IndexedDB unavailable, so localStorage takes it");
-        // The player has just chosen this state for this slot, so it is newer than
-        // whatever IndexedDB has there (`web_store`, rule 2).
-        return crate::wasm_io::local_write(&local_key, &blob, true)
-            .map_err(|why| format!("browser storage unavailable or full ({why})"));
-    };
-    if let Err(why) = write_record(&db, &idb_key(&rom_sha256, slot), &blob, Over::Anything).await {
-        log(&format!("save state: not stored ({why})"));
-        return Err(format!(
-            "the browser did not store it ({why}; is its storage full?)"
-        ));
+pub fn put_state(
+    rom_sha256: [u8; 32],
+    slot: u8,
+    blob: Vec<u8>,
+) -> impl Future<Output = Result<Option<&'static str>, String>> {
+    let (key, local_key) = state_keys(&rom_sha256, slot);
+    let keeper = keeper();
+    let place = keeper.take_place(key.clone());
+    async move {
+        let doubt = keeper.put_state(place, &key, &local_key, &blob).await?;
+        let (slot, size) = (slot + 1, blob.len());
+        log(&format!("state saved to slot {slot} ({size} bytes)"));
+        Ok(doubt)
     }
-    crate::wasm_io::local_remove(&local_key);
-    log(&format!(
-        "state saved to IndexedDB slot {} ({} bytes)",
-        slot + 1,
-        blob.len()
-    ));
-    Ok(())
 }
 
-/// Read a save-state blob back: `Ok(None)` when the slot is empty.
-///
-/// An old copy in `localStorage` fills an empty IndexedDB slot and is moved there;
-/// it never replaces a state that is in it (`web_store`). Until v3.8.3 a FAILED
-/// read counted as an empty slot, so the old copy was loaded and then written over
-/// the state that had not been read.
+/// The keys of a slot in the two stores.
+fn state_keys(rom_sha256: &[u8; 32], slot: u8) -> (String, String) {
+    (
+        idb_key(rom_sha256, slot),
+        crate::wasm_io::save_state_key(rom_sha256, slot),
+    )
+}
+
+/// Read a save-state blob back ([`Keeper::get_state`]): `Ok(None)` when the slot is empty.
+/// As in [`put_state`], its turn is taken at the call.
 ///
 /// # Errors
 ///
 /// The slot could not be read, or holds something else than a state.
-pub async fn get_state(rom_sha256: [u8; 32], slot: u8) -> Result<Option<Vec<u8>>, String> {
-    let key = idb_key(&rom_sha256, slot);
-    let local_key = crate::wasm_io::save_state_key(&rom_sha256, slot);
-    let (indexed, db) = read_indexed(&key).await.map_err(|e| e.to_string())?;
-    let indexed = indexed
-        .with_a_store(crate::wasm_io::has_local_storage())
-        .map_err(|e| e.to_string())?;
-    let empty = indexed == Indexed::Read(None);
-    let (bytes, session) =
-        pick(indexed, crate::wasm_io::local_read(&local_key)).map_err(|e| e.to_string())?;
-    let Some(bytes) = bytes else {
-        return if session.missed() {
-            Err("the browser's storage did not open".into())
-        } else {
-            Ok(None)
-        };
-    };
-    // `only_new`: the player may have saved to the slot since it was read.
-    if let Some(db) = db
-        && empty
-        && write_record(&db, &key, &bytes, Over::Nothing).await.is_ok()
-    {
-        log(&format!(
-            "slot {} moved from localStorage to IndexedDB",
-            slot + 1
-        ));
-        // Unless the player has saved meanwhile and that went to `localStorage`.
-        if matches!(crate::wasm_io::local_read(&local_key), Ok(Some(l)) if l.bytes == bytes) {
-            crate::wasm_io::local_remove(&local_key);
-        }
-    }
-    Ok(Some(bytes))
+pub fn get_state(
+    rom_sha256: [u8; 32],
+    slot: u8,
+) -> impl Future<Output = Result<Option<Vec<u8>>, String>> {
+    let (key, local_key) = state_keys(&rom_sha256, slot);
+    let keeper = keeper();
+    let place = keeper.take_place(key.clone());
+    async move { keeper.get_state(place, &key, &local_key).await }
 }
 
 /// One slot's metadata for the wasm Save-States manager grid: whether the
@@ -409,33 +458,19 @@ pub struct SlotMeta {
 /// Returns a `Vec` of length `slots` (slot 0..slots). Reads only: nothing is moved
 /// between the stores.
 pub async fn scan_slots(rom_sha256: [u8; 32], slots: u8) -> Vec<SlotMeta> {
-    let mut out = Vec::with_capacity(slots as usize);
-    let db = open_db().await;
-    for slot in 0..slots {
-        let indexed = match &db {
-            Ok(db) => read_record(db, &idb_key(&rom_sha256, slot))
-                .await
-                .map(Indexed::Read),
-            Err(NoDb::Absent) => Ok(Indexed::Absent),
-            Err(NoDb::NotOpened) => Ok(Indexed::NotOpened),
-        };
-        let local = crate::wasm_io::local_read(&crate::wasm_io::save_state_key(&rom_sha256, slot));
-        let found = indexed
-            .and_then(|indexed| indexed.with_a_store(crate::wasm_io::has_local_storage()))
-            .and_then(|indexed| pick(indexed, local));
-        let unread = match &found {
-            Ok((bytes, session)) => bytes.is_none() && session.missed(),
-            Err(_) => true,
-        };
-        let blob = found.ok().and_then(|(bytes, _)| bytes);
-        out.push(SlotMeta {
+    let keys: Vec<_> = (0..slots).map(|n| state_keys(&rom_sha256, n)).collect();
+    let found = keeper().scan_states(&keys).await;
+    let meta = |found: Result<Option<Vec<u8>>, StoreError>| {
+        let unread = found.is_err();
+        let blob = found.ok().flatten();
+        SlotMeta {
             unread,
             occupied: blob.is_some(),
             thumbnail: blob
                 .and_then(|bytes| rustynes_core::Nes::extract_thumbnail(&bytes).ok().flatten()),
-        });
-    }
-    out
+        }
+    };
+    found.into_iter().map(meta).collect()
 }
 
 // ---------------------------------------------------------------------------
@@ -443,10 +478,9 @@ pub async fn scan_slots(rom_sha256: [u8; 32], slots: u8) -> Vec<SlotMeta> {
 //
 // The decisions (which cartridge persists, when a write is due, whether a
 // stored record is usable, what a finished write means) are in
-// `crate::web_battery`, where they are tested natively. These functions only
-// move bytes between that state machine and the browser, and have no headless
-// test: IndexedDB exists only in a browser. The manual check is in the v2.9.7
-// notes.
+// `crate::web_battery`, and what a read or a write does step by step in
+// `crate::web_keep`; both are tested natively. These functions only move bytes
+// (`tests/web/test_saves.py` runs them in two browsers).
 //
 // The record lives in the existing `save-states` store under the key
 // `"<sha>:battery"` rather than in a store of its own, so the database stays
@@ -455,153 +489,29 @@ pub async fn scan_slots(rom_sha256: [u8; 32], slots: u8) -> Vec<SlotMeta> {
 // `crate::web_battery::battery_key` records the reasoning in full.
 // ---------------------------------------------------------------------------
 
-thread_local! {
-    /// What each game of this page knows about the two stores, from its read on
-    /// ([`Session`]). By game, because a write can be tried again after the next
-    /// game has been loaded.
-    static SESSIONS: core::cell::RefCell<std::collections::HashMap<Home, Session>> =
-        core::cell::RefCell::default();
+/// A place in the line of `home`'s record, for [`get_battery`]. Take it where the load begins.
+#[must_use]
+pub fn battery_place(home: Home) -> InLine {
+    keeper().take_place(home.key())
 }
 
-/// Read a ROM's battery record: `Ok(Some(bytes))` when one is stored,
-/// `Ok(None)` when none is, `Err` when the store could not be read.
-///
-/// The distinction between "none" and "could not be read" is the point: a
-/// failed read that looked like "no save" would arm the session from power-on
-/// RAM, and its first write would replace the player's save with it.
-///
-/// Where IndexedDB does not open, the `localStorage` fallback (base64 under
-/// `rustynes-battery-<hex>`) is used for reads and writes alike, as the
-/// save-state slots do, and for the rest of this session: `crate::web_store`.
-///
-/// `goes_on`: the game does not begin from this record but from what an earlier session of
-/// this page left in memory (`WebBattery::goes_on`).
-///
-/// `longer`: how long this game's record was in an earlier version (`Nes::longer_save_len`).
-/// One of that length is copied before the game gets it, since the next write is shorter.
-///
-/// What the read found out about the two stores comes with it and is not this game's
-/// session yet: another read of the same record may have been faster, and the game then goes on
-/// from that one. [`begin_session`] makes it so once the game has accepted the read.
+/// Read a battery record ([`Keeper::get_battery`]).
 ///
 /// # Errors
 ///
-/// The IndexedDB request failed, or a record is there that is no byte array or no
-/// valid base64.
+/// The store could not be read, or what it holds is no save.
 pub async fn get_battery(
+    place: InLine,
     home: Home,
-    goes_on: bool,
+    held: Option<&[u8]>,
     longer: Option<usize>,
-) -> Result<(Option<Vec<u8>>, Session), StoreError> {
-    let (indexed, db) = read_indexed(&home.key()).await?;
-    let indexed = indexed.with_a_store(crate::wasm_io::has_local_storage())?;
-    let has_record = matches!(indexed, Indexed::Read(Some(_)));
-    let local = crate::wasm_io::local_read(&home.local_key());
-    if has_record && matches!(&local, Ok(Some(l)) if !l.newer) {
-        log("battery save: localStorage holds another save of this game; it is left there");
-    }
-    let (bytes, session) = pick(indexed, local)?;
-    if let Some(own) = bytes.as_deref().filter(|own| Some(own.len()) == longer) {
-        keep_longer(db.as_ref(), home, own).await.map_err(|why| {
-            StoreError::Unusable(format!(
-                "it is of an earlier version and no copy of it: {why}"
-            ))
-        })?;
-    }
-    let earlier = SESSIONS.with(|s| s.borrow().get(&home).copied().filter(|_| goes_on));
-    Ok((bytes, session.going_on_from(earlier)))
-}
-
-/// Keep a copy of `own`, the record of `home`, unless there is one already. In
-/// `localStorage` only for a browser without the other store.
-async fn keep_longer(db: Option<&Db>, home: Home, own: &[u8]) -> Result<(), String> {
-    use crate::web_battery::longer_key;
-    use rustynes_core::save_copy::{COPIES, Copy, place_for};
-    let mut names = Vec::new();
-    for n in 0..COPIES {
-        let held = match db {
-            Some(db) => read_record(db, &longer_key(&home.key(), n)).await,
-            None => crate::wasm_io::local_read(&longer_key(&home.local_key(), n))
-                .map(|held| held.map(|held| held.bytes)),
-        };
-        names.push(match held {
-            Ok(None) => Copy::Free,
-            Ok(Some(bytes)) => Copy::Of(bytes),
-            // Not to be written over; another name may be free.
-            Err(_) => Copy::Unknown,
-        });
-    }
-    let Some(n) = place_for(own, names)? else {
-        return Ok(());
-    };
-    match db {
-        // Another page may have taken the name since: that is an error, and nothing is lost.
-        Some(db) => write_record(db, &longer_key(&home.key(), n), own, Over::Nothing).await,
-        None => crate::wasm_io::local_write(&longer_key(&home.local_key(), n), own, false),
-    }
+) -> Result<Found, StoreError> {
+    keeper().get_battery(place, home, held, longer).await
 }
 
 /// The game goes on from the read of `home` that `session` came with.
 pub fn begin_session(home: Home, session: Session) {
-    SESSIONS.with(|s| s.borrow_mut().insert(home, session));
-    // Said once a game: the Datach's memory has a session beside its own.
-    if session.missed() && matches!(home, Home::Game(_)) {
-        push_battery_notice(
-            "The browser's save store did not open: this session saves in its other store".into(),
-        );
-    }
-}
-
-/// Store one battery write. Returns whether the browser accepted it.
-///
-/// Where to is `crate::web_store`'s decision. The outcome is
-/// reported back to `crate::web_battery::WebBattery::written`, which moves the
-/// baseline only on success, so a rejected write (a full quota) is retried at
-/// the next comparison.
-pub async fn put_battery(write: &crate::web_battery::WebBatteryWrite) -> bool {
-    let home = write.home();
-    let Some(session) = SESSIONS.with(|s| s.borrow().get(&home).copied()) else {
-        log("battery save: the store was never read for this game, so nothing is written");
-        return false;
-    };
-    let db = open_db().await;
-    let place = session.place(db.is_ok());
-    let local_key = home.local_key();
-    let over = match home {
-        Home::Game(_) => Over::Anything,
-        // Also one that was damaged after the game began (v3.8.3).
-        Home::MainUnit => Over::SameLength,
-    };
-    let stored = match (place, &db) {
-        (Place::Indexed { retire_local }, Ok(db)) => {
-            let stored = write_record(db, &home.key(), write.bytes(), over).await;
-            if stored.is_ok() && retire_local {
-                crate::wasm_io::local_remove(&local_key);
-            }
-            stored
-        }
-        (Place::Local { newer }, _) => {
-            // Nothing waits here, so nothing comes between.
-            let fits =
-                |held: Option<Local>| held.is_none_or(|h| h.bytes.len() == write.bytes().len());
-            if over == Over::Anything || crate::wasm_io::local_read(&local_key).is_ok_and(fits) {
-                crate::wasm_io::local_write(&local_key, write.bytes(), newer)
-            } else {
-                Err("the record in localStorage is damaged and is not replaced".into())
-            }
-        }
-        (Place::Indexed { .. }, Err(_)) => Err("IndexedDB did not open".into()),
-    };
-    if let Err(why) = stored {
-        log(&format!("battery save: not stored ({why})"));
-        return false;
-    }
-    SESSIONS.with(|s| {
-        if let Some(session) = s.borrow_mut().get_mut(&home) {
-            session.stored(place);
-        }
-    });
-    true
+    keeper().begin_session(home, session);
 }
 
 thread_local! {
@@ -630,8 +540,10 @@ thread_local! {
 /// [`take_battery_completions`]. The bytes are already a copy, so the caller
 /// may keep running the console.
 pub fn spawn_battery_write(write: crate::web_battery::WebBatteryWrite) {
+    let keeper = keeper();
+    let place = keeper.take_place(write.home().key());
     wasm_bindgen_futures::spawn_local(async move {
-        let ok = put_battery(&write).await;
+        let ok = keeper.put_battery(place, &write).await;
         BATTERY_DONE.with(|q| q.borrow_mut().push((write, ok)));
     });
 }
@@ -658,8 +570,9 @@ pub struct LoadedState {
 /// while the browser reads, and whether a state may be loaded is the frontend's
 /// question, asked where it is loaded (v3.8.3).
 pub fn spawn_state_read(sha: [u8; 32], slot: u8) {
+    let state = get_state(sha, slot);
     wasm_bindgen_futures::spawn_local(async move {
-        let found = get_state(sha, slot).await;
+        let found = state.await;
         LOADED.with(|q| q.borrow_mut().push(LoadedState { sha, slot, found }));
     });
 }

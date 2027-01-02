@@ -139,6 +139,10 @@ pub fn start() -> Result<(), JsValue> {
     install_movie_loader(&document);
     // v3.5.0 (`FE-05`) — drag-and-drop a ROM or a movie anywhere on the page.
     install_drop_loader(&document);
+    // v3.8.4 — as the full page does since v3.8.3: sound that the browser has stopped starts
+    // again at the next click or key.
+    wasm_audio::resume_on_gestures(&document);
+    release_keys_when_left(&window, &document);
     start_raf_loop(&canvas)?;
 
     log("RustyNES wasm32 — armed. Load a .nes ROM (or a .zip holding one) to begin.");
@@ -148,6 +152,7 @@ pub fn start() -> Result<(), JsValue> {
 /// Wire the `<input type="file">` change handler: on ROM selection,
 /// read the bytes via `FileReader` and instantiate the `Nes`.
 fn install_rom_loader(rom_input: &HtmlInputElement) {
+    start_with_no_file(rom_input);
     let on_change = Closure::<dyn FnMut(Event)>::new(move |ev: Event| {
         let Some(input) = ev
             .target()
@@ -462,13 +467,40 @@ fn install_keyboard_handlers(document: &web_sys::Document) {
     on_keyup.forget();
 }
 
+/// The page is left with a key held: its release goes to somebody else (v3.8.4). The button
+/// stayed down until it was pressed again.
+fn release_keys_when_left(window: &web_sys::Window, document: &web_sys::Document) {
+    let on_leave = Closure::<dyn FnMut(Event)>::new(move |_: Event| {
+        EMU.with(|emu| emu.borrow_mut().buttons = Buttons::empty());
+    });
+    let handler = on_leave.as_ref().unchecked_ref();
+    let _ = window.add_event_listener_with_callback("blur", handler);
+    let _ = document.add_event_listener_with_callback("visibilitychange", handler);
+    on_leave.forget();
+}
+
+/// Choosing the same file again is a choice too (v3.8.4): a picker says nothing when what is
+/// picked is what it had, so it starts with nothing.
+fn start_with_no_file(input: &HtmlInputElement) {
+    let on_click = Closure::<dyn FnMut(Event)>::new(move |ev: Event| {
+        if let Some(input) = ev
+            .target()
+            .and_then(|t| t.dyn_into::<HtmlInputElement>().ok())
+        {
+            input.set_value("");
+        }
+    });
+    let _ = input.add_event_listener_with_callback("click", on_click.as_ref().unchecked_ref());
+    on_click.forget();
+}
+
 /// Start the `requestAnimationFrame` run loop. Each tick: if a ROM is
 /// loaded, push the current buttons, run one NES frame, and blit the
 /// RGBA8 framebuffer to the canvas via `put_image_data`.
 ///
-/// `requestAnimationFrame` runs at the display refresh rate (~60 Hz),
-/// which matches NTSC closely enough for an MVP. Sprint 1.4 will add
-/// proper frame pacing decoupled from the display rate.
+/// The callback comes at the display's rate, and the console's frames by the clock
+/// (`canvas_dual::FramePace`, v3.8.4): until then one ran for each callback, so a 120 Hz
+/// display played at twice the speed and PAL games ran a fifth too fast.
 fn start_raf_loop(canvas: &HtmlCanvasElement) -> Result<(), JsValue> {
     let ctx: CanvasRenderingContext2d = canvas
         .get_context("2d")?
@@ -481,103 +513,119 @@ fn start_raf_loop(canvas: &HtmlCanvasElement) -> Result<(), JsValue> {
     let f = Rc::new(RefCell::new(None::<Closure<dyn FnMut()>>));
     let g = f.clone();
 
+    let mut pace = crate::canvas_dual::FramePace::default();
     *g.borrow_mut() = Some(Closure::<dyn FnMut()>::new(move || {
-        EMU.with(|emu| {
-            let mut emu = emu.borrow_mut();
-            // Reborrow as `&mut Emu` so the movie + nes fields can be borrowed
-            // disjointly below (a `RefMut` deref alone won't split-borrow).
-            let emu = &mut *emu;
-            // v1.2.0 Workstream F1/F2 — fold the on-screen touch overlay into
-            // this frame's input at the SAME point the keyboard mask is applied
-            // (the canvas embed's single latch site, just before `run_frame`).
-            // The touch buttons OR into the routed port; the Power Pad mat mask
-            // feeds `set_power_pad` (which self-attaches the mat on port 1) when
-            // the touch UI selected the Power Pad. Nothing-touched =
-            // byte-identical to the keyboard-only path.
-            let touch_buttons = crate::wasm_touch::touch_buttons();
-            let touch_port = crate::wasm_touch::touch_target_port();
-            let power_pad_active = crate::wasm_touch::touch_power_pad_active();
-            let power_pad = crate::wasm_touch::touch_power_pad();
-            // v1.7.0 "Forge" beta.5 Workstream H6 — the browser Gamepad API poll
-            // (Xbox-style → P1), OR'd into the keyboard mask at this single latch
-            // site. Empty when no pad is connected (byte-identical default).
-            let buttons = emu.buttons | crate::wasm_gamepad::gamepad_buttons();
-            // v3.5.0 (`FE-10`) — a Vs. `DualSystem` cabinet: the keyboard and
-            // pad drive P1 (main console port 0), the touch overlay adds to
-            // its chosen port (P3 / P4 reach the sub console), and the two
-            // screens are blitted side by side. No movie hook: TAS is scoped
-            // out of dual mode (ADR 0032), and F6-F8 refuse it.
-            if let Some(dual) = emu.dual.as_mut() {
-                let mut ports = [Buttons::empty(); 4];
-                ports[0] = buttons;
-                if let Some(p) = ports.get_mut(touch_port) {
-                    *p |= touch_buttons;
-                }
-                // Two consoles have pads alone here; a state may have brought more (v3.8.4).
-                dual.hold_devices([DeviceInput::None; 4]);
-                let (img, w, h) = emu.cabinet.step(dual, ports);
-                if let Ok(image) =
-                    ImageData::new_with_u8_clamped_array_and_sh(wasm_bindgen::Clamped(img), w, h)
-                {
-                    let _ = ctx.put_image_data(&image, 0, 0);
-                }
-                wasm_audio::push_samples(&crate::canvas_dual::drain_audio(dual));
-            } else if let Some(nes) = emu.nes.as_mut() {
-                // v3.5.0 — a single Vs. console's coin hold (F10).
-                if emu.coin.tick() {
-                    nes.clear_coin();
-                }
-                // Player 1 is the keyboard-mapped port; the touch overlay can
-                // route its mask to any of ports 0..=3.
-                if touch_port == 0 {
-                    nes.set_buttons(0, buttons | touch_buttons);
-                } else {
-                    nes.set_buttons(0, buttons);
-                    // Ports 1..3 get only the touch contribution (the canvas
-                    // embed maps the keyboard solely to player 1).
-                    nes.set_buttons(touch_port, touch_buttons);
-                }
-                // The devices of live play: this embed has the Power Pad, and whatever else
-                // a state or a movie left goes (v3.8.4). A movie that plays has its own.
-                let mat = if power_pad_active {
-                    DeviceInput::PowerPad(power_pad)
-                } else {
-                    DeviceInput::None
-                };
-                let live = |nes: &mut Nes| nes.hold_devices([DeviceInput::None, mat]);
-                if !emu.movie.is_playing() {
-                    live(nes);
-                }
-                // v1.4.0 E1 — fold in the TAS movie hook at the SAME
-                // single-latch site (after `set_buttons`, before `run_frame`),
-                // exactly as the winit/native produce path does:
-                // - recording: capture the just-latched input for this frame;
-                // - playing: override the latched input with the movie's
-                //   recorded input; `false` => the movie is exhausted, so stop
-                //   playback and hand control back to live input.
-                if !emu.movie.before_frame(nes) {
-                    emu.movie.stop_playback(Some(nes));
-                    log("movie playback finished");
-                    live(nes); // the frame that runs now is the player's
-                }
-                nes.run_frame();
-                // The framebuffer is RGBA8 256x240 — byte-identical
-                // to the canvas ImageData layout. A clamped-array
-                // view + put_image_data is the cheapest blit.
-                let fb = nes.framebuffer();
-                if let Ok(image) = ImageData::new_with_u8_clamped_array_and_sh(
-                    wasm_bindgen::Clamped(fb),
-                    NES_W,
-                    NES_H,
-                ) {
-                    let _ = ctx.put_image_data(&image, 0, 0);
-                }
-                // Drain this frame's APU samples into the shared
-                // Web Audio ring (the ScriptProcessorNode consumes
-                // from the front; excess is dropped on overrun).
-                wasm_audio::push_samples(&nes.drain_audio());
-            }
+        let period = EMU.with(|emu| {
+            let emu = emu.borrow();
+            let single = emu.nes.as_ref().map(Nes::frame_duration);
+            single.or_else(|| emu.dual.as_ref().map(|dual| dual.main().frame_duration()))
         });
+        // Of several at once only the last is seen, so only that is drawn.
+        for later in (0..pace.due(web_time::Instant::now(), period)).rev() {
+            EMU.with(|emu| {
+                let mut emu = emu.borrow_mut();
+                // Reborrow as `&mut Emu` so the movie + nes fields can be borrowed
+                // disjointly below (a `RefMut` deref alone won't split-borrow).
+                let emu = &mut *emu;
+                // v1.2.0 Workstream F1/F2 — fold the on-screen touch overlay into
+                // this frame's input at the SAME point the keyboard mask is applied
+                // (the canvas embed's single latch site, just before `run_frame`).
+                // The touch buttons OR into the routed port; the Power Pad mat mask
+                // feeds `set_power_pad` (which self-attaches the mat on port 1) when
+                // the touch UI selected the Power Pad. Nothing-touched =
+                // byte-identical to the keyboard-only path.
+                let touch_buttons = crate::wasm_touch::touch_buttons();
+                let touch_port = crate::wasm_touch::touch_target_port();
+                let power_pad_active = crate::wasm_touch::touch_power_pad_active();
+                let power_pad = crate::wasm_touch::touch_power_pad();
+                // v1.7.0 "Forge" beta.5 Workstream H6 — the browser Gamepad API poll
+                // (Xbox-style → P1), OR'd into the keyboard mask at this single latch
+                // site. Empty when no pad is connected (byte-identical default).
+                let buttons = emu.buttons | crate::wasm_gamepad::gamepad_buttons();
+                // v3.5.0 (`FE-10`) — a Vs. `DualSystem` cabinet: the keyboard and
+                // pad drive P1 (main console port 0), the touch overlay adds to
+                // its chosen port (P3 / P4 reach the sub console), and the two
+                // screens are blitted side by side. No movie hook: TAS is scoped
+                // out of dual mode (ADR 0032), and F6-F8 refuse it.
+                if let Some(dual) = emu.dual.as_mut() {
+                    let mut ports = [Buttons::empty(); 4];
+                    ports[0] = buttons;
+                    if let Some(p) = ports.get_mut(touch_port) {
+                        *p |= touch_buttons;
+                    }
+                    // Two consoles have pads alone here; a state may have brought more (v3.8.4).
+                    dual.hold_devices([DeviceInput::None; 4]);
+                    let (img, w, h) = emu.cabinet.step(dual, ports);
+                    if later == 0
+                        && let Ok(image) = ImageData::new_with_u8_clamped_array_and_sh(
+                            wasm_bindgen::Clamped(img),
+                            w,
+                            h,
+                        )
+                    {
+                        let _ = ctx.put_image_data(&image, 0, 0);
+                    }
+                    wasm_audio::push_samples(&crate::canvas_dual::drain_audio(dual));
+                } else if let Some(nes) = emu.nes.as_mut() {
+                    // v3.5.0 — a single Vs. console's coin hold (F10).
+                    if emu.coin.tick() {
+                        nes.clear_coin();
+                    }
+                    // Player 1 is the keyboard-mapped port; the touch overlay can
+                    // route its mask to any of ports 0..=3.
+                    if touch_port == 0 {
+                        nes.set_buttons(0, buttons | touch_buttons);
+                    } else {
+                        nes.set_buttons(0, buttons);
+                        // Ports 1..3 get only the touch contribution (the canvas
+                        // embed maps the keyboard solely to player 1).
+                        nes.set_buttons(touch_port, touch_buttons);
+                    }
+                    // The devices of live play: this embed has the Power Pad, and whatever
+                    // else a state or a movie left goes (v3.8.4). A movie that plays has its
+                    // own.
+                    let mat = if power_pad_active {
+                        DeviceInput::PowerPad(power_pad)
+                    } else {
+                        DeviceInput::None
+                    };
+                    let live = |nes: &mut Nes| nes.hold_devices([DeviceInput::None, mat]);
+                    if !emu.movie.is_playing() {
+                        live(nes);
+                    }
+                    // v1.4.0 E1 — fold in the TAS movie hook at the SAME
+                    // single-latch site (after `set_buttons`, before `run_frame`),
+                    // exactly as the winit/native produce path does:
+                    // - recording: capture the just-latched input for this frame;
+                    // - playing: override the latched input with the movie's
+                    //   recorded input; `false` => the movie is exhausted, so stop
+                    //   playback and hand control back to live input.
+                    if !emu.movie.before_frame(nes) {
+                        emu.movie.stop_playback(Some(nes));
+                        log("movie playback finished");
+                        live(nes); // the frame that runs now is the player's
+                    }
+                    nes.run_frame();
+                    // The framebuffer is RGBA8 256x240 — byte-identical
+                    // to the canvas ImageData layout. A clamped-array
+                    // view + put_image_data is the cheapest blit.
+                    let fb = nes.framebuffer();
+                    if later == 0
+                        && let Ok(image) = ImageData::new_with_u8_clamped_array_and_sh(
+                            wasm_bindgen::Clamped(fb),
+                            NES_W,
+                            NES_H,
+                        )
+                    {
+                        let _ = ctx.put_image_data(&image, 0, 0);
+                    }
+                    // Drain this frame's APU samples into the shared
+                    // Web Audio ring (the ScriptProcessorNode consumes
+                    // from the front; excess is dropped on overrun).
+                    wasm_audio::push_samples(&nes.drain_audio());
+                }
+            });
+        }
         request_animation_frame(f.borrow().as_ref().unwrap());
     }));
 
@@ -653,7 +701,11 @@ fn load_state() {
                     return;
                 }
                 match dual.restore(&blob) {
-                    Ok(()) => log("state loaded"),
+                    Ok(()) => {
+                        // What was still to be heard is of before.
+                        wasm_audio::clear_ring();
+                        log("state loaded");
+                    }
                     Err(e) => log(&format!("load state: restore failed: {e:?}")),
                 }
                 return;
@@ -666,7 +718,10 @@ fn load_state() {
                 return;
             }
             match nes.restore(&blob) {
-                Ok(()) => log("state loaded"),
+                Ok(()) => {
+                    wasm_audio::clear_ring();
+                    log("state loaded");
+                }
                 Err(e) => log(&format!("load state: restore failed: {e:?}")),
             }
         });
@@ -819,6 +874,7 @@ fn install_movie_loader(document: &web_sys::Document) {
         }
         el
     };
+    start_with_no_file(&input);
 
     let on_change = Closure::<dyn FnMut(Event)>::new(move |ev: Event| {
         let Some(input) = ev

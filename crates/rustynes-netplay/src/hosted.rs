@@ -158,7 +158,7 @@ pub struct IceServer {
 }
 
 impl IceServer {
-    /// A credential-less server from one URL (the configured STUN list).
+    /// A credential-less server from one URL.
     #[must_use]
     pub fn from_url(url: &str) -> Self {
         Self {
@@ -166,6 +166,41 @@ impl IceServer {
             username: None,
             credential: None,
         }
+    }
+
+    /// A server from one entry of the configured list: the URL, and for a TURN server the
+    /// user and the credential before its host, as `turn:user:credential@host:3478`
+    /// (v3.8.4). A browser takes them beside the URL only, and refuses one that has them
+    /// in it.
+    ///
+    /// The credential ends at the last `@` and the user at the first `:`, so a credential
+    /// may have either. `None` for a relay with an `@` and without a user, a credential or a
+    /// host, and for one written like a web address: a browser makes no connection at all
+    /// with such an entry in its list.
+    #[must_use]
+    pub fn from_entry(entry: &str) -> Option<Self> {
+        let plain = || Some(Self::from_url(entry));
+        let Some((scheme, rest)) = entry.split_once(':') else {
+            return plain();
+        };
+        if !scheme.eq_ignore_ascii_case("turn") && !scheme.eq_ignore_ascii_case("turns") {
+            return plain();
+        }
+        if rest.starts_with('/') {
+            return None;
+        }
+        let Some((user, host)) = rest.rsplit_once('@') else {
+            return plain();
+        };
+        let (user, credential) = user.split_once(':')?;
+        if user.is_empty() || credential.is_empty() || host.is_empty() {
+            return None;
+        }
+        Some(Self {
+            urls: vec![format!("{scheme}:{host}")],
+            username: Some(user.to_string()),
+            credential: Some(credential.to_string()),
+        })
     }
 }
 
@@ -662,6 +697,46 @@ pub fn turn_config(ice: &HostedIce) -> Option<crate::relay::TurnConfig> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// v3.8.4: the credentials of a self-hosted relay, which a browser wants beside the URL.
+    #[test]
+    fn a_configured_relay_has_its_credentials_beside_the_url() {
+        for (entry, url, user, credential) in [
+            ("stun:a.example:3478", "stun:a.example:3478", None, None),
+            ("turn:a.example:3478", "turn:a.example:3478", None, None),
+            (
+                "turn:me:s@c:ret@a.example:3478?transport=udp",
+                "turn:a.example:3478?transport=udp",
+                Some("me"),
+                Some("s@c:ret"),
+            ),
+            (
+                "turns:me:x@[::1]:5349",
+                "turns:[::1]:5349",
+                Some("me"),
+                Some("x"),
+            ),
+            // No scheme that has one.
+            ("stun:me:x@a.example", "stun:me:x@a.example", None, None),
+            ("nothing", "nothing", None, None),
+        ] {
+            let server = IceServer::from_entry(entry).expect("a server");
+            assert_eq!(server.urls, [url]);
+            assert_eq!(server.username.as_deref(), user);
+            assert_eq!(server.credential.as_deref(), credential);
+        }
+        for none in [
+            "turn:me@a.example",
+            "turn::pass@a.example:3478",
+            "turn:me:@a.example:3478",
+            "turns:me:pass@",
+            "turn:@",
+            "turn://me:pass@a.example",
+            "turn:a.example?x=b@c",
+        ] {
+            assert_eq!(IceServer::from_entry(none), None, "{none}");
+        }
+    }
 
     /// v3.7.2: ureq 3.6 defaults to aws-lc-rs, and with `rustls-no-provider`
     /// an agent that names no provider fails every HTTPS request. This builds

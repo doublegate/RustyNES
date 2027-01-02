@@ -29,6 +29,7 @@ use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::*;
 
 use crate::save_state::hex_sha256;
+use crate::web_store::StoreError;
 
 /// Build the `localStorage` key for a save-state slot, keyed by the ROM
 /// SHA-256 (hex) so distinct ROMs never collide — the browser analogue of
@@ -38,68 +39,66 @@ pub fn save_state_key(rom_sha256: &[u8; 32], slot: u8) -> String {
     format!("rustynes-save-{}-slot{slot}", hex_sha256(rom_sha256))
 }
 
-/// `window.localStorage` accessor. `None` if storage is unavailable (e.g.
-/// blocked by the browser's privacy settings).
-#[must_use]
-pub fn local_storage() -> Option<web_sys::Storage> {
-    web_sys::window()?.local_storage().ok()?
+/// `window.localStorage`: `Ok(None)` where the browser has none.
+///
+/// # Errors
+///
+/// The page may not use it (the browser's privacy settings). What it holds is then not known,
+/// and until v3.8.4 that looked like a page that has none.
+fn local_storage() -> Result<Option<web_sys::Storage>, StoreError> {
+    let Some(window) = web_sys::window() else {
+        return Ok(None);
+    };
+    window.local_storage().map_err(|_| StoreError::Shut)
 }
 
-/// Write `bytes` to `localStorage` as base64, with the mark of
-/// [`crate::web_store::Local::newer`].
+/// Put `text` under `key`.
 ///
 /// # Errors
 ///
 /// The browser's reason, or that there is no such store.
-pub fn local_write(key: &str, bytes: &[u8], newer: bool) -> Result<(), String> {
-    let storage = local_storage().ok_or("no localStorage")?;
-    let encoded = base64_encode(bytes);
-    // `base64_encode` returns "" when `btoa` is unavailable. Storing that would
-    // report success and be a record of nothing (CodeRabbit on #577).
-    if encoded.is_empty() && !bytes.is_empty() {
-        return Err("base64 encoding failed".into());
-    }
-    storage
-        .set_item(key, &crate::web_store::encode_local(&encoded, newer))
+pub fn local_put(key: &str, text: &str) -> Result<(), String> {
+    local_storage()
+        .map_err(|why| why.to_string())?
+        .ok_or("no localStorage")?
+        .set_item(key, text)
         .map_err(|_| "localStorage refused it".into())
 }
 
 /// Whether the page has `localStorage`.
 #[must_use]
 pub fn has_local_storage() -> bool {
-    local_storage().is_some()
+    matches!(local_storage(), Ok(Some(_)))
 }
 
-/// Read what [`local_write`] (or an older build) stored under `key`. A page
-/// without `localStorage` has nothing in it.
+/// The text under `key`, whatever it is. A page without `localStorage` has nothing in it.
 ///
 /// # Errors
 ///
-/// There is a value, and it could not be read or is not base64.
-pub fn local_read(
-    key: &str,
-) -> Result<Option<crate::web_store::Local>, crate::web_store::StoreError> {
-    let Some(storage) = local_storage() else {
+/// It could not be read, or the page may not ask.
+pub fn local_text(key: &str) -> Result<Option<String>, StoreError> {
+    let Some(storage) = local_storage()? else {
         return Ok(None);
     };
-    let Some(value) = storage
+    Ok(storage
         .get_item(key)
-        .map_err(|_| "localStorage read failed")?
-    else {
-        return Ok(None);
-    };
-    let (encoded, newer) = crate::web_store::decode_local(&value);
-    base64_decode(encoded)
-        .map(|bytes| Some(crate::web_store::Local { bytes, newer }))
-        .ok_or_else(|| {
-            crate::web_store::StoreError::Unusable("the localStorage value is not base64".into())
-        })
+        .map_err(|_| "localStorage read failed")?)
 }
 
-/// Remove `key` from `localStorage`: `IndexedDB` has something later.
-pub fn local_remove(key: &str) {
-    if let Some(Err(e)) = local_storage().map(|s| s.remove_item(key)) {
-        log(&format!("localStorage: {key} could not be removed: {e:?}"));
+/// Remove `key` from `localStorage`: `IndexedDB` has something later. Whether it is gone:
+/// one that stays would be taken for the newer at the next visit.
+#[must_use]
+pub fn local_remove(key: &str) -> bool {
+    match local_storage() {
+        Ok(None) => true,
+        Ok(Some(storage)) => match storage.remove_item(key) {
+            Ok(()) => true,
+            Err(e) => {
+                log(&format!("localStorage: {key} could not be removed: {e:?}"));
+                false
+            }
+        },
+        Err(_) => false,
     }
 }
 

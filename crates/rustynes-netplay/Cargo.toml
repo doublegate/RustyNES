@@ -29,6 +29,8 @@ netplay-client = ["dep:tungstenite", "dep:ureq", "dep:rustls"]
 signaling-server = ["dep:tokio", "dep:tokio-tungstenite", "dep:futures-util", "dep:serde_json"]
 
 [dependencies]
+# The clock of `identity_gate`: `std`'s, and the browser's on wasm.
+web-time.workspace = true
 rustynes-core.workspace = true
 thiserror = { workspace = true, features = ["std"] }
 

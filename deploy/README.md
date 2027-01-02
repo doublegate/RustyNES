@@ -55,6 +55,7 @@ here — they are the maintainer's manual steps:
 | `docker-compose.yml` | Wires `signaling` + `ra-proxy` + `caddy` (TLS proxy, `wss://` + `/ra/*`) + `coturn` (STUN/TURN). |
 | `Caddyfile` | Caddy config: terminate TLS, proxy WebSocket upgrades to the relay, and proxy `/ra/*` to the RA auth proxy. |
 | `turnserver.conf` | Minimal coturn STUN + TURN config (credential/realm injected from env). |
+| `start-turn.sh` | Starts coturn, if `TURN_SECRET` is one that you made (v3.8.4). |
 | `.env.example` | Template for the per-deploy values (`DOMAIN`, `TURN_*`, `RA_*`); copy to `.env`. |
 | `.dockerignore` lives at the **workspace root** | Keeps `target/`, ROMs, docs out of the build context. |
 
@@ -76,17 +77,34 @@ the mobile note below).
 
 ```bash
 cd deploy
+export TURN_SECRET=$(openssl rand -hex 32)   # fish: set -x TURN_SECRET (openssl rand -hex 32)
 DOMAIN=localhost docker compose up --build
 ```
 
 - Caddy serves `wss://localhost/` with its **internal self-signed CA**.
 - **Accept the self-signed cert once:** open **`https://localhost/`** in your
   browser and accept the security warning. You should then see a small
-  *"RustyNES signaling server is up…"* health page (HTTP 200). A 502 here means
-  Caddy can't reach the `signaling` container (check `docker compose ps`).
+  *"The front of the RustyNES signaling server is up…"* page (HTTP 200). That is Caddy's
+  own answer: it says that the certificate works, and nothing of the relay behind it.
+- **Ask the relay itself** with the first step of a WebSocket. `101` is the relay's answer;
+  a `502` means that Caddy cannot reach the `signaling` container (`docker compose ps`):
+
+  ```bash
+  curl -sk --http1.1 --max-time 3 -o /dev/null -w '%{http_code}\n' \
+    -H 'Connection: Upgrade' -H 'Upgrade: websocket' \
+    -H 'Sec-WebSocket-Version: 13' -H 'Sec-WebSocket-Key: MDEyMzQ1Njc4OWFiY2RlZg==' \
+    https://localhost/
+  ```
+
 - The signaling relay is reachable only through Caddy on the internal network.
-- coturn provides STUN/TURN on `:3478` (TURN credential defaults
-  `rustynes:changeme` — fine for a local test).
+- coturn provides STUN/TURN on `:3478`, for the user `rustynes` (`TURN_USER`) with the
+  secret you have set. There is no default secret (v3.8.4), and you have to make it: the
+  relay does not start without one, nor with one of fewer than 24 characters, a sample
+  value such as those of a template, or a character that a shell would change
+  (`start-turn.sh`; `docker compose logs coturn` says why).
+- coturn relays to public addresses only (v3.8.4, `turnserver.conf`). Two machines of one
+  network reach each other without it; to test the relay itself between them, allow their
+  range with an `allowed-peer-ip` line in a copy of your own.
 
 Then build the wasm frontend pointing at it (below) and open it in two tabs.
 
@@ -101,7 +119,7 @@ Then build the wasm frontend pointing at it (below) and open it in two tabs.
    # then edit .env:
    #   DOMAIN=signaling.example.com      # your real hostname
    #   TURN_USER=rustynes                # any username
-   #   TURN_SECRET=<a-strong-secret>     # REPLACE `changeme`
+   #   TURN_SECRET=<a-strong-secret>     # make it: `openssl rand -hex 32`. A sample value is refused
    #   TURN_REALM=signaling.example.com  # your domain
    ```
 
@@ -133,9 +151,15 @@ frontend `[netplay]` config:
 signaling_url = "wss://signaling.example.com"
 stun_servers = [
   "stun:signaling.example.com:3478",
-  "turn:signaling.example.com:3478?transport=udp",
+  "turn:rustynes:<TURN_SECRET>@signaling.example.com:3478?transport=udp",
 ]
 ```
+
+The user and the secret stand before the `@` (v3.8.4). A browser does not take them in the
+address, so the page hands them over beside it; until v3.8.4 it handed over none, and coturn
+refused the relay. They are in the settings of every player who uses your relay, as on
+Android: give them to people you play with, and change the secret when that changes. The
+hosted service (`services/hosted`) gives out credentials that end after a while instead.
 
 (For a local test, `signaling_url = "wss://localhost"` and the public
 `stun_servers` default is fine — STUN alone traverses most home NATs.) These are
@@ -221,7 +245,7 @@ the config exactly like this:
 | `stun_servers` | leave empty to use the built-in default (`stun.l.google.com:19302` + `stun1`), **or** point at your own: `["stun:<DOMAIN>:3478"]`. |
 | `turn_url` | `turn:<DOMAIN>:3478` (optional — enables the symmetric-NAT fallback). |
 | `turn_user` | `<TURN_USER>` (the username in your `.env`). |
-| `turn_secret` | `<TURN_SECRET>` (the long-term credential you replaced `changeme` with). |
+| `turn_secret` | `<TURN_SECRET>` (the long-term credential you set in your `.env`). |
 
 `turn_url` + `turn_user` + `turn_secret` are only wired up **when all three are
 present**; otherwise the session is punch-or-fail (cone-NAT only). An empty
@@ -271,7 +295,7 @@ tabs) to fullest (four players across machines).
 
 - [ ] DNS `A`/`AAAA` record points at the host (`signaling.example.com`).
 - [ ] `cp deploy/.env.example deploy/.env` and set `DOMAIN`, `TURN_USER`,
-      a strong `TURN_SECRET`, `TURN_REALM`.
+      a `TURN_SECRET` that you made with `openssl rand -hex 32`, `TURN_REALM`.
 - [ ] Real domain: removed `tls internal` from `Caddyfile` (Let's Encrypt).
 - [ ] `docker compose up --build -d`; `docker compose ps` shows all four
       services (`signaling`, `ra-proxy`, `caddy`, `coturn`) healthy.
@@ -279,7 +303,8 @@ tabs) to fullest (four players across machines).
       range reachable.
 - [ ] coturn behind 1:1 NAT → `--external-ip=` flag added.
 - [ ] TLS check: `https://signaling.example.com/` returns the 200 health page;
-      cert is valid (no warning on a real domain).
+      cert is valid (no warning on a real domain). Then the check of the relay itself
+      ("Ask the relay itself", above) answers `101`.
 - [ ] Frontend `[netplay] signaling_url` + `stun_servers` point at the deploy
       (or entered live in the lobby).
 

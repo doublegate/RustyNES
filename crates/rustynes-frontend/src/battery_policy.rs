@@ -59,7 +59,7 @@ pub fn persists(nes: &Nes) -> bool {
 ///
 /// Storage-agnostic: the caller owns WHERE the bytes go (a file, an `IndexedDB`
 /// record) and reports each write's outcome with [`Self::written`].
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct BatteryPolicy {
     /// The bytes last written to (or read from) the store. "Clean" means the
     /// live save RAM equals this.
@@ -199,6 +199,18 @@ impl BatteryPolicy {
     #[must_use]
     pub fn baseline(&self) -> &[u8] {
         &self.last
+    }
+
+    /// Whether the last write failed, for the model of the browser (`web_keep_model`).
+    #[cfg(test)]
+    pub(crate) const fn is_failing(&self) -> bool {
+        self.failing
+    }
+
+    /// The baseline, for the same.
+    #[cfg(test)]
+    pub(crate) const fn baseline_mut(&mut self) -> &mut Vec<u8> {
+        &mut self.last
     }
 }
 

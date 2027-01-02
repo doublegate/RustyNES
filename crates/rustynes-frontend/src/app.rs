@@ -1462,6 +1462,12 @@ pub struct App {
     /// path, exactly as the native `netplay` field does natively.
     #[cfg(target_arch = "wasm32")]
     browser_netplay: Option<crate::wasm_netplay::BrowserNetplay>,
+    /// v3.8.4 — whether the last tick of it ran a frame.
+    #[cfg(target_arch = "wasm32")]
+    browser_netplay_ran: bool,
+    /// v3.8.4 — whether the player has been told that it waits for another player.
+    #[cfg(target_arch = "wasm32")]
+    browser_netplay_waits: bool,
     /// v3.8.0 — a browser netplay session has run on this console and its
     /// cartridge has a save, so the RAM is the session's and nothing saves. Only
     /// installing a console (`Self::install_nes_wasm`) or closing the game clears
@@ -1993,6 +1999,8 @@ impl App {
             auto_paused: false,
             genie_codes_due: false,
             browser_netplay: None,
+            browser_netplay_ran: false,
+            browser_netplay_waits: false,
             netplay_holds_save: false,
             netplay_save_wait: crate::web_battery::SaveWait::default(),
             wasm_lobby: crate::wasm_lobby::WasmLobbyState::default(),
@@ -5552,11 +5560,16 @@ impl App {
         // v2.9.9 (NF-19) — the task reports what actually happened; the
         // caller showed only "Saving state...". A quota failure used to show
         // "State saved".
+        let stored = crate::wasm_idb::put_state(sha, slot, blob);
         wasm_bindgen_futures::spawn_local(async move {
-            let (ok, text) = match crate::wasm_idb::put_state(sha, slot, blob).await {
-                Ok(()) => {
+            let (ok, text) = match stored.await {
+                Ok(doubt) => {
                     crate::wasm_save_states::state_was_stored(sha);
-                    (true, format!("Saved to slot {}", slot + 1))
+                    let saved = format!("Saved to slot {}", slot + 1);
+                    match doubt {
+                        None => (true, saved),
+                        Some(why) => (false, format!("{saved}, but {why}")),
+                    }
                 }
                 Err(e) => (false, format!("Save state failed: {e}")),
             };
@@ -8264,16 +8277,61 @@ impl App {
             }
         }
         let log = engine.drain_log();
-        // Control commands are accepted but applied minimally on wasm (pause /
-        // save / load state route through the existing handlers); setInput is
-        // intentionally NOT wired on wasm in this first cut (documented).
-        let _controls = engine.drain_controls();
+        let controls = engine.drain_controls();
         self.script_draws_wasm = engine.drain_draws();
         for line in log {
             Self::wasm_console_warn(&format!("[script] {line}"));
         }
         if let Some(e) = err {
             Self::wasm_console_warn(&format!("[script] runtime error: {e}"));
+        }
+        for cmd in controls {
+            self.apply_script_control_wasm(&cmd);
+        }
+    }
+
+    /// v3.8.4 — [`Self::apply_script_control`] in the browser, through the handlers of the
+    /// keys. Until then every command was dropped without a word.
+    ///
+    /// The lock is asked for again here: what the script did in this very frame, or a session
+    /// that began meanwhile, counts. A state is asked about once more when its read ends
+    /// ([`Self::restore_read_states`]). `RetroAchievements` hardcore belongs in here as on the
+    /// desktop, once the browser has it (`T-BROWSER-RA-WIRING`).
+    #[cfg(all(target_arch = "wasm32", feature = "script-wasm"))]
+    fn apply_script_control_wasm(&mut self, cmd: &rustynes_script_wasm::ControlCmd) {
+        use rustynes_script_wasm::ControlCmd;
+        let writes_locked = self.netplay_is_active() || {
+            let emu = self.emu.lock();
+            emu.movie.is_playing() || emu.movie.is_recording()
+        };
+        match cmd {
+            ControlCmd::Pause => self.set_paused(true),
+            // As on the desktop: a state in another slot would be stored where nothing shows it.
+            ControlCmd::SaveState(slot) | ControlCmd::LoadState(slot)
+                if *slot >= crate::save_state::NUM_SLOTS =>
+            {
+                Self::wasm_console_warn(&format!("[script] there is no slot {slot}"));
+            }
+            ControlCmd::SaveState(slot) => self.handle_save_state_wasm(*slot),
+            ControlCmd::LoadState(slot) => {
+                if !writes_locked {
+                    self.handle_load_state_wasm(*slot);
+                }
+            }
+            ControlCmd::SetInput { port, buttons } => {
+                if !writes_locked
+                    && let Some(held) = self
+                        .emu
+                        .lock()
+                        .script_input_override
+                        .get_mut(usize::from(*port))
+                {
+                    *held = Some(*buttons);
+                }
+            }
+            ControlCmd::Screenshot => {
+                Self::wasm_console_warn("[script] takeScreenshot is for the desktop only");
+            }
         }
     }
 
@@ -9914,16 +9972,11 @@ impl App {
         // v2.9.7 — every peer runs the same timeline, so a local overclock
         // never applies under netplay.
         crate::emu::force_stock_timing(nes);
-        let consumed = driver.tick(nes, local);
+        let ran = driver.tick(nes, local);
         // On an actual produced frame, push this frame's APU samples into the
         // shared Web Audio ring (mirrors the single-player wasm path). A
         // connecting / stalled / error tick advances nothing.
-        if consumed
-            && matches!(
-                driver.phase(),
-                crate::wasm_netplay::BrowserNetplayPhase::InGame
-            )
-        {
+        if ran {
             let n = crate::emu::EmuCore::take_audio(nes, &mut emu.audio_buf);
             crate::wasm_audio::push_samples(&emu.audio_buf[..n]);
             // v2.8.0 Phase 3 — refresh the presented framebuffer.
@@ -9932,7 +9985,16 @@ impl App {
         }
         // Surface the latest status into the lobby UI.
         let phase = driver.phase();
-        let message = driver.message();
+        let in_game = phase == crate::wasm_netplay::BrowserNetplayPhase::InGame;
+        let waits = in_game && driver.waits();
+        let message = if waits {
+            "waiting for the other player".into()
+        } else if in_game {
+            String::new()
+        } else {
+            driver.message()
+        };
+        let seat = driver.seat();
         // Asked of the driver, not read off the phase: a connection that failed
         // before the RAM was cleared leaves the player's save alone, and saving
         // has to go on.
@@ -9946,6 +10008,15 @@ impl App {
                 .is_some_and(crate::battery_policy::persists);
         }
         self.wasm_lobby.set_status(phase, message);
+        self.wasm_lobby.set_seat(seat);
+        self.browser_netplay_ran = ran;
+        // Once each time: the picture stands, and the lobby need not be open.
+        if waits && !self.browser_netplay_waits {
+            self.ui.set_status(StatusMessage::info(
+                "Netplay: waiting for the other player (nothing runs in a tab that is not in front)",
+            ));
+        }
+        self.browser_netplay_waits = waits;
     }
 
     /// v3.8.0 — end a connection that did not become a session. The game goes on
@@ -10022,7 +10093,8 @@ impl App {
             } => {
                 let refused = self.emu.lock().session_refusal();
                 if let Some(why) = refused {
-                    crate::wasm_io::log(&format!("rustynes: netplay refused: {why}"));
+                    // In the lobby, where the player has just pressed Connect (v3.8.4).
+                    self.end_browser_connection(why);
                     return;
                 }
                 // As on the desktop: a session clears the console a movie runs on.
@@ -10037,7 +10109,7 @@ impl App {
                     return;
                 }
                 let Some(identity) = self.emu.lock().netplay_identity() else {
-                    crate::wasm_io::log("rustynes: browser netplay needs a loaded ROM first");
+                    self.end_browser_connection("load a game first");
                     return;
                 };
                 // Never two: one replaced without this kept its connections open.
@@ -11742,8 +11814,8 @@ impl App {
             .as_ref()
             .is_some_and(crate::wasm_netplay::BrowserNetplay::is_active);
         if self.emu.lock().is_loaded() && (!self.ui.paused || netplay_active) {
-            // Latch the browser-sourced input just before producing.
-            self.latch_input();
+            // The browser-sourced input is latched just before producing, and only then
+            // (v3.8.4): a callback that runs no frame used up what a script holds down.
             let now = Instant::now();
             // v2.8.0 Phase 6 — rAF display-sync: when the measured rAF cadence
             // matches the console rate (a ~60 Hz panel), produce exactly one
@@ -11755,6 +11827,10 @@ impl App {
             // Fast-forward: outside netplay, run a capped burst unthrottled.
             let fast_forward = !netplay_active && self.input.fast_forward_held();
 
+            // A tick that was due, and whether it ran a frame: a netplay session that
+            // connects or waits for another player runs none (v3.8.4; until then those
+            // counted in the speed shown and called a script's `onFrame`).
+            let mut ran = true;
             let produced = if netplay_active {
                 // Browser netplay must advance the rollback session by AT MOST
                 // ONE frame per tick: the normal `produce_due_frames` catch-up
@@ -11767,11 +11843,16 @@ impl App {
                 let next = self.emu.lock().next_frame_time.unwrap_or(now);
                 if now >= next {
                     let t0 = Instant::now();
+                    self.browser_netplay_ran = false;
+                    self.latch_input();
                     self.produce_one_frame();
+                    ran = self.browser_netplay_ran;
                     let mut guard = self.emu.lock();
                     let emu = &mut *guard;
-                    emu.perf.record_produce_cost(t0.elapsed());
-                    emu.perf.record_produced(now);
+                    if ran {
+                        emu.perf.record_produce_cost(t0.elapsed());
+                        emu.perf.record_produced(now);
+                    }
                     let stepped = next + emu.frame_duration;
                     emu.next_frame_time = Some(if stepped <= now { now } else { stepped });
                     true
@@ -11783,12 +11864,14 @@ impl App {
                 // tick (the cap stops a held key from wedging the page). The
                 // AudioWorklet ring drops overruns, so the extra frames'
                 // samples are simply discarded under fast-forward.
+                self.latch_input();
                 self.produce_fast_forward_frames();
                 true
             } else if display_sync {
                 // One frame per rAF — the present is the clock (winit delivers
                 // RedrawRequested on requestAnimationFrame).
                 let t0 = Instant::now();
+                self.latch_input();
                 self.produce_one_frame();
                 let mut guard = self.emu.lock();
                 let emu = &mut *guard;
@@ -11800,6 +11883,7 @@ impl App {
             } else {
                 let next = self.emu.lock().next_frame_time.unwrap_or(now);
                 if now >= next {
+                    self.latch_input();
                     self.produce_due_frames(now, next);
                     true
                 } else {
@@ -11816,7 +11900,11 @@ impl App {
                 // for this produced frame (after the frame, before present), so
                 // its overlay draws are ready for the egui pass.
                 #[cfg(feature = "script-wasm")]
-                self.pump_scripts_wasm();
+                if ran {
+                    self.pump_scripts_wasm();
+                }
+                #[cfg(not(feature = "script-wasm"))]
+                let _ = ran;
 
                 // v1.7.0 "Forge" beta.5 Workstream H6 — refresh the live
                 // share-link snapshot so "Copy share link" reflects any settings
@@ -12251,21 +12339,38 @@ impl App {
         let (shares, longer) = emu.lock().nes.as_ref().map_or((false, None), |nes| {
             (nes.shared_save_len() > 0, nes.longer_save_len())
         });
+        let load = emu.lock().web_battery.load();
+        // After the last write of the game that was here before, which may be the same one.
+        let own_place = crate::wasm_idb::battery_place(Home::Game(sha));
+        let unit_place = shares.then(|| crate::wasm_idb::battery_place(Home::MainUnit));
         wasm_bindgen_futures::spawn_local(async move {
-            let read = async |home: Home, longer: Option<usize>| {
-                let goes_on = emu.lock().web_battery.goes_on(home);
-                match crate::wasm_idb::get_battery(home, goes_on, longer).await {
-                    Ok((bytes, session)) => (Ok(bytes), Some(session)),
-                    Err(why) => (Err(why), None),
+            let read = async |place, home: Home, longer: Option<usize>| {
+                let held = emu.lock().web_battery.held(home).map(<[u8]>::to_vec);
+                match crate::wasm_idb::get_battery(place, home, held.as_deref(), longer).await {
+                    Ok(found) => (Ok(found.bytes), Some(found.session), found.apart),
+                    Err(why) => (Err(why), None, false),
                 }
             };
-            let (own, own_session) = read(Home::Game(sha), longer).await;
-            let (unit, unit_session) = if shares {
-                read(Home::MainUnit, None).await
+            let (own, own_session, own_apart) = read(own_place, Home::Game(sha), longer).await;
+            let (unit, unit_session, unit_apart) = if let Some(place) = unit_place {
+                read(place, Home::MainUnit, None).await
             } else {
-                (Ok(None), None)
+                (Ok(None), None, false)
             };
-            let (accepted, notice) = emu.lock().restore_web_battery(sha, Records { own, unit });
+            let homes = [(Home::Game(sha), own_apart), (Home::MainUnit, unit_apart)];
+            let apart: Vec<_> = homes
+                .into_iter()
+                .filter_map(|(h, a)| a.then_some(h))
+                .collect();
+            let kept_beside = !apart.is_empty();
+            let records = Records { own, unit, apart };
+            let (accepted, notice) = {
+                let mut emu = emu.lock();
+                if emu.web_battery.load() != load {
+                    return; // the game was loaded again, and that load reads for itself
+                }
+                emu.restore_web_battery(sha, records)
+            };
             let sessions = [
                 (Home::Game(sha), own_session),
                 (Home::MainUnit, unit_session),
@@ -12281,6 +12386,12 @@ impl App {
             if let Some(notice) = notice {
                 crate::wasm_io::log(&notice);
                 crate::wasm_idb::push_battery_notice(notice);
+            } else if accepted && kept_beside {
+                crate::wasm_idb::push_battery_notice(
+                    "The browser's save store opens again: the game goes on from the save in it. \
+                     What was played meanwhile is kept beside that save"
+                        .into(),
+                );
             } else if let Some(text) = said
                 && emu.lock().web_battery.is_armed_for(Home::Game(sha))
             {
@@ -17523,7 +17634,12 @@ mod tests {
         ordered(
             "spawn_web_battery_restore",
             &[
-                "restore_web_battery(sha, Records",
+                "let load = emu.lock().web_battery.load()",
+                "battery_place(Home::Game(sha))",
+                "spawn_local(",
+                "web_battery.load() != load {",
+                "return;",
+                "restore_web_battery(sha, records)",
                 "if accepted",
                 "begin_session(home, session)",
                 "web_battery.is_armed_for(Home::Game(sha))",
@@ -17662,7 +17778,7 @@ mod tests {
             .matches("crate::emu::force_stock_timing(nes); let tick = self.netplay.tick(nes, ")
             .count()
             + app
-                .matches("crate::emu::force_stock_timing(nes); let consumed = driver.tick(nes, ")
+                .matches("crate::emu::force_stock_timing(nes); let ran = driver.tick(nes, ")
                 .count();
         assert_eq!(
             ticks, 2,
@@ -18337,10 +18453,7 @@ mod tests {
                 );
             }
         }
-        assert_eq!(
-            sites, 8,
-            "expected the eight browser save / load call sites"
-        );
+        assert_eq!(sites, 10, "expected the ten browser save / load call sites");
         for handler in [
             "fn handle_save_state_wasm(&self, slot: u8) {",
             "fn restore_read_states(&mut self) {",
@@ -18358,6 +18471,13 @@ mod tests {
             prod.contains("crate::wasm_idb::take_state_notices()"),
             "nothing shows the queued outcomes"
         );
+        // v3.8.4 — a script names a slot that there is, or none.
+        let (_, script) = prod
+            .split_once("fn apply_script_control_wasm(")
+            .expect("there");
+        let refused = script.find("if *slot >= crate::save_state::NUM_SLOTS");
+        let saved = script.find("self.handle_save_state_wasm(");
+        assert!(refused.is_some() && refused < saved);
         // v3.8.3 — a state that was read is loaded where nothing has taken the
         // timeline in the meantime, and nowhere else.
         let body = |of: &str| {
